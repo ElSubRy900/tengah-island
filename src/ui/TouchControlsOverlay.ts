@@ -131,6 +131,10 @@ export class TouchControlsOverlay {
     return this.moveMagnitudeValue;
   }
 
+  public get activeJoystickPointerId(): number | null {
+    return this.joystickPointerId;
+  }
+
   public get isSprintActive(): boolean {
     return this.sprintToggled;
   }

@@ -19,6 +19,7 @@ export class InputManager {
   private gameplayPaused = false;
 
   private lookPointerId: number | null = null;
+  private lookPointerType = '';
   private lastLookX = 0;
   private lastLookY = 0;
   private pendingLookDeltaX = 0;
@@ -163,7 +164,11 @@ export class InputManager {
   }
 
   private readonly onLookPointerDown = (e: PointerEvent): void => {
-    if (this.gameplayPaused || this.lookPointerId !== null) {
+    if (
+      this.gameplayPaused ||
+      this.lookPointerId !== null ||
+      e.pointerId === this.touchControls.activeJoystickPointerId
+    ) {
       return;
     }
 
@@ -190,6 +195,7 @@ export class InputManager {
 
     e.preventDefault();
     this.lookPointerId = e.pointerId;
+    this.lookPointerType = e.pointerType;
     this.lastLookX = e.clientX;
     this.lastLookY = e.clientY;
 
@@ -204,10 +210,23 @@ export class InputManager {
     if (this.gameplayPaused || e.pointerId !== this.lookPointerId) {
       return;
     }
-    this.pendingLookDeltaX += e.clientX - this.lastLookX;
-    this.pendingLookDeltaY += e.clientY - this.lastLookY;
+    let dx = e.clientX - this.lastLookX;
+    let dy = e.clientY - this.lastLookY;
     this.lastLookX = e.clientX;
     this.lastLookY = e.clientY;
+
+    if (
+      this.lookPointerType === 'mouse' &&
+      dx === 0 &&
+      dy === 0 &&
+      (e.movementX !== 0 || e.movementY !== 0)
+    ) {
+      dx = e.movementX;
+      dy = e.movementY;
+    }
+
+    this.pendingLookDeltaX += dx;
+    this.pendingLookDeltaY += dy;
   };
 
   private readonly onLookPointerUp = (e: PointerEvent): void => {
@@ -215,6 +234,7 @@ export class InputManager {
       return;
     }
     this.lookPointerId = null;
+    this.lookPointerType = '';
   };
 
   private readonly onWheel = (e: WheelEvent): void => {
@@ -295,6 +315,7 @@ export class InputManager {
     this.kbTorchToggleQueued = false;
     this.kbInteractQueued = false;
     this.lookPointerId = null;
+    this.lookPointerType = '';
     this.pendingLookDeltaX = 0;
     this.pendingLookDeltaY = 0;
     this.pendingZoomDelta = 0;

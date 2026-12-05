@@ -13,6 +13,7 @@ const LOOK_SENSITIVITY_Y = 0.004;
 const MIN_ZOOM_OFFSET = -1.3;
 const MAX_ZOOM_OFFSET = 2.6;
 const TERRAIN_CLEARANCE = 0.58;
+const SHOULDER_HEIGHT = 1.48;
 
 const CAMERA_COLLISION_MARGIN = 0.35;
 const MIN_CAMERA_DISTANCE = 0.72;
@@ -21,31 +22,25 @@ const SPRING_EASE_OUT_SPEED = 6.5;
 
 export class ThirdPersonCamera {
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly smoothedTarget = new THREE.Vector3();
-  private readonly desiredTarget = new THREE.Vector3();
+  private readonly pivot = new THREE.Vector3();
   private readonly desiredCamPos = new THREE.Vector3();
   private readonly finalCamPos = new THREE.Vector3();
 
-  private targetYaw = 0;
   private currentYaw = 0;
-  private targetPitch = 0.25;
   private currentPitch = 0.25;
 
   private baseDistance = 5.4;
   private zoomOffset = 0;
-  private desiredDistance = 5.4;
   private springDistance = 5.4;
-  private hasInitialized = false;
 
   constructor(camera: THREE.PerspectiveCamera, initialPlayerPos: THREE.Vector3) {
     this.camera = camera;
-    this.smoothedTarget.set(
+    this.pivot.set(
       initialPlayerPos.x,
-      initialPlayerPos.y + 1.48,
+      initialPlayerPos.y + SHOULDER_HEIGHT,
       initialPlayerPos.z,
     );
-    this.applyCameraTransform(this.smoothedTarget, this.springDistance);
-    this.hasInitialized = true;
+    this.applyCameraTransform(this.pivot, this.springDistance);
   }
 
   public get yaw(): number {
@@ -75,37 +70,30 @@ export class ThirdPersonCamera {
     while (camYaw > Math.PI) camYaw -= Math.PI * 2;
     while (camYaw < -Math.PI) camYaw += Math.PI * 2;
 
-    this.targetYaw = camYaw;
     this.currentYaw = camYaw;
-    this.targetPitch = 0.25;
     this.currentPitch = 0.25;
 
-    this.smoothedTarget.set(playerPos.x, playerPos.y + 1.48, playerPos.z);
-    this.hasInitialized = true;
-
-    this.desiredDistance = this.baseDistance + this.zoomOffset;
-    this.springDistance = this.desiredDistance;
+    this.pivot.set(playerPos.x, playerPos.y + SHOULDER_HEIGHT, playerPos.z);
+    this.springDistance = this.baseDistance + this.zoomOffset;
 
     this.computeOrbitPosition(
-      this.smoothedTarget,
+      this.pivot,
       this.springDistance,
       this.finalCamPos,
       collisionWorld,
     );
     this.camera.position.copy(this.finalCamPos);
-    this.camera.lookAt(this.smoothedTarget);
+    this.camera.lookAt(this.pivot);
   }
 
   public applyLookInput(input: InputState): void {
     if (input.lookDeltaX !== 0 || input.lookDeltaY !== 0) {
-      this.targetYaw -= input.lookDeltaX * LOOK_SENSITIVITY_X;
-      this.targetPitch = THREE.MathUtils.clamp(
-        this.targetPitch + input.lookDeltaY * LOOK_SENSITIVITY_Y,
+      this.currentYaw -= input.lookDeltaX * LOOK_SENSITIVITY_X;
+      this.currentPitch = THREE.MathUtils.clamp(
+        this.currentPitch + input.lookDeltaY * LOOK_SENSITIVITY_Y,
         MIN_PITCH,
         MAX_PITCH,
       );
-      this.currentYaw = this.targetYaw;
-      this.currentPitch = this.targetPitch;
     }
 
     if (input.zoomDelta !== 0) {
@@ -128,33 +116,19 @@ export class ThirdPersonCamera {
     }
 
     const dt = Math.min(deltaSeconds, 0.05);
-    const targetBlend = 1 - Math.exp(-14.0 * dt);
-    const distBlend = 1 - Math.exp(-10.0 * dt);
+    this.pivot.set(playerPos.x, playerPos.y + SHOULDER_HEIGHT, playerPos.z);
 
-    this.currentYaw = this.targetYaw;
-    this.currentPitch = this.targetPitch;
-
-    const targetDesiredDist = this.baseDistance + this.zoomOffset;
-    this.desiredDistance += (targetDesiredDist - this.desiredDistance) * distBlend;
-
-    this.desiredTarget.set(playerPos.x, playerPos.y + 1.48, playerPos.z);
-    if (!this.hasInitialized) {
-      this.smoothedTarget.copy(this.desiredTarget);
-      this.hasInitialized = true;
-    } else {
-      this.smoothedTarget.lerp(this.desiredTarget, targetBlend);
-    }
-
+    const desiredDist = this.baseDistance + this.zoomOffset;
     this.computeOrbitPosition(
-      this.smoothedTarget,
-      this.desiredDistance,
+      this.pivot,
+      desiredDist,
       this.desiredCamPos,
       collisionWorld,
     );
 
     const hitFraction = collisionWorld
       ? collisionWorld.castCameraSpringArm(
-          this.smoothedTarget,
+          this.pivot,
           this.desiredCamPos,
           CAMERA_COLLISION_MARGIN,
         )
@@ -162,10 +136,12 @@ export class ThirdPersonCamera {
 
     const targetSpringDist = Math.max(
       MIN_CAMERA_DISTANCE,
-      hitFraction * this.desiredDistance,
+      hitFraction * desiredDist,
     );
 
-    if (targetSpringDist < this.springDistance) {
+    if (hitFraction >= 0.999 && Math.abs(this.springDistance - desiredDist) < 0.002) {
+      this.springDistance = desiredDist;
+    } else if (targetSpringDist < this.springDistance) {
       this.springDistance = Math.min(
         THREE.MathUtils.damp(
           this.springDistance,
@@ -184,30 +160,18 @@ export class ThirdPersonCamera {
       );
     }
 
-    const frac = this.desiredDistance > 1e-4 ? this.springDistance / this.desiredDistance : 1;
-    this.finalCamPos
-      .copy(this.desiredCamPos)
-      .sub(this.smoothedTarget)
-      .multiplyScalar(frac)
-      .add(this.smoothedTarget);
-
-    const supportFinalY = collisionWorld
-      ? collisionWorld.getSupportHeight(
-          this.finalCamPos.x,
-          this.finalCamPos.z,
-          this.smoothedTarget.y,
-        )
-      : getTerrainHeight(this.finalCamPos.x, this.finalCamPos.z);
-    const minFinalY = Math.max(supportFinalY, WATER_LEVEL + 0.1) + TERRAIN_CLEARANCE;
-    if (this.finalCamPos.y < minFinalY) {
-      this.finalCamPos.y = minFinalY;
-    }
+    this.computeOrbitPosition(
+      this.pivot,
+      this.springDistance,
+      this.finalCamPos,
+      collisionWorld,
+    );
 
     this.camera.position.copy(this.finalCamPos);
-    this.camera.lookAt(this.smoothedTarget);
+    this.camera.lookAt(this.pivot);
 
     collisionWorld?.updateCameraOcclusionFade(
-      this.smoothedTarget,
+      this.pivot,
       this.camera.position,
       dt,
     );

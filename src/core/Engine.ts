@@ -176,7 +176,7 @@ export class Engine {
   private computeBasePixelRatio(width: number, mode: FxMode): number {
     const deviceDpr = window.devicePixelRatio || 1;
     if (mode === '120hz') {
-      return width > 900 ? Math.min(deviceDpr, 1.15) : Math.min(deviceDpr, 1.4);
+      return width > 900 ? Math.min(deviceDpr, 1.15) : Math.min(deviceDpr, 1.2);
     }
     if (mode === 'ultra') {
       return width > 900 ? Math.min(deviceDpr, 1.5) : Math.min(deviceDpr, 2.0);

@@ -3,7 +3,10 @@ import type * as THREE from 'three';
 import { SoundSystem } from './audio/SoundSystem';
 import { Engine, type WorldScene } from './core/Engine';
 import { ScavengeSystem } from './gameplay/ScavengeSystem';
-import { SurvivalState } from './gameplay/SurvivalState';
+import {
+  SurvivalState,
+  type SurvivalUpdateOptions,
+} from './gameplay/SurvivalState';
 import {
   CONSUMABLE_META,
   LORE_NOTES,
@@ -13,7 +16,6 @@ import { InputManager } from './input/InputManager';
 import type { InputState } from './input/InputState';
 import { PlayerController } from './player/PlayerController';
 import { ThirdPersonCamera } from './player/ThirdPersonCamera';
-import { CompassOverlay } from './ui/CompassOverlay';
 import { HudOverlay } from './ui/HudOverlay';
 import { SurvivalModalOverlay } from './ui/SurvivalModalOverlay';
 import {
@@ -45,7 +47,6 @@ let inputManager: InputManager | null = null;
 let hud: HudOverlay | null = null;
 
 const touchControls = new TouchControlsOverlay(hudRoot);
-const compass = new CompassOverlay(hudRoot);
 
 let wasStarryNight = false;
 let lastTorchVisualState = false;
@@ -58,6 +59,17 @@ const interactPromptScratch: InteractPromptInfo = {
   id: '',
   text: '',
   isNote: false,
+};
+
+const survivalUpdateScratch: SurvivalUpdateOptions = {
+  isSprinting: false,
+  isMoving: false,
+  torchOn: false,
+  playerX: 0,
+  playerZ: 0,
+  playerYaw: 0,
+  timePreset: 'sunset',
+  timeOfDay: 0.5,
 };
 
 const syncTorchUi = (enabled: boolean): void => {
@@ -333,16 +345,15 @@ const gameWorld: WorldScene = {
     }
 
     if (!survivalModal.isOpen) {
-      survivalState.update(deltaSeconds, {
-        isSprinting: player.isActuallySprinting,
-        isMoving: player.horizontalSpeed > 0.35,
-        torchOn: player.isTorchEnabled(),
-        playerX: player.position.x,
-        playerZ: player.position.z,
-        playerYaw: player.getYaw(),
-        timePreset: islandWorld.getTimePreset(),
-        timeOfDay: atmBefore ? atmBefore.timeOfDay : 0.5,
-      });
+      survivalUpdateScratch.isSprinting = player.isActuallySprinting;
+      survivalUpdateScratch.isMoving = player.horizontalSpeed > 0.35;
+      survivalUpdateScratch.torchOn = player.isTorchEnabled();
+      survivalUpdateScratch.playerX = player.position.x;
+      survivalUpdateScratch.playerZ = player.position.z;
+      survivalUpdateScratch.playerYaw = player.getYaw();
+      survivalUpdateScratch.timePreset = islandWorld.getTimePreset();
+      survivalUpdateScratch.timeOfDay = atmBefore ? atmBefore.timeOfDay : 0.5;
+      survivalState.update(deltaSeconds, survivalUpdateScratch);
     }
 
     thirdPersonCamera?.update(
@@ -380,7 +391,6 @@ const gameWorld: WorldScene = {
     wasStarryNight = isStarryNight;
 
     syncTorchUi(player.isTorchEnabled());
-    compass.update(camYaw, player.position.x, player.position.z, elapsedSeconds);
 
     if (lastZoneCheckSeconds < 0 || elapsedSeconds - lastZoneCheckSeconds >= 0.1) {
       lastZoneCheckSeconds = elapsedSeconds;
@@ -450,7 +460,6 @@ if (import.meta.hot) {
     inputManager?.dispose();
     survivalModal.dispose();
     touchControls.dispose();
-    compass.dispose();
     hud?.dispose();
   });
 }

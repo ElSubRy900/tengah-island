@@ -14,6 +14,7 @@ export type FootstepSurface = 'wood' | 'water' | 'asphalt' | 'sand' | 'grass';
 
 const AMBIENT_UPDATE_INTERVAL = 0.065;
 const NOISE_DURATION_SEC = 3.0;
+const OCEAN_PROBE_DISTANCES: readonly [number, number] = [22, 44];
 
 function isInsideBuilding(x: number, z: number): boolean {
   // TENGAH MART interior
@@ -187,7 +188,7 @@ export class SoundSystem {
       if (this.dripCooldown <= 0) {
         this.playRainDrip(rainIntensity, isSheltered);
         const densityScale = 1 + rainIntensity * 0.6 + (isSheltered ? 0.55 : 0);
-        this.dripCooldown = (0.18 + Math.random() * 0.34) / densityScale;
+        this.dripCooldown = (0.35 + Math.random() * 0.5) / densityScale;
       }
     }
 
@@ -242,6 +243,11 @@ export class SoundSystem {
     subSrc.connect(subFilter);
     subFilter.connect(subGain);
     subGain.connect(this.ambientBus);
+    subSrc.onended = () => {
+      subSrc.disconnect();
+      subFilter.disconnect();
+      subGain.disconnect();
+    };
     subSrc.start(now, Math.random() * 1.2);
     subSrc.stop(now + 4.25);
 
@@ -264,6 +270,11 @@ export class SoundSystem {
     midSrc.connect(midFilter);
     midFilter.connect(midGain);
     midGain.connect(this.ambientBus);
+    midSrc.onended = () => {
+      midSrc.disconnect();
+      midFilter.disconnect();
+      midGain.disconnect();
+    };
     midSrc.start(now, Math.random() * 1.2);
     midSrc.stop(now + 1.65);
   }
@@ -287,6 +298,10 @@ export class SoundSystem {
 
     osc.connect(gain);
     gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.055);
   }
@@ -623,9 +638,8 @@ export class SoundSystem {
         oceanWeight = Math.max(0.45, Math.min(1.0, (1.8 - centerH) / 2.2));
       } else {
         let minProbeH = centerH;
-        const probes: readonly [number, number] = [22, 44];
-        for (let r = 0; r < probes.length; r += 1) {
-          const dist = probes[r];
+        for (let r = 0; r < OCEAN_PROBE_DISTANCES.length; r += 1) {
+          const dist = OCEAN_PROBE_DISTANCES[r];
           minProbeH = Math.min(
             minProbeH,
             getTerrainHeight(px + dist, pz),
@@ -718,6 +732,10 @@ export class SoundSystem {
 
       osc.connect(gain);
       gain.connect(this.sfxBus);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(now);
       osc.stop(now + 0.095);
 
@@ -761,6 +779,10 @@ export class SoundSystem {
 
       osc.connect(gain);
       gain.connect(this.sfxBus);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(now);
       osc.stop(now + 0.052);
 
@@ -825,6 +847,11 @@ export class SoundSystem {
     filter.connect(gain);
     gain.connect(this.sfxBus);
 
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
     src.start(now, offset, durationSec + 0.01);
   }
 
@@ -850,6 +877,10 @@ export class SoundSystem {
 
     osc.connect(gain);
     gain.connect(targetNode);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + dur + 0.006);
   }
@@ -877,6 +908,10 @@ export class SoundSystem {
 
       osc.connect(gain);
       gain.connect(this.ambientBus);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(t0);
       osc.stop(t0 + 0.05);
     }
@@ -903,6 +938,10 @@ export class SoundSystem {
 
     osc.connect(gain);
     gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(startTime);
     osc.stop(startTime + durationSec + 0.01);
   }

@@ -345,6 +345,12 @@ const STREAM_BOUNDS = {
   maxZ: 154,
 } as const;
 
+const streamQueryScratch: StreamQueryResult = {
+  dist: 0,
+  t: 0,
+  waterY: 0,
+};
+
 export function sampleStreamChannel(x: number, z: number): StreamQueryResult | null {
   if (
     x < STREAM_BOUNDS.minX ||
@@ -381,11 +387,10 @@ export function sampleStreamChannel(x: number, z: number): StreamQueryResult | n
     }
   }
 
-  return {
-    dist: Math.sqrt(bestDistSq),
-    t: bestT,
-    waterY: bestWaterY,
-  };
+  streamQueryScratch.dist = Math.sqrt(bestDistSq);
+  streamQueryScratch.t = bestT;
+  streamQueryScratch.waterY = bestWaterY;
+  return streamQueryScratch;
 }
 
 export function isInStreamChannel(x: number, z: number, margin = 4.6): boolean {
