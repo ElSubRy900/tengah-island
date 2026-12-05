@@ -527,8 +527,6 @@ export class TownProps {
     const deckMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.pierTimber.map,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.045,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
         metalness: 0.04,
@@ -538,8 +536,7 @@ export class TownProps {
     const timberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x564333,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.03,
+        map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -710,8 +707,6 @@ export class TownProps {
     const roadMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.road.map,
-        bumpMap: textures.road.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.road.roughnessMap,
         roughness: 1.0,
         metalness: 0.02,
@@ -724,8 +719,6 @@ export class TownProps {
     const plainAsphaltMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.asphaltPlain.map,
-        bumpMap: textures.asphaltPlain.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.asphaltPlain.roughnessMap,
         roughness: 1.0,
         metalness: 0.02,
@@ -879,6 +872,8 @@ export class TownProps {
     }
 
     crosswalkMesh.instanceMatrix.needsUpdate = true;
+    crosswalkMesh.computeBoundingBox();
+    crosswalkMesh.computeBoundingSphere();
     this.instancedMeshes.push(crosswalkMesh);
     this.group.add(crosswalkMesh);
 
@@ -886,8 +881,6 @@ export class TownProps {
     const sidewalkMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.sidewalk.map,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.035,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
         metalness: 0.02,
@@ -1207,8 +1200,6 @@ export class TownProps {
     const concreteMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.sidewalk.map,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.03,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
       }),
@@ -1234,8 +1225,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xd6cab6,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.plasterWeathered.roughnessMap,
         roughness: 1.0,
       }),
@@ -1244,8 +1233,7 @@ export class TownProps {
     const timberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x6b4e38,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.025,
+        map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -1391,8 +1379,6 @@ export class TownProps {
     const concreteDeckMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.sidewalk.map,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.032,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
       }),
@@ -1402,8 +1388,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xe2dbce,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.plasterWeathered.roughnessMap,
         roughness: 1.0,
       }),
@@ -1413,8 +1397,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xddd4c6,
         map: textures.plasterStucco.map,
-        bumpMap: textures.plasterStucco.bumpMap,
-        bumpScale: 0.03,
         roughnessMap: textures.plasterStucco.roughnessMap,
         roughness: 1.0,
       }),
@@ -1626,14 +1608,14 @@ export class TownProps {
       this.trackGeo(mergeAndDisposeParts(microTealParts, { keepUv: false })),
       tealAccentMat,
     );
-    microTealMesh.castShadow = true;
+    microTealMesh.castShadow = false;
     microTealMesh.receiveShadow = true;
     plazaMicroGroup.add(microTealMesh);
 
     const boardPanelGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 1.25, 1.9));
     const boardPanel = new THREE.Mesh(boardPanelGeo, coralBandMat);
     boardPanel.position.set(26.4, floorY + 1.35, 16.5);
-    boardPanel.castShadow = true;
+    boardPanel.castShadow = false;
     plazaMicroGroup.add(boardPanel);
     collisionWorld.addBox3(26.16, floorY, 15.38, 26.64, floorY + 2.05, 17.62, true);
 
@@ -1696,8 +1678,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xd8d3c8,
         map: textures.sidewalk.map,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.02,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 0.85,
       }),
@@ -1707,8 +1687,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xe6dfd0,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.plasterWeathered.roughnessMap,
         roughness: 1.0,
       }),
@@ -1938,7 +1916,7 @@ export class TownProps {
       this.trackGeo(mergeAndDisposeParts(extGreenParts, { keepUv: false })),
       stripeGreenMat,
     );
-    extGreenMesh.castShadow = true;
+    extGreenMesh.castShadow = false;
     store.add(extGreenMesh);
 
     const extOrangeParts: THREE.BufferGeometry[] = [];
@@ -2073,16 +2051,16 @@ export class TownProps {
       this.trackGeo(mergeAndDisposeParts(intMetalParts, { keepUv: false })),
       metalMat,
     );
-    intMetalMesh.castShadow = true;
-    intMetalMesh.receiveShadow = true;
+    intMetalMesh.castShadow = false;
+    intMetalMesh.receiveShadow = false;
     martInteriorGroup.add(intMetalMesh);
 
     const intOrangeMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(intOrangeParts, { keepUv: false })),
       accentOrangeMat,
     );
-    intOrangeMesh.castShadow = true;
-    intOrangeMesh.receiveShadow = true;
+    intOrangeMesh.castShadow = false;
+    intOrangeMesh.receiveShadow = false;
     martInteriorGroup.add(intOrangeMesh);
 
     const intGreenMesh = new THREE.Mesh(
@@ -2156,8 +2134,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x8e6b4a,
         map: textures.pierTimber.map,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.03,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -2167,8 +2143,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xe8d9be,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.plasterWeathered.roughnessMap,
         roughness: 1.0,
       }),
@@ -2191,9 +2165,9 @@ export class TownProps {
     const darkWoodMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x523926,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.02,
-        roughness: 0.85,
+        map: textures.pierTimber.map,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 0.9,
       }),
     );
 
@@ -2380,7 +2354,7 @@ export class TownProps {
       this.trackGeo(mergeAndDisposeParts(extTealParts, { keepUv: false })),
       tealTrimMat,
     );
-    extTealMesh.castShadow = true;
+    extTealMesh.castShadow = false;
     cafe.add(extTealMesh);
 
     // Pitched Roof + Front Awning merged into 1 roofClayMat mesh
@@ -2549,16 +2523,16 @@ export class TownProps {
       this.trackGeo(mergeAndDisposeParts(intDarkWoodParts, { keepUv: true })),
       darkWoodMat,
     );
-    intDarkWoodMesh.castShadow = true;
-    intDarkWoodMesh.receiveShadow = true;
+    intDarkWoodMesh.castShadow = false;
+    intDarkWoodMesh.receiveShadow = false;
     cafeInteriorGroup.add(intDarkWoodMesh);
 
     const intTimberMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(intTimberParts, { keepUv: true })),
       timberFloorMat,
     );
-    intTimberMesh.castShadow = true;
-    intTimberMesh.receiveShadow = true;
+    intTimberMesh.castShadow = false;
+    intTimberMesh.receiveShadow = false;
     cafeInteriorGroup.add(intTimberMesh);
 
     const intTealMesh = new THREE.Mesh(
@@ -2587,8 +2561,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.045,
         roughnessMap: textures.plasterWeathered.roughnessMap,
         roughness: 1.0,
         vertexColors: true,
@@ -2598,8 +2570,6 @@ export class TownProps {
     const trimBatchMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.028,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
         vertexColors: true,
@@ -3068,7 +3038,8 @@ export class TownProps {
       vineMat,
     );
     vinesMesh.name = 'ShophouseVinesBatch';
-    vinesMesh.castShadow = true;
+    vinesMesh.castShadow = false;
+    vinesMesh.receiveShadow = false;
     this.group.add(vinesMesh);
 
     // Distance-culled regional micro batches (frames, corbels & louvered shutters)
@@ -3152,8 +3123,8 @@ export class TownProps {
 
       const acCasings = new THREE.InstancedMesh(acCasingGeo, acMat, this.acMounts.length);
       acCasings.name = 'InstancedAcCondensers';
-      acCasings.castShadow = true;
-      acCasings.receiveShadow = true;
+      acCasings.castShadow = false;
+      acCasings.receiveShadow = false;
 
       const acGrilles = new THREE.InstancedMesh(acGrilleGeo, acGrilleMat, this.acMounts.length);
       acGrilles.name = 'InstancedAcGrilles';
@@ -3169,6 +3140,10 @@ export class TownProps {
       }
       acCasings.instanceMatrix.needsUpdate = true;
       acGrilles.instanceMatrix.needsUpdate = true;
+      acCasings.computeBoundingBox();
+      acCasings.computeBoundingSphere();
+      acGrilles.computeBoundingBox();
+      acGrilles.computeBoundingSphere();
       this.instancedMeshes.push(acCasings, acGrilles);
       this.group.add(acCasings, acGrilles);
 
@@ -3181,8 +3156,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x875f3d,
         map: textures.pierTimber.map,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.025,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -3243,7 +3216,7 @@ export class TownProps {
       if (items.length === 0) return;
       const woodInst = new THREE.InstancedMesh(benchWoodGeo, benchWoodMat, items.length);
       woodInst.name = `${name}Wood`;
-      woodInst.castShadow = true;
+      woodInst.castShadow = false;
       woodInst.receiveShadow = true;
 
       const ironInst = new THREE.InstancedMesh(benchIronGeo, benchIronMat, items.length);
@@ -3269,6 +3242,10 @@ export class TownProps {
       }
       woodInst.instanceMatrix.needsUpdate = true;
       ironInst.instanceMatrix.needsUpdate = true;
+      woodInst.computeBoundingBox();
+      woodInst.computeBoundingSphere();
+      ironInst.computeBoundingBox();
+      ironInst.computeBoundingSphere();
       this.instancedMeshes.push(woodInst, ironInst);
       this.group.add(woodInst, ironInst);
       this.registerDistanceCull(woodInst, cullCx, cullCz, cullDist);
@@ -3309,8 +3286,6 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x8d6c49,
         map: textures.pierTimber.map,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.03,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -3335,7 +3310,7 @@ export class TownProps {
       if (items.length === 0) return;
       const crateInst = new THREE.InstancedMesh(crateGeo, crateMat, items.length);
       crateInst.name = name;
-      crateInst.castShadow = true;
+      crateInst.castShadow = false;
       crateInst.receiveShadow = true;
       for (let i = 0; i < items.length; i += 1) {
         const [cx, baseY, cz, rotY, sc] = items[i];
@@ -3347,6 +3322,8 @@ export class TownProps {
         collisionWorld.addBox(cx, cz, 0.9 * sc, 0.9 * sc, rotY);
       }
       crateInst.instanceMatrix.needsUpdate = true;
+      crateInst.computeBoundingBox();
+      crateInst.computeBoundingSphere();
       this.instancedMeshes.push(crateInst);
       this.group.add(crateInst);
       this.registerDistanceCull(crateInst, cullCx, cullCz, cullDist);
@@ -3362,7 +3339,7 @@ export class TownProps {
       if (items.length === 0) return;
       const drumInst = new THREE.InstancedMesh(drumGeo, drumMat, items.length);
       drumInst.name = name;
-      drumInst.castShadow = true;
+      drumInst.castShadow = false;
       drumInst.receiveShadow = true;
       const drumColor = new THREE.Color();
       for (let i = 0; i < items.length; i += 1) {
@@ -3380,6 +3357,8 @@ export class TownProps {
       if (drumInst.instanceColor) {
         drumInst.instanceColor.needsUpdate = true;
       }
+      drumInst.computeBoundingBox();
+      drumInst.computeBoundingSphere();
       this.instancedMeshes.push(drumInst);
       this.group.add(drumInst);
       this.registerDistanceCull(drumInst, cullCx, cullCz, cullDist);
@@ -3486,6 +3465,8 @@ export class TownProps {
         inst.setMatrixAt(i, matrices[i]);
       }
       inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingBox();
+      inst.computeBoundingSphere();
       this.instancedMeshes.push(inst);
       this.group.add(inst);
       if (targetBucket) {

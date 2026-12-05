@@ -796,7 +796,7 @@ export class TropicalFlora {
     }
 
     this.createInstancedBatch('InstancedCoconutPalmTrunks', palmArchetype.trunkGeo, woodMat, palmPlacements, true);
-    this.createInstancedBatch('InstancedCoconutPalmCoconuts', palmArchetype.coconutGeo, woodMat, palmPlacements, true);
+    this.createInstancedBatch('InstancedCoconutPalmCoconuts', palmArchetype.coconutGeo, woodMat, palmPlacements, false, false);
     this.createInstancedBatch('InstancedCoconutPalmFronds', palmArchetype.crownGeo, palmFrondMat, palmPlacements, true);
     this.createInstancedBatch('InstancedRainTreeTrunks', rainTreeArchetype.trunkGeo, woodMat, rainTreePlacements, true);
     this.createInstancedBatch('InstancedRainTreeCanopies', rainTreeArchetype.canopyGeo, rainCanopyMat, rainTreePlacements, true);
@@ -925,35 +925,75 @@ export class TropicalFlora {
   }
 
   private createInstancedBatch(
-    name: string,
+    baseName: string,
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
     items: readonly TreePlacement[],
     castShadow: boolean,
+    receiveShadow = true,
   ): void {
     if (items.length === 0) {
       return;
     }
 
-    const mesh = new THREE.InstancedMesh(geometry, material, items.length);
-    mesh.name = name;
-    mesh.castShadow = castShadow;
-    mesh.receiveShadow = true;
+    const buckets: Record<'NW' | 'NE' | 'SW' | 'SE', TreePlacement[]> = {
+      NW: [],
+      NE: [],
+      SW: [],
+      SE: [],
+    };
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const elems = item.matrix.elements;
+      const x = elems[12];
+      const z = elems[14];
+      const quad =
+        z < 0
+          ? x < 0
+            ? 'NW'
+            : 'NE'
+          : x < 0
+            ? 'SW'
+            : 'SE';
+      buckets[quad].push(item);
+    }
 
     const color = new THREE.Color();
-    for (let i = 0; i < items.length; i += 1) {
-      mesh.setMatrixAt(i, items[i].matrix);
-      color.setHex(items[i].colorHex);
-      mesh.setColorAt(i, color);
-    }
+    const quadrantOrder: ReadonlyArray<'NW' | 'NE' | 'SW' | 'SE'> = ['NW', 'NE', 'SW', 'SE'];
 
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) {
-      mesh.instanceColor.needsUpdate = true;
-    }
+    for (let q = 0; q < quadrantOrder.length; q += 1) {
+      const quadKey = quadrantOrder[q];
+      const qItems = buckets[quadKey];
+      if (qItems.length === 0) {
+        continue;
+      }
 
-    this.instancedMeshes.push(mesh);
-    this.group.add(mesh);
+      const mesh = new THREE.InstancedMesh(geometry, material, qItems.length);
+      mesh.name = `${baseName}_${quadKey}`;
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      mesh.frustumCulled = true;
+
+      for (let i = 0; i < qItems.length; i += 1) {
+        mesh.setMatrixAt(i, qItems[i].matrix);
+        color.setHex(qItems[i].colorHex);
+        mesh.setColorAt(i, color);
+      }
+
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) {
+        mesh.instanceColor.needsUpdate = true;
+      }
+      mesh.computeBoundingBox();
+      mesh.computeBoundingSphere();
+      if (mesh.boundingSphere) {
+        mesh.boundingSphere.radius += 0.85;
+      }
+
+      this.instancedMeshes.push(mesh);
+      this.group.add(mesh);
+    }
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {

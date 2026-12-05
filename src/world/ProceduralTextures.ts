@@ -2,7 +2,6 @@ import * as THREE from 'three';
 
 export interface PbrTextureSet {
   map: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 }
 
@@ -170,15 +169,12 @@ export class ProceduralTextureLibrary {
     const width = 256;
     const height = 1024;
     const colorCanvas = createCanvas(width, height);
-    const bumpCanvas = createCanvas(width, height);
     const roughCanvas = createCanvas(width, height);
 
     const colorImg = colorCanvas.ctx.createImageData(width, height);
-    const bumpImg = bumpCanvas.ctx.createImageData(width, height);
     const roughImg = roughCanvas.ctx.createImageData(width, height);
 
     const cData = colorImg.data;
-    const bData = bumpImg.data;
     const rData = roughImg.data;
 
     for (let y = 0; y < height; y += 1) {
@@ -191,27 +187,27 @@ export class ProceduralTextureLibrary {
         const fine = tileableNoise2D(u, v, 64, 256, 9.1);
         const micro = tileableNoise2D(u, v, 128, 512, 17.4);
 
-        // Sun-bleached tropical asphalt base (warmed for readable sunset/day contrast)
-        let r = 78 + coarse * 20 + fine * 11 + (micro - 0.5) * 8;
-        let g = 76 + coarse * 19 + fine * 10 + (micro - 0.5) * 8;
-        let b = 77 + coarse * 17 + fine * 9 + (micro - 0.5) * 8;
+        // Sun-bleached tropical asphalt base with enriched baked aggregate contrast
+        let r = 76 + coarse * 23 + fine * 14 + (micro - 0.5) * 11;
+        let g = 74 + coarse * 22 + fine * 13 + (micro - 0.5) * 11;
+        let b = 75 + coarse * 19 + fine * 11 + (micro - 0.5) * 10;
 
         // Subtle worn tire track bands
         const trackL = Math.exp(-Math.pow((x - 82) / 17, 2));
         const trackR = Math.exp(-Math.pow((x - 174) / 17, 2));
         const trackMask = Math.max(trackL, trackR);
-        r -= trackMask * 7;
-        g -= trackMask * 7;
-        b -= trackMask * 6;
+        r -= trackMask * 8;
+        g -= trackMask * 8;
+        b -= trackMask * 7;
 
         // Coastal wind-blown sand creeping over asphalt edges
         const edgeDist = Math.min(x, width - 1 - x);
         const sandEdgeNoise = tileableFbm2D(u, v, 6, 24, 2, 5.2) * 14;
         const edgeDust = 1 - smoothstep(4, 38 + sandEdgeNoise, edgeDist);
         if (edgeDust > 0.01) {
-          r = THREE.MathUtils.lerp(r, 184 + fine * 16, edgeDust * 0.58);
-          g = THREE.MathUtils.lerp(g, 160 + fine * 14, edgeDust * 0.58);
-          b = THREE.MathUtils.lerp(b, 122 + fine * 10, edgeDust * 0.58);
+          r = THREE.MathUtils.lerp(r, 186 + fine * 18, edgeDust * 0.58);
+          g = THREE.MathUtils.lerp(g, 162 + fine * 16, edgeDust * 0.58);
+          b = THREE.MathUtils.lerp(b, 122 + fine * 12, edgeDust * 0.58);
         }
 
         cData[idx] = clampByte(r);
@@ -219,14 +215,8 @@ export class ProceduralTextureLibrary {
         cData[idx + 2] = clampByte(b);
         cData[idx + 3] = 255;
 
-        const bumpVal = clampByte(112 + coarse * 38 + fine * 44 + micro * 32 - edgeDust * 18);
-        bData[idx] = bumpVal;
-        bData[idx + 1] = bumpVal;
-        bData[idx + 2] = bumpVal;
-        bData[idx + 3] = 255;
-
         // Rough matte asphalt with slightly smoother polished tire paths
-        const roughVal = clampByte(224 + coarse * 18 + fine * 10 - trackMask * 38 + edgeDust * 14);
+        const roughVal = clampByte(222 + coarse * 21 + fine * 13 - trackMask * 42 + edgeDust * 14);
         rData[idx] = roughVal;
         rData[idx + 1] = roughVal;
         rData[idx + 2] = roughVal;
@@ -235,7 +225,6 @@ export class ProceduralTextureLibrary {
     }
 
     colorCanvas.ctx.putImageData(colorImg, 0, 0);
-    bumpCanvas.ctx.putImageData(bumpImg, 0, 0);
     roughCanvas.ctx.putImageData(roughImg, 0, 0);
 
     // Worn faded edge lines
@@ -253,15 +242,12 @@ export class ProceduralTextureLibrary {
       cCtx.fillRect(width / 2 - 4, y + 32, 8, 4);
     }
 
-    // Branching weathered cracks on albedo + bump + roughness
-    const bCtx = bumpCanvas.ctx;
+    // Branching weathered cracks on albedo + roughness (crisper dark crevices)
     const rCtx = roughCanvas.ctx;
-    cCtx.strokeStyle = 'rgba(20, 20, 24, 0.55)';
-    bCtx.strokeStyle = 'rgba(18, 18, 18, 0.85)';
-    rCtx.strokeStyle = 'rgba(248, 248, 248, 0.75)';
-    cCtx.lineWidth = 1.6;
-    bCtx.lineWidth = 2.0;
-    rCtx.lineWidth = 1.8;
+    cCtx.strokeStyle = 'rgba(16, 16, 20, 0.72)';
+    rCtx.strokeStyle = 'rgba(250, 250, 250, 0.82)';
+    cCtx.lineWidth = 1.75;
+    rCtx.lineWidth = 1.9;
 
     for (let c = 0; c < 14; c += 1) {
       const startX = 28 + ((c * 53) % (width - 56));
@@ -269,7 +255,7 @@ export class ProceduralTextureLibrary {
       const dx1 = c % 2 === 0 ? 18 : -17;
       const dx2 = c % 2 === 0 ? 31 : -27;
 
-      for (const ctx of [cCtx, bCtx, rCtx]) {
+      for (const ctx of [cCtx, rCtx]) {
         ctx.beginPath();
         ctx.moveTo(startX, startY);
         ctx.lineTo(startX + dx1, startY + 15);
@@ -287,7 +273,6 @@ export class ProceduralTextureLibrary {
 
     return {
       map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
-      bumpMap: this.finalizeTexture(bumpCanvas.canvas, { ...optsBase, isColorMap: false }),
       roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
     };
   }
@@ -295,15 +280,12 @@ export class ProceduralTextureLibrary {
   private createAsphaltPlainSet(): PbrTextureSet {
     const size = 256;
     const colorCanvas = createCanvas(size, size);
-    const bumpCanvas = createCanvas(size, size);
     const roughCanvas = createCanvas(size, size);
 
     const colorImg = colorCanvas.ctx.createImageData(size, size);
-    const bumpImg = bumpCanvas.ctx.createImageData(size, size);
     const roughImg = roughCanvas.ctx.createImageData(size, size);
 
     const cData = colorImg.data;
-    const bData = bumpImg.data;
     const rData = roughImg.data;
 
     for (let y = 0; y < size; y += 1) {
@@ -316,22 +298,16 @@ export class ProceduralTextureLibrary {
         const fine = tileableNoise2D(u, v, 64, 64, 11.7);
         const micro = tileableNoise2D(u, v, 128, 128, 22.9);
 
-        const r = 79 + coarse * 19 + fine * 11 + (micro - 0.5) * 8;
-        const g = 77 + coarse * 18 + fine * 10 + (micro - 0.5) * 8;
-        const b = 78 + coarse * 16 + fine * 9 + (micro - 0.5) * 8;
+        const r = 77 + coarse * 23 + fine * 14 + (micro - 0.5) * 11;
+        const g = 75 + coarse * 21 + fine * 13 + (micro - 0.5) * 11;
+        const b = 76 + coarse * 19 + fine * 11 + (micro - 0.5) * 10;
 
         cData[idx] = clampByte(r);
         cData[idx + 1] = clampByte(g);
         cData[idx + 2] = clampByte(b);
         cData[idx + 3] = 255;
 
-        const bumpVal = clampByte(112 + coarse * 38 + fine * 44 + micro * 32);
-        bData[idx] = bumpVal;
-        bData[idx + 1] = bumpVal;
-        bData[idx + 2] = bumpVal;
-        bData[idx + 3] = 255;
-
-        const roughVal = clampByte(222 + coarse * 18 + fine * 10);
+        const roughVal = clampByte(220 + coarse * 22 + fine * 13);
         rData[idx] = roughVal;
         rData[idx + 1] = roughVal;
         rData[idx + 2] = roughVal;
@@ -340,23 +316,19 @@ export class ProceduralTextureLibrary {
     }
 
     colorCanvas.ctx.putImageData(colorImg, 0, 0);
-    bumpCanvas.ctx.putImageData(bumpImg, 0, 0);
     roughCanvas.ctx.putImageData(roughImg, 0, 0);
 
     const cCtx = colorCanvas.ctx;
-    const bCtx = bumpCanvas.ctx;
     const rCtx = roughCanvas.ctx;
-    cCtx.strokeStyle = 'rgba(20, 20, 24, 0.45)';
-    bCtx.strokeStyle = 'rgba(18, 18, 18, 0.8)';
-    rCtx.strokeStyle = 'rgba(248, 248, 248, 0.72)';
-    cCtx.lineWidth = 1.4;
-    bCtx.lineWidth = 1.8;
-    rCtx.lineWidth = 1.6;
+    cCtx.strokeStyle = 'rgba(16, 16, 20, 0.62)';
+    rCtx.strokeStyle = 'rgba(250, 250, 250, 0.8)';
+    cCtx.lineWidth = 1.6;
+    rCtx.lineWidth = 1.7;
 
     for (let c = 0; c < 6; c += 1) {
       const sx = 32 + ((c * 43) % (size - 64));
       const sy = 28 + ((c * 51) % (size - 56));
-      for (const ctx of [cCtx, bCtx, rCtx]) {
+      for (const ctx of [cCtx, rCtx]) {
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         ctx.lineTo(sx + (c % 2 === 0 ? 22 : -18), sy + 18);
@@ -374,7 +346,6 @@ export class ProceduralTextureLibrary {
 
     return {
       map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
-      bumpMap: this.finalizeTexture(bumpCanvas.canvas, { ...optsBase, isColorMap: false }),
       roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
     };
   }
@@ -383,15 +354,12 @@ export class ProceduralTextureLibrary {
     const width = 256;
     const height = 512;
     const colorCanvas = createCanvas(width, height);
-    const bumpCanvas = createCanvas(width, height);
     const roughCanvas = createCanvas(width, height);
 
     const colorImg = colorCanvas.ctx.createImageData(width, height);
-    const bumpImg = bumpCanvas.ctx.createImageData(width, height);
     const roughImg = roughCanvas.ctx.createImageData(width, height);
 
     const cData = colorImg.data;
-    const bData = bumpImg.data;
     const rData = roughImg.data;
 
     for (let y = 0; y < height; y += 1) {
@@ -399,8 +367,9 @@ export class ProceduralTextureLibrary {
       const slabIndex = Math.floor(y / 64);
       const slabLocalY = y % 64;
       const isJoint = slabLocalY <= 1 || slabLocalY >= 63;
+      const isBevelHighlight = slabLocalY === 2;
       const nearJoint = Math.exp(-Math.min(slabLocalY, 64 - slabLocalY) * 0.24);
-      const slabShift = (hash2D(slabIndex, 3, 4.1) - 0.5) * 10;
+      const slabShift = (hash2D(slabIndex, 3, 4.1) - 0.5) * 12;
 
       for (let x = 0; x < width; x += 1) {
         const u = x / width;
@@ -410,22 +379,28 @@ export class ProceduralTextureLibrary {
         const grit = tileableNoise2D(u, v, 64, 128, 33.7);
         const micro = tileableNoise2D(u, v, 128, 256, 48.2);
 
-        let r = 154 + slabShift + (blotch - 0.5) * 20 + (grit - 0.5) * 14 + (micro - 0.5) * 8;
-        let g = 145 + slabShift + (blotch - 0.5) * 18 + (grit - 0.5) * 13 + (micro - 0.5) * 8;
-        let b = 128 + slabShift * 0.8 + (blotch - 0.5) * 16 + (grit - 0.5) * 11 + (micro - 0.5) * 7;
+        let r = 154 + slabShift + (blotch - 0.5) * 24 + (grit - 0.5) * 18 + (micro - 0.5) * 10;
+        let g = 145 + slabShift + (blotch - 0.5) * 22 + (grit - 0.5) * 16 + (micro - 0.5) * 10;
+        let b = 128 + slabShift * 0.8 + (blotch - 0.5) * 19 + (grit - 0.5) * 14 + (micro - 0.5) * 9;
 
         // Subtle moss/damp grime hugging expansion joints
         if (nearJoint > 0.04) {
           const mossiness = nearJoint * smoothstep(0.38, 0.72, blotch);
-          r = THREE.MathUtils.lerp(r, 98, mossiness * 0.55);
-          g = THREE.MathUtils.lerp(g, 108, mossiness * 0.5);
-          b = THREE.MathUtils.lerp(b, 82, mossiness * 0.55);
+          r = THREE.MathUtils.lerp(r, 94, mossiness * 0.58);
+          g = THREE.MathUtils.lerp(g, 106, mossiness * 0.54);
+          b = THREE.MathUtils.lerp(b, 78, mossiness * 0.58);
+        }
+
+        if (isBevelHighlight) {
+          r += 16;
+          g += 15;
+          b += 13;
         }
 
         if (isJoint) {
-          r *= 0.56;
-          g *= 0.56;
-          b *= 0.56;
+          r *= 0.48;
+          g *= 0.48;
+          b *= 0.48;
         }
 
         cData[idx] = clampByte(r);
@@ -433,17 +408,9 @@ export class ProceduralTextureLibrary {
         cData[idx + 2] = clampByte(b);
         cData[idx + 3] = 255;
 
-        const bumpVal = isJoint
-          ? 24
-          : clampByte(132 + (blotch - 0.5) * 34 + (grit - 0.5) * 46 + (micro - 0.5) * 28);
-        bData[idx] = bumpVal;
-        bData[idx + 1] = bumpVal;
-        bData[idx + 2] = bumpVal;
-        bData[idx + 3] = 255;
-
         const roughVal = isJoint
-          ? 245
-          : clampByte(226 + (grit - 0.5) * 22 - nearJoint * 22);
+          ? 248
+          : clampByte(224 + (grit - 0.5) * 26 - nearJoint * 24);
         rData[idx] = roughVal;
         rData[idx + 1] = roughVal;
         rData[idx + 2] = roughVal;
@@ -452,7 +419,6 @@ export class ProceduralTextureLibrary {
     }
 
     colorCanvas.ctx.putImageData(colorImg, 0, 0);
-    bumpCanvas.ctx.putImageData(bumpImg, 0, 0);
     roughCanvas.ctx.putImageData(roughImg, 0, 0);
 
     const optsBase = {
@@ -464,7 +430,6 @@ export class ProceduralTextureLibrary {
 
     return {
       map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
-      bumpMap: this.finalizeTexture(bumpCanvas.canvas, { ...optsBase, isColorMap: false }),
       roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
     };
   }
@@ -472,15 +437,12 @@ export class ProceduralTextureLibrary {
   private createPlasterSet(withMossWeathering: boolean): PbrTextureSet {
     const size = 256;
     const colorCanvas = createCanvas(size, size);
-    const bumpCanvas = createCanvas(size, size);
     const roughCanvas = createCanvas(size, size);
 
     const colorImg = colorCanvas.ctx.createImageData(size, size);
-    const bumpImg = bumpCanvas.ctx.createImageData(size, size);
     const roughImg = roughCanvas.ctx.createImageData(size, size);
 
     const cData = colorImg.data;
-    const bData = bumpImg.data;
     const rData = roughImg.data;
 
     for (let y = 0; y < size; y += 1) {
@@ -493,37 +455,34 @@ export class ProceduralTextureLibrary {
         const grain = tileableNoise2D(u, v, 32, 32, 77.9);
         const hairline = tileableNoise2D(u * 1.4, v * 0.7, 16, 16, 91.5);
 
-        // Light neutral plaster tint so material.color preserves building palette
-        let r = 234 + (trowel - 0.5) * 20 + (grain - 0.5) * 10;
-        let g = 232 + (trowel - 0.5) * 19 + (grain - 0.5) * 10;
-        let b = 226 + (trowel - 0.5) * 18 + (grain - 0.5) * 9;
+        // Light neutral plaster tint with crisp baked trowel & hairline relief
+        let r = 234 + (trowel - 0.5) * 26 + (grain - 0.5) * 14;
+        let g = 232 + (trowel - 0.5) * 24 + (grain - 0.5) * 14;
+        let b = 226 + (trowel - 0.5) * 23 + (grain - 0.5) * 13;
 
-        let bumpVal = 136 + (trowel - 0.5) * 44 + (grain - 0.5) * 32;
-        let roughVal = 224 + (trowel - 0.5) * 24 + (grain - 0.5) * 14;
+        let roughVal = 222 + (trowel - 0.5) * 28 + (grain - 0.5) * 18;
 
         if (hairline > 0.92 && trowel > 0.55) {
-          r -= 14;
-          g -= 14;
-          b -= 13;
-          bumpVal -= 22;
+          r -= 22;
+          g -= 22;
+          b -= 20;
         }
 
         if (withMossWeathering) {
           // Subtle tropical dampness & moss rising smoothly from bottom edge (v -> 1)
           const mossHeightMask = smoothstep(0.68, 0.99, v + (trowel - 0.5) * 0.14);
           const mossPatch = mossHeightMask * smoothstep(0.32, 0.74, trowel * 0.7 + grain * 0.3);
-          const dampBand = smoothstep(0.76, 1.0, v) * 0.22;
+          const dampBand = smoothstep(0.76, 1.0, v) * 0.24;
 
           r *= 1 - dampBand * 0.45;
           g *= 1 - dampBand * 0.34;
           b *= 1 - dampBand * 0.48;
 
           if (mossPatch > 0.01) {
-            r = THREE.MathUtils.lerp(r, 128, mossPatch * 0.65);
-            g = THREE.MathUtils.lerp(g, 154, mossPatch * 0.55);
-            b = THREE.MathUtils.lerp(b, 102, mossPatch * 0.65);
-            bumpVal += mossPatch * 26;
-            roughVal -= mossHeightMask * 22;
+            r = THREE.MathUtils.lerp(r, 124, mossPatch * 0.68);
+            g = THREE.MathUtils.lerp(g, 152, mossPatch * 0.58);
+            b = THREE.MathUtils.lerp(b, 98, mossPatch * 0.68);
+            roughVal -= mossHeightMask * 24;
           }
         }
 
@@ -531,12 +490,6 @@ export class ProceduralTextureLibrary {
         cData[idx + 1] = clampByte(g);
         cData[idx + 2] = clampByte(b);
         cData[idx + 3] = 255;
-
-        const bByte = clampByte(bumpVal);
-        bData[idx] = bByte;
-        bData[idx + 1] = bByte;
-        bData[idx + 2] = bByte;
-        bData[idx + 3] = 255;
 
         const rByte = clampByte(roughVal);
         rData[idx] = rByte;
@@ -547,7 +500,6 @@ export class ProceduralTextureLibrary {
     }
 
     colorCanvas.ctx.putImageData(colorImg, 0, 0);
-    bumpCanvas.ctx.putImageData(bumpImg, 0, 0);
     roughCanvas.ctx.putImageData(roughImg, 0, 0);
 
     const optsBase = {
@@ -559,7 +511,6 @@ export class ProceduralTextureLibrary {
 
     return {
       map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
-      bumpMap: this.finalizeTexture(bumpCanvas.canvas, { ...optsBase, isColorMap: false }),
       roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
     };
   }
@@ -570,22 +521,20 @@ export class ProceduralTextureLibrary {
     const plankHeight = 16;
 
     const colorCanvas = createCanvas(width, height);
-    const bumpCanvas = createCanvas(width, height);
     const roughCanvas = createCanvas(width, height);
 
     const colorImg = colorCanvas.ctx.createImageData(width, height);
-    const bumpImg = bumpCanvas.ctx.createImageData(width, height);
     const roughImg = roughCanvas.ctx.createImageData(width, height);
 
     const cData = colorImg.data;
-    const bData = bumpImg.data;
     const rData = roughImg.data;
 
     for (let y = 0; y < height; y += 1) {
       const plankIdx = Math.floor(y / plankHeight);
       const localY = y % plankHeight;
       const isGap = localY === 0 || localY === plankHeight - 1;
-      const plankTone = (hash2D(plankIdx, 7, 11.4) - 0.5) * 24;
+      const isBevelEdge = localY === 1;
+      const plankTone = (hash2D(plankIdx, 7, 11.4) - 0.5) * 28;
       const plankSeed = hash2D(plankIdx, 19, 2.8) * 31.7;
       const v = y / height;
 
@@ -598,32 +547,30 @@ export class ProceduralTextureLibrary {
         const fineGrain = tileableNoise2D(u + plankSeed * 0.3, v * 8.0, 12, 160, 114.9);
         const centerWear = Math.exp(-Math.pow((u - 0.5) / 0.28, 2));
 
-        let r = 108 + plankTone + (fiber - 0.5) * 26 + (fineGrain - 0.5) * 14 + centerWear * 10;
-        let g = 84 + plankTone * 0.85 + (fiber - 0.5) * 21 + (fineGrain - 0.5) * 12 + centerWear * 8;
-        let b = 61 + plankTone * 0.65 + (fiber - 0.5) * 15 + (fineGrain - 0.5) * 9 + centerWear * 7;
+        let r = 108 + plankTone + (fiber - 0.5) * 32 + (fineGrain - 0.5) * 18 + centerWear * 12;
+        let g = 84 + plankTone * 0.85 + (fiber - 0.5) * 26 + (fineGrain - 0.5) * 15 + centerWear * 10;
+        let b = 61 + plankTone * 0.65 + (fiber - 0.5) * 19 + (fineGrain - 0.5) * 11 + centerWear * 8;
 
-        let bumpVal = 134 + (fiber - 0.5) * 46 + (fineGrain - 0.5) * 34;
-        let roughVal = 224 + (fiber - 0.5) * 20 - centerWear * 32;
+        let roughVal = 222 + (fiber - 0.5) * 24 - centerWear * 36;
+
+        if (isBevelEdge) {
+          r += 14;
+          g += 11;
+          b += 8;
+        }
 
         // Subtle salt-bleached edge grain and dark seam grooves
         if (isGap) {
-          r *= 0.34;
-          g *= 0.34;
-          b *= 0.34;
-          bumpVal = 18;
-          roughVal = 246;
+          r *= 0.28;
+          g *= 0.28;
+          b *= 0.28;
+          roughVal = 248;
         }
 
         cData[idx] = clampByte(r);
         cData[idx + 1] = clampByte(g);
         cData[idx + 2] = clampByte(b);
         cData[idx + 3] = 255;
-
-        const bByte = clampByte(bumpVal);
-        bData[idx] = bByte;
-        bData[idx + 1] = bByte;
-        bData[idx + 2] = bByte;
-        bData[idx + 3] = 255;
 
         const rByte = clampByte(roughVal);
         rData[idx] = rByte;
@@ -634,20 +581,15 @@ export class ProceduralTextureLibrary {
     }
 
     colorCanvas.ctx.putImageData(colorImg, 0, 0);
-    bumpCanvas.ctx.putImageData(bumpImg, 0, 0);
     roughCanvas.ctx.putImageData(roughImg, 0, 0);
 
     // Subtle weathered nail heads along plank ends
     const cCtx = colorCanvas.ctx;
-    const bCtx = bumpCanvas.ctx;
     for (let y = plankHeight * 0.5; y < height; y += plankHeight) {
       for (const nx of [14, width - 14]) {
-        cCtx.fillStyle = 'rgba(38, 30, 24, 0.72)';
+        cCtx.fillStyle = 'rgba(32, 24, 18, 0.82)';
         cCtx.fillRect(nx - 1.5, y - 3, 3, 3);
         cCtx.fillRect(nx - 1.5, y + 2, 3, 3);
-        bCtx.fillStyle = 'rgba(42, 42, 42, 0.85)';
-        bCtx.fillRect(nx - 1.5, y - 3, 3, 3);
-        bCtx.fillRect(nx - 1.5, y + 2, 3, 3);
       }
     }
 
@@ -660,7 +602,6 @@ export class ProceduralTextureLibrary {
 
     return {
       map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
-      bumpMap: this.finalizeTexture(bumpCanvas.canvas, { ...optsBase, isColorMap: false }),
       roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
     };
   }
@@ -668,15 +609,12 @@ export class ProceduralTextureLibrary {
   private createTerrainSandSet(): PbrTextureSet {
     const size = 256;
     const colorCanvas = createCanvas(size, size);
-    const bumpCanvas = createCanvas(size, size);
     const roughCanvas = createCanvas(size, size);
 
     const colorImg = colorCanvas.ctx.createImageData(size, size);
-    const bumpImg = bumpCanvas.ctx.createImageData(size, size);
     const roughImg = roughCanvas.ctx.createImageData(size, size);
 
     const cData = colorImg.data;
-    const bData = bumpImg.data;
     const rData = roughImg.data;
 
     const tau = Math.PI * 2;
@@ -692,20 +630,14 @@ export class ProceduralTextureLibrary {
         const fineGrain = tileableNoise2D(u, v, 64, 64, 144.2);
         const sparkle = tileableNoise2D(u, v, 128, 128, 159.8);
 
-        // Bright neutral detail multiplier for vertexColors sand
-        const shade = 224 + ripple * 20 + (fineGrain - 0.5) * 14 + (sparkle > 0.92 ? 10 : 0);
+        // Bright neutral detail multiplier for vertexColors sand (crisp baked wind ripples)
+        const shade = 220 + ripple * 27 + (fineGrain - 0.5) * 18 + (sparkle > 0.92 ? 12 : 0);
         cData[idx] = clampByte(shade + 3);
         cData[idx + 1] = clampByte(shade + 1);
         cData[idx + 2] = clampByte(shade - 4);
         cData[idx + 3] = 255;
 
-        const bumpVal = clampByte(106 + ripple * 76 + (fineGrain - 0.5) * 34);
-        bData[idx] = bumpVal;
-        bData[idx + 1] = bumpVal;
-        bData[idx + 2] = bumpVal;
-        bData[idx + 3] = 255;
-
-        const roughVal = clampByte(218 + (fineGrain - 0.5) * 20 - (sparkle > 0.94 ? 42 : 0));
+        const roughVal = clampByte(216 + (fineGrain - 0.5) * 24 - ripple * 10 - (sparkle > 0.94 ? 46 : 0));
         rData[idx] = roughVal;
         rData[idx + 1] = roughVal;
         rData[idx + 2] = roughVal;
@@ -714,7 +646,6 @@ export class ProceduralTextureLibrary {
     }
 
     colorCanvas.ctx.putImageData(colorImg, 0, 0);
-    bumpCanvas.ctx.putImageData(bumpImg, 0, 0);
     roughCanvas.ctx.putImageData(roughImg, 0, 0);
 
     const optsBase = {
@@ -726,7 +657,6 @@ export class ProceduralTextureLibrary {
 
     return {
       map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
-      bumpMap: this.finalizeTexture(bumpCanvas.canvas, { ...optsBase, isColorMap: false }),
       roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
     };
   }
@@ -734,15 +664,12 @@ export class ProceduralTextureLibrary {
   private createTerrainGrassSet(): PbrTextureSet {
     const size = 256;
     const colorCanvas = createCanvas(size, size);
-    const bumpCanvas = createCanvas(size, size);
     const roughCanvas = createCanvas(size, size);
 
     const colorImg = colorCanvas.ctx.createImageData(size, size);
-    const bumpImg = bumpCanvas.ctx.createImageData(size, size);
     const roughImg = roughCanvas.ctx.createImageData(size, size);
 
     const cData = colorImg.data;
-    const bData = bumpImg.data;
     const rData = roughImg.data;
 
     for (let y = 0; y < size; y += 1) {
@@ -755,16 +682,16 @@ export class ProceduralTextureLibrary {
         const blade = tileableNoise2D(u, v, 32, 32, 217.4);
         const soil = tileableNoise2D(u, v, 64, 64, 231.9);
 
-        // Multi-tone neutral/warm turf & soil modulation over vertexColors
+        // Multi-tone neutral/warm turf & soil modulation over vertexColors (crisper clump/blade contrast)
         const soilPatch = smoothstep(0.58, 0.88, clump);
-        let r = 232 + (clump - 0.5) * 24 + (blade - 0.5) * 18 + soilPatch * 14;
-        let g = 242 + (clump - 0.5) * 20 + (blade - 0.5) * 20 - soilPatch * 10;
-        let b = 220 + (clump - 0.5) * 18 + (blade - 0.5) * 14 - soilPatch * 8;
+        let r = 230 + (clump - 0.5) * 30 + (blade - 0.5) * 24 + soilPatch * 16;
+        let g = 240 + (clump - 0.5) * 26 + (blade - 0.5) * 25 - soilPatch * 12;
+        let b = 218 + (clump - 0.5) * 22 + (blade - 0.5) * 18 - soilPatch * 10;
 
         if (soil > 0.78) {
-          r += 8;
-          g -= 8;
-          b -= 8;
+          r += 9;
+          g -= 10;
+          b -= 10;
         }
 
         cData[idx] = clampByte(r);
@@ -772,13 +699,7 @@ export class ProceduralTextureLibrary {
         cData[idx + 2] = clampByte(b);
         cData[idx + 3] = 255;
 
-        const bumpVal = clampByte(118 + (clump - 0.5) * 52 + (blade - 0.5) * 48 + (soil - 0.5) * 28);
-        bData[idx] = bumpVal;
-        bData[idx + 1] = bumpVal;
-        bData[idx + 2] = bumpVal;
-        bData[idx + 3] = 255;
-
-        const roughVal = clampByte(228 + (clump - 0.5) * 18 + (blade - 0.5) * 16);
+        const roughVal = clampByte(226 + (clump - 0.5) * 22 + (blade - 0.5) * 20);
         rData[idx] = roughVal;
         rData[idx + 1] = roughVal;
         rData[idx + 2] = roughVal;
@@ -787,7 +708,6 @@ export class ProceduralTextureLibrary {
     }
 
     colorCanvas.ctx.putImageData(colorImg, 0, 0);
-    bumpCanvas.ctx.putImageData(bumpImg, 0, 0);
     roughCanvas.ctx.putImageData(roughImg, 0, 0);
 
     const optsBase = {
@@ -799,7 +719,6 @@ export class ProceduralTextureLibrary {
 
     return {
       map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
-      bumpMap: this.finalizeTexture(bumpCanvas.canvas, { ...optsBase, isColorMap: false }),
       roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
     };
   }

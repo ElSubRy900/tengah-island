@@ -116,7 +116,7 @@ export class IslandWorld {
       this.geometriesToDispose,
       this.materialsToDispose,
     );
-    this.rootGroup.add(terrainBuild.mesh);
+    this.rootGroup.add(terrainBuild.group);
 
     this.townProps = new TownProps(this.collisionWorld, this.textures);
     this.townProps.updateNightLighting(atmState.lampFactor, atmState.windowFactor, 0);
@@ -292,8 +292,6 @@ export class IslandWorld {
     const stoneMat = this.trackMaterial(
       new THREE.MeshStandardMaterial({
         color: 0x736b61,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
         flatShading: true,
@@ -304,8 +302,6 @@ export class IslandWorld {
       new THREE.MeshStandardMaterial({
         color: 0xebe1d0,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.045,
         roughnessMap: textures.plasterWeathered.roughnessMap,
         roughness: 1.0,
         flatShading: true,
@@ -316,8 +312,6 @@ export class IslandWorld {
       new THREE.MeshStandardMaterial({
         color: 0xebe1d0,
         map: textures.plasterStucco.map,
-        bumpMap: textures.plasterStucco.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.plasterStucco.roughnessMap,
         roughness: 1.0,
         flatShading: true,
@@ -328,8 +322,6 @@ export class IslandWorld {
       new THREE.MeshStandardMaterial({
         color: 0xb14b36,
         map: textures.plasterStucco.map,
-        bumpMap: textures.plasterStucco.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.plasterStucco.roughnessMap,
         roughness: 1.0,
         flatShading: true,
@@ -429,7 +421,7 @@ export class IslandWorld {
       const a = (i / 6) * Math.PI * 2;
       const mullion = new THREE.Mesh(mullionGeo, darkIronMat);
       mullion.position.set(Math.cos(a) * 0.94, lanternY, Math.sin(a) * 0.94);
-      mullion.castShadow = true;
+      mullion.castShadow = false;
       lighthouse.add(mullion);
     }
 
@@ -492,8 +484,6 @@ export class IslandWorld {
     const boulderMat = this.trackMaterial(
       new THREE.MeshStandardMaterial({
         color: 0x6b6359,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.045,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
         flatShading: true,
@@ -506,10 +496,16 @@ export class IslandWorld {
       return v - Math.floor(v);
     };
 
-    const transforms: THREE.Matrix4[] = [];
+    const buckets: Record<'NW' | 'NE' | 'SW' | 'SE', THREE.Matrix4[]> = {
+      NW: [],
+      NE: [],
+      SW: [],
+      SE: [],
+    };
     const dummy = new THREE.Object3D();
+    let totalPlaced = 0;
 
-    for (let i = 0; i < 290 && transforms.length < 140; i += 1) {
+    for (let i = 0; i < 290 && totalPlaced < 140; i += 1) {
       const angle = (i / 290) * Math.PI * 2 + rand(i * 3 + 1) * 0.18;
       const dist = 54 + rand(i * 3 + 2) * 145;
       const x = Math.cos(angle) * dist;
@@ -555,20 +551,39 @@ export class IslandWorld {
       dummy.rotation.set(rotY * 0.18, rotY, rotY * 0.14);
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
-      transforms.push(dummy.matrix.clone());
+
+      const quad =
+        z < 0
+          ? x < 0
+            ? 'NW'
+            : 'NE'
+          : x < 0
+            ? 'SW'
+            : 'SE';
+      buckets[quad].push(dummy.matrix.clone());
+      totalPlaced += 1;
 
       this.collisionWorld.addCircle(x, z, Math.max(sx, sz) * 0.8);
     }
 
-    if (transforms.length > 0) {
+    const quadrantOrder: ReadonlyArray<'NW' | 'NE' | 'SW' | 'SE'> = ['NW', 'NE', 'SW', 'SE'];
+    for (let q = 0; q < quadrantOrder.length; q += 1) {
+      const quadKey = quadrantOrder[q];
+      const transforms = buckets[quadKey];
+      if (transforms.length === 0) {
+        continue;
+      }
       const boulders = new THREE.InstancedMesh(boulderGeo, boulderMat, transforms.length);
-      boulders.name = 'InstancedShorelineBoulders';
+      boulders.name = `InstancedShorelineBoulders_${quadKey}`;
       boulders.castShadow = true;
       boulders.receiveShadow = true;
+      boulders.frustumCulled = true;
       for (let i = 0; i < transforms.length; i += 1) {
         boulders.setMatrixAt(i, transforms[i]);
       }
       boulders.instanceMatrix.needsUpdate = true;
+      boulders.computeBoundingBox();
+      boulders.computeBoundingSphere();
       this.instancedMeshes.push(boulders);
       parent.add(boulders);
     }
@@ -628,9 +643,11 @@ function createTerrainWithTracker(
   textures: ProceduralTextureLibrary,
   geometries: THREE.BufferGeometry[],
   materials: THREE.Material[],
-): { mesh: THREE.Mesh } {
+): { group: THREE.Group } {
   const build = createIslandTerrainMesh(textures);
-  geometries.push(build.geometry);
+  for (let i = 0; i < build.geometries.length; i += 1) {
+    geometries.push(build.geometries[i]);
+  }
   materials.push(build.material);
-  return { mesh: build.mesh };
+  return { group: build.group };
 }

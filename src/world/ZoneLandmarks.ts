@@ -311,6 +311,8 @@ export class ZoneLandmarks {
     const streamMesh = new THREE.Mesh(geometry, material);
     streamMesh.name = 'RainforestFreshwaterStream';
     streamMesh.renderOrder = 4;
+    streamMesh.castShadow = false;
+    streamMesh.receiveShadow = false;
     this.group.add(streamMesh);
   }
 
@@ -324,8 +326,6 @@ export class ZoneLandmarks {
     const deckMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.pierTimber.map,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -334,8 +334,7 @@ export class ZoneLandmarks {
     const timberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x5c422f,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.03,
+        map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -344,8 +343,7 @@ export class ZoneLandmarks {
     const stoneMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x6f685f,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.04,
+        map: textures.sidewalk.map,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
       }),
@@ -539,8 +537,6 @@ export class ZoneLandmarks {
     const boulderMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x5c6156,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.045,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
         flatShading: true,
@@ -593,12 +589,14 @@ export class ZoneLandmarks {
     if (transforms.length > 0) {
       const inst = new THREE.InstancedMesh(boulderGeo, boulderMat, transforms.length);
       inst.name = 'StreamBankBoulders';
-      inst.castShadow = true;
+      inst.castShadow = false;
       inst.receiveShadow = true;
       for (let i = 0; i < transforms.length; i += 1) {
         inst.setMatrixAt(i, transforms[i]);
       }
       inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingBox();
+      inst.computeBoundingSphere();
       this.instancedMeshes.push(inst);
       this.group.add(inst);
     }
@@ -619,8 +617,6 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0xa29c91,
         map: textures.sidewalk.map,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
       }),
@@ -747,6 +743,8 @@ export class ZoneLandmarks {
       latticeMesh.setMatrixAt(i, strutMatrices[i]);
     }
     latticeMesh.instanceMatrix.needsUpdate = true;
+    latticeMesh.computeBoundingBox();
+    latticeMesh.computeBoundingSphere();
     this.instancedMeshes.push(latticeMesh);
     ridgeGroup.add(latticeMesh);
 
@@ -872,9 +870,8 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0x7c3428,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.04,
-        roughness: 0.88,
+        roughnessMap: textures.plasterWeathered.roughnessMap,
+        roughness: 0.9,
       }),
     );
 
@@ -882,9 +879,8 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0x344c4f,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.04,
-        roughness: 0.85,
+        roughnessMap: textures.plasterWeathered.roughnessMap,
+        roughness: 0.88,
       }),
     );
 
@@ -892,8 +888,6 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0x6e543b,
         map: textures.pierTimber.map,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.035,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -903,9 +897,8 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0xd9cdb8,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.035,
-        roughness: 0.88,
+        roughnessMap: textures.plasterWeathered.roughnessMap,
+        roughness: 0.9,
       }),
     );
 
@@ -1025,7 +1018,7 @@ export class ZoneLandmarks {
     ];
     const coveCrates = new THREE.InstancedMesh(crateGeo, deckWoodMat, crateCoords.length);
     coveCrates.name = 'ShipwreckCoveCrates';
-    coveCrates.castShadow = true;
+    coveCrates.castShadow = false;
     coveCrates.receiveShadow = true;
     for (let i = 0; i < crateCoords.length; i += 1) {
       const [cx, cz, rot, sc] = crateCoords[i];
@@ -1038,6 +1031,8 @@ export class ZoneLandmarks {
       collisionWorld.addBox(cx, cz, 0.94 * sc, 0.94 * sc, rot);
     }
     coveCrates.instanceMatrix.needsUpdate = true;
+    coveCrates.computeBoundingBox();
+    coveCrates.computeBoundingSphere();
     this.instancedMeshes.push(coveCrates);
     coveGroup.add(coveCrates);
 
@@ -1059,7 +1054,7 @@ export class ZoneLandmarks {
     ];
     const coveDrums = new THREE.InstancedMesh(drumGeo, drumMat, coveDrumSpecs.length);
     coveDrums.name = 'ShipwreckCoveSteelDrums';
-    coveDrums.castShadow = true;
+    coveDrums.castShadow = false;
     coveDrums.receiveShadow = true;
 
     const drumColor = new THREE.Color();
@@ -1080,6 +1075,8 @@ export class ZoneLandmarks {
     if (coveDrums.instanceColor) {
       coveDrums.instanceColor.needsUpdate = true;
     }
+    coveDrums.computeBoundingBox();
+    coveDrums.computeBoundingSphere();
     this.instancedMeshes.push(coveDrums);
     coveGroup.add(coveDrums);
 
@@ -1094,7 +1091,7 @@ export class ZoneLandmarks {
     ];
     const coveLogs = new THREE.InstancedMesh(logGeo, hullTealMat, driftLogs.length);
     coveLogs.name = 'ShipwreckCoveDriftwood';
-    coveLogs.castShadow = true;
+    coveLogs.castShadow = false;
     coveLogs.receiveShadow = true;
     for (let i = 0; i < driftLogs.length; i += 1) {
       const [lx, lz, rot] = driftLogs[i];
@@ -1106,6 +1103,8 @@ export class ZoneLandmarks {
       coveLogs.setMatrixAt(i, drumDummy.matrix);
     }
     coveLogs.instanceMatrix.needsUpdate = true;
+    coveLogs.computeBoundingBox();
+    coveLogs.computeBoundingSphere();
     this.instancedMeshes.push(coveLogs);
     coveGroup.add(coveLogs);
 
@@ -1114,7 +1113,7 @@ export class ZoneLandmarks {
     const by = getTerrainHeight(-123.5, 91.5);
     const buoy = new THREE.Mesh(buoyGeo, hullRedMat);
     buoy.position.set(-123.5, by + 0.32, 91.5);
-    buoy.castShadow = true;
+    buoy.castShadow = false;
     buoy.receiveShadow = true;
     coveGroup.add(buoy);
     collisionWorld.addCircle(-123.5, 91.5, 0.88);

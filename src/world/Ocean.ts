@@ -301,6 +301,8 @@ export class OceanSurface {
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.name = 'TropicalOcean';
     this.mesh.position.y = 0;
+    this.mesh.castShadow = false;
+    this.mesh.receiveShadow = false;
   }
 
   public applyAtmosphere(state: AtmosphereState): void {

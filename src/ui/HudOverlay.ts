@@ -1,3 +1,4 @@
+import type { FxMode } from '../core/Engine';
 import type { TimePreset } from '../world/AtmosphereSystem';
 import type { ZoneName } from '../world/Terrain';
 
@@ -16,6 +17,12 @@ const TIME_PRESET_LABELS: Record<TimePreset, string> = {
   night: '🌌 Night',
   day: '☀️ Day',
   auto: '⏱ Auto',
+};
+
+const FX_MODE_LABELS: Record<FxMode, string> = {
+  '120hz': '⚡ FX: 120Hz',
+  ultra: '✨ FX: ULTRA',
+  bloom: '🌟 FX: BLOOM',
 };
 
 export class HudOverlay {
@@ -37,7 +44,7 @@ export class HudOverlay {
   private lastRenderedFps: number | null = null;
   private lastRenderedZone: ZoneName | null = null;
   private lastTimePreset: TimePreset = 'sunset';
-  private lastBloomEnabled = false;
+  private lastFxMode: FxMode = '120hz';
   private hintFadeTimeoutId: number | null = null;
   private zoneBannerTimeoutId: number | null = null;
 
@@ -84,7 +91,7 @@ export class HudOverlay {
     metaRow.append(zoneWrapper, dividerElement, this.fpsElement);
     this.badgeElement.append(titleElement, metaRow);
 
-    // Top-right Atmosphere & Post-Processing Quick Pill
+    // Top-right Atmosphere & Graphics Mode Quick Pill
     this.quickControlsElement = document.createElement('nav');
     this.quickControlsElement.id = 'hud-quick-controls';
     this.quickControlsElement.className = 'hud-quick-controls touch-control-interactive';
@@ -104,10 +111,10 @@ export class HudOverlay {
     this.fxButton = document.createElement('button');
     this.fxButton.id = 'hud-fx-btn';
     this.fxButton.type = 'button';
-    this.fxButton.className = 'hud-pill-btn hud-fx-btn is-fast touch-control-interactive';
-    this.fxButton.setAttribute('aria-label', 'Toggle post-processing bloom graphics');
+    this.fxButton.className = 'hud-pill-btn hud-fx-btn is-120hz touch-control-interactive';
+    this.fxButton.setAttribute('aria-label', 'Cycle graphics performance and bloom mode');
     this.fxButton.setAttribute('aria-pressed', 'false');
-    this.fxButton.textContent = '✨ FX: FAST';
+    this.fxButton.textContent = FX_MODE_LABELS[this.lastFxMode];
 
     this.quickControlsElement.append(this.timeButton, pillDivider, this.fxButton);
 
@@ -185,15 +192,16 @@ export class HudOverlay {
     this.timeButton.textContent = TIME_PRESET_LABELS[preset];
   }
 
-  public setBloomEnabled(enabled: boolean): void {
-    if (enabled === this.lastBloomEnabled) {
+  public setFxMode(mode: FxMode): void {
+    if (mode === this.lastFxMode) {
       return;
     }
-    this.lastBloomEnabled = enabled;
-    this.fxButton.classList.toggle('is-bloom', enabled);
-    this.fxButton.classList.toggle('is-fast', !enabled);
-    this.fxButton.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-    this.fxButton.textContent = enabled ? '✨ FX: BLOOM' : '✨ FX: FAST';
+    this.lastFxMode = mode;
+    this.fxButton.classList.toggle('is-120hz', mode === '120hz');
+    this.fxButton.classList.toggle('is-ultra', mode === 'ultra');
+    this.fxButton.classList.toggle('is-bloom', mode === 'bloom');
+    this.fxButton.setAttribute('aria-pressed', mode === 'bloom' ? 'true' : 'false');
+    this.fxButton.textContent = FX_MODE_LABELS[mode];
   }
 
   public dispose(): void {
