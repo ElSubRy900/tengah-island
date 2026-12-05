@@ -28,6 +28,7 @@ export class TouchControlsOverlay {
   private moveXValue = 0;
   private moveYValue = 0;
   private moveMagnitudeValue = 0;
+  private joystickSprintVisual = false;
 
   private interactPointerId: number | null = null;
   private interactQueuedValue = false;
@@ -249,10 +250,10 @@ export class TouchControlsOverlay {
 
   private bindEvents(): void {
     this.joystickZone.addEventListener('pointerdown', this.onJoystickDown);
-    this.joystickZone.addEventListener('pointermove', this.onJoystickMove);
-    this.joystickZone.addEventListener('pointerup', this.onJoystickUp);
-    this.joystickZone.addEventListener('pointercancel', this.onJoystickUp);
-    this.joystickZone.addEventListener('lostpointercapture', this.onJoystickUp);
+    this.joystickZone.addEventListener('pointermove', this.onJoystickMove, { passive: true });
+    this.joystickZone.addEventListener('pointerup', this.onJoystickUp, { passive: true });
+    this.joystickZone.addEventListener('pointercancel', this.onJoystickUp, { passive: true });
+    this.joystickZone.addEventListener('lostpointercapture', this.onJoystickUp, { passive: true });
 
     this.interactButton.addEventListener('pointerdown', this.onInteractDown);
     this.interactButton.addEventListener('pointerup', this.onInteractUp);
@@ -329,8 +330,6 @@ export class TouchControlsOverlay {
     if (e.pointerId !== this.joystickPointerId) {
       return;
     }
-    e.preventDefault();
-    e.stopPropagation();
     this.updateJoystickFromPointer(e.clientX, e.clientY);
   };
 
@@ -338,7 +337,6 @@ export class TouchControlsOverlay {
     if (e.pointerId !== this.joystickPointerId) {
       return;
     }
-    e.stopPropagation();
     this.releaseJoystick();
   };
 
@@ -366,7 +364,10 @@ export class TouchControlsOverlay {
       this.moveXValue = 0;
       this.moveYValue = 0;
       this.moveMagnitudeValue = 0;
-      this.joystickBase.classList.remove('is-sprinting');
+      if (this.joystickSprintVisual) {
+        this.joystickSprintVisual = false;
+        this.joystickBase.classList.remove('is-sprinting');
+      }
       return;
     }
 
@@ -375,10 +376,12 @@ export class TouchControlsOverlay {
     this.moveXValue = dirX;
     this.moveYValue = dirY;
 
-    this.joystickBase.classList.toggle(
-      'is-sprinting',
-      this.sprintToggled && !this.sprintExhaustedVisual && this.moveMagnitudeValue > 0,
-    );
+    const nextSprintVisual =
+      this.sprintToggled && !this.sprintExhaustedVisual && this.moveMagnitudeValue > 0;
+    if (nextSprintVisual !== this.joystickSprintVisual) {
+      this.joystickSprintVisual = nextSprintVisual;
+      this.joystickBase.classList.toggle('is-sprinting', nextSprintVisual);
+    }
   }
 
   private releaseJoystick(): void {
@@ -387,6 +390,7 @@ export class TouchControlsOverlay {
     this.moveYValue = 0;
     this.moveMagnitudeValue = 0;
     this.joystickKnob.style.transform = 'translate3d(0px, 0px, 0)';
+    this.joystickSprintVisual = false;
     this.joystickBase.classList.remove('is-active', 'is-sprinting');
   }
 
@@ -456,10 +460,11 @@ export class TouchControlsOverlay {
     } else {
       this.sprintLabel.textContent = this.sprintToggled ? 'SPRINT: ON' : 'SPRINT: OFF';
     }
-    this.joystickBase.classList.toggle(
-      'is-sprinting',
-      active && this.moveMagnitudeValue > 0,
-    );
+    const nextSprintVisual = active && this.moveMagnitudeValue > 0;
+    if (nextSprintVisual !== this.joystickSprintVisual) {
+      this.joystickSprintVisual = nextSprintVisual;
+      this.joystickBase.classList.toggle('is-sprinting', nextSprintVisual);
+    }
   }
 
   private readonly onJumpDown = (e: PointerEvent): void => {

@@ -193,7 +193,7 @@ export class HudOverlay {
     // Top-right Atmosphere, Weather, Graphics & Audio Mute Quick Pill
     this.quickControlsElement = document.createElement('nav');
     this.quickControlsElement.id = 'hud-quick-controls';
-    this.quickControlsElement.className = 'hud-quick-controls touch-control-interactive';
+    this.quickControlsElement.className = 'hud-quick-controls';
     this.quickControlsElement.setAttribute(
       'aria-label',
       'Atmosphere, weather, graphics, and audio controls',

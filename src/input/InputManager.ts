@@ -35,10 +35,10 @@ export class InputManager {
     this.callbacks = callbacks;
 
     this.lookSurface.addEventListener('pointerdown', this.onLookPointerDown);
-    this.lookSurface.addEventListener('pointermove', this.onLookPointerMove);
-    this.lookSurface.addEventListener('pointerup', this.onLookPointerUp);
-    this.lookSurface.addEventListener('pointercancel', this.onLookPointerUp);
-    this.lookSurface.addEventListener('lostpointercapture', this.onLookPointerUp);
+    this.lookSurface.addEventListener('pointermove', this.onLookPointerMove, { passive: true });
+    this.lookSurface.addEventListener('pointerup', this.onLookPointerUp, { passive: true });
+    this.lookSurface.addEventListener('pointercancel', this.onLookPointerUp, { passive: true });
+    this.lookSurface.addEventListener('lostpointercapture', this.onLookPointerUp, { passive: true });
     this.lookSurface.addEventListener('wheel', this.onWheel, { passive: true });
     this.lookSurface.addEventListener('contextmenu', this.onContextMenu);
 
@@ -176,15 +176,19 @@ export class InputManager {
       return;
     }
 
-    // Reserve the lower-left thumb corner on touch screens so missed stick edges never jerk camera look
+    // Reserve the lower-left thumbstick safety zone on touch screens so missed stick edges never jerk camera look
     if (e.pointerType !== 'mouse') {
       const vw = window.innerWidth || 1;
       const vh = window.innerHeight || 1;
-      if (e.clientX < vw * 0.34 && e.clientY > vh * 0.58) {
+      if (
+        e.clientX < Math.min(vw * 0.32, 176) &&
+        e.clientY > vh - Math.min(vh * 0.35, 180)
+      ) {
         return;
       }
     }
 
+    e.preventDefault();
     this.lookPointerId = e.pointerId;
     this.lastLookX = e.clientX;
     this.lastLookY = e.clientY;

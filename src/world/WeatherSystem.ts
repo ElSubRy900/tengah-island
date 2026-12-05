@@ -145,6 +145,7 @@ export class WeatherSystem {
   private modeValue: WeatherMode = 'clear';
   private autoCycleSeconds = 0;
   private lastAppliedWetness = -1;
+  private lastRainDrawCount = 0;
   private rainInitialized = false;
 
   // Distant storm lightning + ~1.2s delayed thunder scheduling
@@ -160,6 +161,7 @@ export class WeatherSystem {
 
   constructor() {
     this.group.name = 'TropicalWeatherSystem';
+    this.group.userData.ignoreCameraOcclusion = true;
 
     this.state = {
       mode: 'clear',
@@ -215,6 +217,7 @@ export class WeatherSystem {
     this.rainMesh.frustumCulled = false;
     this.rainMesh.renderOrder = 14;
     this.rainMesh.visible = false;
+    this.rainMesh.userData.ignoreCameraOcclusion = true;
     this.group.add(this.rainMesh);
   }
 
@@ -434,7 +437,11 @@ export class WeatherSystem {
 
   private applyWetnessToSurfaces(force: boolean): void {
     const w = this.state.wetness;
-    if (!force && Math.abs(w - this.lastAppliedWetness) < 0.002) {
+    const delta = Math.abs(w - this.lastAppliedWetness);
+    const reachedEndpoint =
+      (w === 0 && this.lastAppliedWetness !== 0) ||
+      (w === 1 && this.lastAppliedWetness !== 1);
+    if (!force && delta <= 0.004 && !reachedEndpoint) {
       return;
     }
     this.lastAppliedWetness = w;
@@ -514,6 +521,9 @@ export class WeatherSystem {
     if (rain <= 0.01) {
       if (this.rainMesh.visible) {
         this.rainMesh.visible = false;
+      }
+      if (this.lastRainDrawCount !== 0) {
+        this.lastRainDrawCount = 0;
         this.rainGeometry.setDrawRange(0, 0);
       }
       return;
@@ -543,7 +553,11 @@ export class WeatherSystem {
       48,
       Math.min(RAIN_DROP_COUNT, Math.round(RAIN_DROP_COUNT * (0.25 + 0.75 * rain))),
     );
-    this.rainGeometry.setDrawRange(0, activeCount * 2);
+    const drawCount = activeCount * 2;
+    if (drawCount !== this.lastRainDrawCount) {
+      this.lastRainDrawCount = drawCount;
+      this.rainGeometry.setDrawRange(0, drawCount);
+    }
 
     const minX = fx - RAIN_HALF_XZ;
     const minZ = fz - RAIN_HALF_XZ;

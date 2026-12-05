@@ -366,7 +366,7 @@ export class SoundSystem {
   }
 
   private unlock(): void {
-    if (this.isDisposed) {
+    if (this.isDisposed || (this.ctx && this.ctx.state === 'running')) {
       return;
     }
 

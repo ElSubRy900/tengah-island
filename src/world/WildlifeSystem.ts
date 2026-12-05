@@ -221,6 +221,7 @@ export class WildlifeSystem {
 
   constructor() {
     this.group.name = 'TengahAmbientWildlife';
+    this.group.userData.ignoreCameraOcclusion = true;
 
     // 1. Coastal Crabs (~14)
     this.spawnCrabs();
@@ -237,6 +238,7 @@ export class WildlifeSystem {
     this.crabsMesh.castShadow = false;
     this.crabsMesh.receiveShadow = true;
     this.crabsMesh.frustumCulled = false;
+    this.crabsMesh.userData.ignoreCameraOcclusion = true;
 
     const tint = new THREE.Color();
     for (let i = 0; i < this.crabs.length; i += 1) {
@@ -279,6 +281,7 @@ export class WildlifeSystem {
     this.leftWingsMesh.castShadow = false;
     this.leftWingsMesh.receiveShadow = false;
     this.leftWingsMesh.frustumCulled = false;
+    this.leftWingsMesh.userData.ignoreCameraOcclusion = true;
 
     this.rightWingsMesh = new THREE.InstancedMesh(
       rightWingGeo,
@@ -289,6 +292,7 @@ export class WildlifeSystem {
     this.rightWingsMesh.castShadow = false;
     this.rightWingsMesh.receiveShadow = false;
     this.rightWingsMesh.frustumCulled = false;
+    this.rightWingsMesh.userData.ignoreCameraOcclusion = true;
 
     const wingPalette = [
       0xffb732, // Monarch amber gold
@@ -337,6 +341,7 @@ export class WildlifeSystem {
     this.fishMesh.receiveShadow = false;
     this.fishMesh.frustumCulled = false;
     this.fishMesh.renderOrder = 0;
+    this.fishMesh.userData.ignoreCameraOcclusion = true;
 
     const fishPalette = [0xeaf4fa, 0xff9f68, 0x8ae6ea, 0xffd16e];
     for (let i = 0; i < this.fishes.length; i += 1) {

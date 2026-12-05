@@ -27,6 +27,7 @@ body,
   position: relative;
 }
 
+canvas,
 .canvas-mount canvas {
   display: block;
   width: 100%;
@@ -39,6 +40,7 @@ body,
   position: fixed;
   inset: 0;
   pointer-events: none;
+  touch-action: none;
   z-index: 10;
   font-family: 'Inter', 'SF Pro Display', 'Roboto', system-ui, -apple-system, sans-serif;
   color: #f8f2e8;
@@ -54,6 +56,7 @@ body,
   align-items: flex-start;
   gap: 5px;
   pointer-events: none;
+  touch-action: none;
 }
 
 .hud-status-badge {
@@ -68,6 +71,7 @@ body,
   border: 1px solid rgba(255, 222, 184, 0.20);
   border-radius: 12px;
   box-shadow: 0 8px 28px rgba(8, 6, 12, 0.34);
+  pointer-events: none;
 }
 
 .hud-survival-panel {
@@ -83,6 +87,7 @@ body,
   border: 1px solid rgba(255, 222, 184, 0.18);
   border-radius: 10px;
   box-shadow: 0 6px 20px rgba(8, 6, 12, 0.28);
+  pointer-events: none;
 }
 
 .hud-bar-item {
@@ -141,6 +146,7 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  pointer-events: none;
 }
 
 .hud-shelter-tag {
@@ -304,6 +310,8 @@ body,
   white-space: nowrap;
   text-align: center;
   opacity: 1;
+  pointer-events: none;
+  touch-action: none;
   transition: opacity 0.9s ease, transform 0.9s ease;
 }
 
@@ -329,6 +337,7 @@ body,
   box-shadow: 0 8px 26px rgba(8, 6, 12, 0.34);
   overflow: hidden;
   pointer-events: none;
+  touch-action: none;
 }
 
 .hud-compass-caret {
@@ -460,6 +469,7 @@ body,
   box-shadow: 0 12px 32px rgba(8, 6, 12, 0.42);
   opacity: 0;
   pointer-events: none;
+  touch-action: none;
   transition: opacity 0.35s ease, transform 0.35s ease;
 }
 
@@ -505,6 +515,8 @@ body,
   border: 1px solid rgba(255, 222, 184, 0.22);
   border-radius: 999px;
   box-shadow: 0 8px 28px rgba(8, 6, 12, 0.34);
+  pointer-events: none;
+  touch-action: none;
 }
 
 .hud-pill-btn {
@@ -537,6 +549,7 @@ body,
   height: 14px;
   background: rgba(255, 222, 184, 0.2);
   flex-shrink: 0;
+  pointer-events: none;
 }
 
 .hud-fx-btn.is-bloom {
@@ -572,6 +585,7 @@ body,
   position: absolute;
   inset: 0;
   pointer-events: none;
+  touch-action: none;
 }
 
 .touch-control-interactive {
@@ -610,6 +624,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
@@ -664,6 +679,7 @@ body,
   width: 192px;
   height: 156px;
   pointer-events: none;
+  touch-action: none;
 }
 
 .touch-action-btn {
@@ -818,13 +834,20 @@ body,
   text-overflow: ellipsis;
   cursor: pointer;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
+  touch-action: none;
   transform: translate3d(0, 8px, 0) scale(0.94);
-  transition: opacity 0.16s ease, transform 0.16s ease, background 0.14s ease;
+  transition:
+    opacity 0.16s ease,
+    visibility 0.16s ease,
+    transform 0.16s ease,
+    background 0.14s ease;
 }
 
 .touch-interact-btn.is-visible {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
   transform: translate3d(0, 0, 0) scale(1);
 }
@@ -864,6 +887,7 @@ body,
   text-overflow: ellipsis;
   opacity: 0;
   pointer-events: none;
+  touch-action: none;
   z-index: 25;
   transition: opacity 0.22s ease, transform 0.22s ease;
 }
@@ -900,12 +924,19 @@ body,
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.18s ease;
+  touch-action: none;
+  transition: opacity 0.18s ease, visibility 0.18s ease;
+}
+
+.modal-backdrop:not(.is-open) * {
+  pointer-events: none;
 }
 
 .modal-backdrop.is-open {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
 }
 

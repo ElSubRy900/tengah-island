@@ -8,8 +8,8 @@ import {
 
 const MIN_PITCH = -0.18;
 const MAX_PITCH = 1.08;
-const LOOK_SENSITIVITY_X = 0.0046;
-const LOOK_SENSITIVITY_Y = 0.0038;
+const LOOK_SENSITIVITY_X = 0.0052;
+const LOOK_SENSITIVITY_Y = 0.004;
 const MIN_ZOOM_OFFSET = -1.3;
 const MAX_ZOOM_OFFSET = 2.6;
 const TERRAIN_CLEARANCE = 0.58;
@@ -96,12 +96,7 @@ export class ThirdPersonCamera {
     this.camera.lookAt(this.smoothedTarget);
   }
 
-  public update(
-    deltaSeconds: number,
-    playerPos: THREE.Vector3,
-    input: InputState,
-    collisionWorld?: CollisionWorld,
-  ): void {
+  public applyLookInput(input: InputState): void {
     if (input.lookDeltaX !== 0 || input.lookDeltaY !== 0) {
       this.targetYaw -= input.lookDeltaX * LOOK_SENSITIVITY_X;
       this.targetPitch = THREE.MathUtils.clamp(
@@ -109,6 +104,8 @@ export class ThirdPersonCamera {
         MIN_PITCH,
         MAX_PITCH,
       );
+      this.currentYaw = this.targetYaw;
+      this.currentPitch = this.targetPitch;
     }
 
     if (input.zoomDelta !== 0) {
@@ -118,14 +115,24 @@ export class ThirdPersonCamera {
         MAX_ZOOM_OFFSET,
       );
     }
+  }
+
+  public update(
+    deltaSeconds: number,
+    playerPos: THREE.Vector3,
+    input: InputState | null,
+    collisionWorld?: CollisionWorld,
+  ): void {
+    if (input !== null) {
+      this.applyLookInput(input);
+    }
 
     const dt = Math.min(deltaSeconds, 0.05);
-    const angleBlend = 1 - Math.exp(-18.0 * dt);
     const targetBlend = 1 - Math.exp(-14.0 * dt);
     const distBlend = 1 - Math.exp(-10.0 * dt);
 
-    this.currentYaw += (this.targetYaw - this.currentYaw) * angleBlend;
-    this.currentPitch += (this.targetPitch - this.currentPitch) * angleBlend;
+    this.currentYaw = this.targetYaw;
+    this.currentPitch = this.targetPitch;
 
     const targetDesiredDist = this.baseDistance + this.zoomOffset;
     this.desiredDistance += (targetDesiredDist - this.desiredDistance) * distBlend;

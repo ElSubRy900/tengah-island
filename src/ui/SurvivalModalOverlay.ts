@@ -60,15 +60,16 @@ export class SurvivalModalOverlay {
     this.toastElement.className = 'hud-toast';
     this.toastElement.setAttribute('aria-live', 'polite');
 
-    // Shared modal backdrop (absorbs pointer events when open)
+    // Shared modal backdrop (absorbs pointer events only when open)
     this.backdropElement = document.createElement('div');
-    this.backdropElement.className = 'modal-backdrop touch-control-interactive';
+    this.backdropElement.className = 'modal-backdrop';
     this.backdropElement.setAttribute('aria-hidden', 'true');
 
     // 1. Backpack & Lore Journal Modal
     this.bagModal = document.createElement('section');
     this.bagModal.id = 'backpack-modal';
     this.bagModal.className = 'backpack-modal touch-control-interactive';
+    this.bagModal.hidden = true;
     this.bagModal.setAttribute('role', 'dialog');
     this.bagModal.setAttribute('aria-modal', 'true');
     this.bagModal.setAttribute('aria-label', 'Survivor Backpack and Island Journal');
@@ -142,6 +143,7 @@ export class SurvivalModalOverlay {
     this.loreCard = document.createElement('article');
     this.loreCard.id = 'lore-card';
     this.loreCard.className = 'lore-card touch-control-interactive';
+    this.loreCard.hidden = true;
     this.loreCard.setAttribute('role', 'dialog');
     this.loreCard.setAttribute('aria-modal', 'true');
     this.loreCard.setAttribute('aria-label', 'Island Lore Note');

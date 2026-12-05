@@ -275,6 +275,7 @@ const gameWorld: WorldScene = {
   update(deltaSeconds: number, elapsedSeconds: number): void {
     lastElapsedSeconds = elapsedSeconds;
     inputManager?.updateAndRead(frameInput);
+    thirdPersonCamera?.applyLookInput(frameInput);
 
     if (
       frameInput.interactQueued &&
@@ -347,7 +348,7 @@ const gameWorld: WorldScene = {
     thirdPersonCamera?.update(
       deltaSeconds,
       player.position,
-      frameInput,
+      null,
       islandWorld.collisionWorld,
     );
     islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
