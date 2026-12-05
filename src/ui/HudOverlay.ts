@@ -1,9 +1,11 @@
 import type { FxMode } from '../core/Engine';
 import type { TimePreset } from '../world/AtmosphereSystem';
 import type { ZoneName } from '../world/Terrain';
+import type { WeatherMode } from '../world/WeatherSystem';
 
 export interface HudCallbacks {
   onCycleTime?: () => void;
+  onCycleWeather?: () => void;
   onToggleFx?: () => void;
   onToggleMute?: () => void;
   onOpenBackpack?: () => void;
@@ -21,6 +23,14 @@ const TIME_PRESET_LABELS: Record<TimePreset, string> = {
   night: '🌌 Night',
   day: '☀️ Day',
   auto: '⏱ Auto',
+};
+
+const WEATHER_MODE_LABELS: Record<WeatherMode, string> = {
+  clear: '☀️ Clear',
+  overcast: '☁️ Overcast',
+  rain: '🌧️ Rain',
+  storm: '⛈️ Storm',
+  auto: '🌦️ Auto',
 };
 
 const FX_MODE_LABELS: Record<FxMode, string> = {
@@ -45,6 +55,7 @@ export class HudOverlay {
   private readonly bagButton: HTMLButtonElement;
   private readonly bagSuppliesText: HTMLSpanElement;
   private readonly bagNotesBadge: HTMLSpanElement;
+  private readonly shelterTagElement: HTMLSpanElement;
 
   private readonly staminaBar: BarDomState;
   private readonly hydrationBar: BarDomState;
@@ -54,6 +65,7 @@ export class HudOverlay {
   private readonly hintElement: HTMLElement;
   private readonly quickControlsElement: HTMLElement;
   private readonly timeButton: HTMLButtonElement;
+  private readonly weatherButton: HTMLButtonElement;
   private readonly fxButton: HTMLButtonElement;
   private readonly muteButton: HTMLButtonElement;
 
@@ -67,6 +79,8 @@ export class HudOverlay {
   private lastRenderedFps: number | null = null;
   private lastRenderedZone: ZoneName | null = null;
   private lastTimePreset: TimePreset = 'sunset';
+  private lastWeatherMode: WeatherMode = 'clear';
+  private lastShelteredVisible = false;
   private lastFxMode: FxMode = '120hz';
   private lastAudioMuted = false;
   private lastBagSupplies = 0;
@@ -90,7 +104,7 @@ export class HudOverlay {
 
     const titleElement = document.createElement('h1');
     titleElement.className = 'hud-title';
-    titleElement.textContent = 'TENGAH ISLAND • v0.6.0 SURVIVAL';
+    titleElement.textContent = 'TENGAH ISLAND • v0.7.0 LIVING ISLAND';
 
     const metaRow = document.createElement('div');
     metaRow.className = 'hud-meta-row';
@@ -141,7 +155,10 @@ export class HudOverlay {
       this.batteryBar.item,
     );
 
-    // Compact Backpack & Journal toggle button
+    // Compact Backpack & Journal toggle button + subtle Roof Shelter indicator
+    const bagRow = document.createElement('div');
+    bagRow.className = 'hud-bag-row';
+
     this.bagButton = document.createElement('button');
     this.bagButton.id = 'hud-bag-btn';
     this.bagButton.type = 'button';
@@ -163,13 +180,24 @@ export class HudOverlay {
 
     this.bagButton.append(this.bagSuppliesText, bagSep, this.bagNotesBadge);
 
-    this.topLeftContainer.append(this.badgeElement, this.survivalPanel, this.bagButton);
+    this.shelterTagElement = document.createElement('span');
+    this.shelterTagElement.id = 'hud-shelter-tag';
+    this.shelterTagElement.className = 'hud-shelter-tag';
+    this.shelterTagElement.setAttribute('aria-live', 'polite');
+    this.shelterTagElement.textContent = '🏠 Sheltered';
 
-    // Top-right Atmosphere, Graphics & Audio Mute Quick Pill
+    bagRow.append(this.bagButton, this.shelterTagElement);
+
+    this.topLeftContainer.append(this.badgeElement, this.survivalPanel, bagRow);
+
+    // Top-right Atmosphere, Weather, Graphics & Audio Mute Quick Pill
     this.quickControlsElement = document.createElement('nav');
     this.quickControlsElement.id = 'hud-quick-controls';
-    this.quickControlsElement.className = 'hud-quick-controls touch-control-interactive';
-    this.quickControlsElement.setAttribute('aria-label', 'Atmosphere, graphics, and audio controls');
+    this.quickControlsElement.className = 'hud-quick-controls';
+    this.quickControlsElement.setAttribute(
+      'aria-label',
+      'Atmosphere, weather, graphics, and audio controls',
+    );
 
     this.timeButton = document.createElement('button');
     this.timeButton.id = 'hud-time-btn';
@@ -177,6 +205,17 @@ export class HudOverlay {
     this.timeButton.className = 'hud-pill-btn touch-control-interactive';
     this.timeButton.setAttribute('aria-label', 'Cycle time of day preset');
     this.timeButton.textContent = TIME_PRESET_LABELS[this.lastTimePreset];
+
+    const pillDividerWeather = document.createElement('span');
+    pillDividerWeather.className = 'hud-pill-divider';
+    pillDividerWeather.setAttribute('aria-hidden', 'true');
+
+    this.weatherButton = document.createElement('button');
+    this.weatherButton.id = 'hud-weather-btn';
+    this.weatherButton.type = 'button';
+    this.weatherButton.className = 'hud-pill-btn hud-weather-btn touch-control-interactive';
+    this.weatherButton.setAttribute('aria-label', 'Cycle tropical weather mode');
+    this.weatherButton.textContent = WEATHER_MODE_LABELS[this.lastWeatherMode];
 
     const pillDivider1 = document.createElement('span');
     pillDivider1.className = 'hud-pill-divider';
@@ -204,6 +243,8 @@ export class HudOverlay {
 
     this.quickControlsElement.append(
       this.timeButton,
+      pillDividerWeather,
+      this.weatherButton,
       pillDivider1,
       this.fxButton,
       pillDivider2,
@@ -245,6 +286,8 @@ export class HudOverlay {
 
     this.timeButton.addEventListener('pointerdown', this.onTimePointerDown);
     this.timeButton.addEventListener('keydown', this.onTimeKeyDown);
+    this.weatherButton.addEventListener('pointerdown', this.onWeatherPointerDown);
+    this.weatherButton.addEventListener('keydown', this.onWeatherKeyDown);
     this.fxButton.addEventListener('pointerdown', this.onFxPointerDown);
     this.fxButton.addEventListener('keydown', this.onFxKeyDown);
     this.muteButton.addEventListener('pointerdown', this.onMutePointerDown);
@@ -297,6 +340,26 @@ export class HudOverlay {
     }
     this.lastTimePreset = preset;
     this.timeButton.textContent = TIME_PRESET_LABELS[preset];
+  }
+
+  public setWeatherMode(mode: WeatherMode): void {
+    if (mode === this.lastWeatherMode) {
+      return;
+    }
+    this.lastWeatherMode = mode;
+    this.weatherButton.textContent = WEATHER_MODE_LABELS[mode];
+    this.weatherButton.classList.toggle('is-overcast', mode === 'overcast');
+    this.weatherButton.classList.toggle('is-rain', mode === 'rain');
+    this.weatherButton.classList.toggle('is-storm', mode === 'storm');
+    this.weatherButton.classList.toggle('is-auto', mode === 'auto');
+  }
+
+  public setSheltered(visible: boolean): void {
+    if (visible === this.lastShelteredVisible) {
+      return;
+    }
+    this.lastShelteredVisible = visible;
+    this.shelterTagElement.classList.toggle('is-visible', visible);
   }
 
   public setFxMode(mode: FxMode): void {
@@ -377,6 +440,8 @@ export class HudOverlay {
 
     this.timeButton.removeEventListener('pointerdown', this.onTimePointerDown);
     this.timeButton.removeEventListener('keydown', this.onTimeKeyDown);
+    this.weatherButton.removeEventListener('pointerdown', this.onWeatherPointerDown);
+    this.weatherButton.removeEventListener('keydown', this.onWeatherKeyDown);
     this.fxButton.removeEventListener('pointerdown', this.onFxPointerDown);
     this.fxButton.removeEventListener('keydown', this.onFxKeyDown);
     this.muteButton.removeEventListener('pointerdown', this.onMutePointerDown);
@@ -461,6 +526,20 @@ export class HudOverlay {
       e.preventDefault();
       e.stopPropagation();
       this.callbacks.onCycleTime?.();
+    }
+  };
+
+  private readonly onWeatherPointerDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.callbacks.onCycleWeather?.();
+  };
+
+  private readonly onWeatherKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onCycleWeather?.();
     }
   };
 

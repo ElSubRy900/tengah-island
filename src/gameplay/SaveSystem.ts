@@ -1,4 +1,5 @@
 import type { TimePreset } from '../world/AtmosphereSystem';
+import type { WeatherMode } from '../world/WeatherSystem';
 import type { ConsumableType } from './SurvivalTypes';
 
 export const SAVE_KEY = 'tengah_save_v06';
@@ -20,6 +21,7 @@ export interface SavedGameData {
   torchOn?: boolean;
   timePreset?: TimePreset;
   timeOfDay?: number;
+  weatherMode?: WeatherMode;
 }
 
 const VALID_TIME_PRESETS: ReadonlySet<string> = new Set<TimePreset>([
@@ -27,6 +29,14 @@ const VALID_TIME_PRESETS: ReadonlySet<string> = new Set<TimePreset>([
   'dusk',
   'night',
   'day',
+  'auto',
+]);
+
+const VALID_WEATHER_MODES: ReadonlySet<string> = new Set<WeatherMode>([
+  'clear',
+  'overcast',
+  'rain',
+  'storm',
   'auto',
 ]);
 
@@ -122,6 +132,10 @@ export function loadSavedGame(): SavedGameData | null {
 
     if (typeof record.timeOfDay === 'number' && Number.isFinite(record.timeOfDay)) {
       data.timeOfDay = ((record.timeOfDay % 1) + 1) % 1;
+    }
+
+    if (typeof record.weatherMode === 'string' && VALID_WEATHER_MODES.has(record.weatherMode)) {
+      data.weatherMode = record.weatherMode as WeatherMode;
     }
 
     return data;

@@ -14,6 +14,7 @@ export type FootstepSurface = 'wood' | 'water' | 'asphalt' | 'sand' | 'grass';
 
 const AMBIENT_UPDATE_INTERVAL = 0.065;
 const NOISE_DURATION_SEC = 3.0;
+const OCEAN_PROBE_DISTANCES: readonly [number, number] = [22, 44];
 
 function isInsideBuilding(x: number, z: number): boolean {
   // TENGAH MART interior
@@ -92,6 +93,12 @@ export function detectFootstepSurface(x: number, y: number, z: number): Footstep
   return 'grass';
 }
 
+export interface WeatherAudioState {
+  rainIntensity: number;
+  stormIntensity: number;
+  isSheltered: boolean;
+}
+
 export class SoundSystem {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -102,6 +109,10 @@ export class SoundSystem {
   private oceanFilter: BiquadFilterNode | null = null;
   private streamGain: GainNode | null = null;
   private breezeGain: GainNode | null = null;
+  private rainBodyGain: GainNode | null = null;
+  private rainSheetGain: GainNode | null = null;
+  private rainMasterGain: GainNode | null = null;
+  private rainShelterFilter: BiquadFilterNode | null = null;
 
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
@@ -111,6 +122,7 @@ export class SoundSystem {
   private isDisposed = false;
   private ambientTimer = 0;
   private cricketCooldown = 2.0;
+  private dripCooldown = 0.25;
 
   private readonly boundUnlock = (): void => {
     this.unlock();
@@ -144,6 +156,7 @@ export class SoundSystem {
     playerPos: THREE.Vector3,
     nightFactor: number,
     footstep: FootstepEvent | null,
+    weather?: WeatherAudioState,
   ): void {
     if (this.isDisposed || !this.ctx || this.ctx.state !== 'running') {
       return;
@@ -160,25 +173,110 @@ export class SoundSystem {
     }
 
     const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
+    const rainIntensity = weather ? Math.max(0, Math.min(1, weather.rainIntensity)) : 0;
+    const isSheltered = weather ? weather.isSheltered : isInsideBuilding(playerPos.x, playerPos.z);
+
     this.ambientTimer += dt;
     if (this.ambientTimer >= AMBIENT_UPDATE_INTERVAL) {
       this.ambientTimer = 0;
-      this.updateAmbientBeds(playerPos.x, playerPos.y, playerPos.z, elapsedSeconds);
+      this.updateAmbientBeds(playerPos.x, playerPos.y, playerPos.z, elapsedSeconds, weather);
     }
 
-    // Occasional soft tropical night crickets when Dusk/Night approaches
-    if (nightFactor > 0.25 && !this.mutedValue) {
+    // Subtle rooftop/eave water droplet texture during active rain
+    if (rainIntensity > 0.12 && !this.mutedValue) {
+      this.dripCooldown -= dt;
+      if (this.dripCooldown <= 0) {
+        this.playRainDrip(rainIntensity, isSheltered);
+        const densityScale = 1 + rainIntensity * 0.6 + (isSheltered ? 0.55 : 0);
+        this.dripCooldown = (0.35 + Math.random() * 0.5) / densityScale;
+      }
+    }
+
+    // Occasional soft tropical night crickets when Dusk/Night approaches (quieted by rain)
+    if (nightFactor > 0.25 && rainIntensity < 0.2 && !this.mutedValue) {
       this.cricketCooldown -= dt;
       if (this.cricketCooldown <= 0) {
-        const indoors = isInsideBuilding(playerPos.x, playerPos.z);
         const onPier = isOnPier(playerPos.x, playerPos.z);
-        const envScale = indoors ? 0.25 : onPier ? 0.3 : 1.0;
+        const envScale = isSheltered ? 0.25 : onPier ? 0.3 : 1.0;
         if (envScale > 0.2) {
           this.playCricketChirp(nightFactor * envScale);
         }
         this.cricketCooldown = 1.6 + Math.random() * 2.8;
       }
     }
+  }
+
+  public playThunderRumble(intensity = 0.85, isSheltered = false): void {
+    if (
+      !this.ctx ||
+      !this.ambientBus ||
+      !this.pinkNoiseBuffer ||
+      this.mutedValue ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
+
+    const clamped = Math.max(0.35, Math.min(1.0, intensity));
+    const now = this.ctx.currentTime;
+    const shelterGain = isSheltered ? 0.72 : 1.0;
+
+    // 1. Deep rolling sub-bass thunder wave
+    const subSrc = this.ctx.createBufferSource();
+    subSrc.buffer = this.pinkNoiseBuffer;
+    subSrc.loop = true;
+
+    const subFilter = this.ctx.createBiquadFilter();
+    subFilter.type = 'lowpass';
+    subFilter.Q.value = 0.9;
+    subFilter.frequency.setValueAtTime(isSheltered ? 155 : 210, now);
+    subFilter.frequency.exponentialRampToValueAtTime(58, now + 3.5);
+
+    const subGain = this.ctx.createGain();
+    const peak = 0.32 * clamped * shelterGain;
+    subGain.gain.setValueAtTime(0.0001, now);
+    subGain.gain.linearRampToValueAtTime(peak, now + 0.16);
+    subGain.gain.linearRampToValueAtTime(peak * 0.52, now + 0.85);
+    subGain.gain.linearRampToValueAtTime(peak * 0.82, now + 1.45);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.15);
+
+    subSrc.connect(subFilter);
+    subFilter.connect(subGain);
+    subGain.connect(this.ambientBus);
+    subSrc.onended = () => {
+      subSrc.disconnect();
+      subFilter.disconnect();
+      subGain.disconnect();
+    };
+    subSrc.start(now, Math.random() * 1.2);
+    subSrc.stop(now + 4.25);
+
+    // 2. Distant mid-frequency thunder roll crackle
+    const midSrc = this.ctx.createBufferSource();
+    midSrc.buffer = this.pinkNoiseBuffer;
+    midSrc.loop = true;
+
+    const midFilter = this.ctx.createBiquadFilter();
+    midFilter.type = 'bandpass';
+    midFilter.frequency.value = isSheltered ? 180 : 340;
+    midFilter.Q.value = 0.75;
+
+    const midGain = this.ctx.createGain();
+    const midPeak = 0.14 * clamped * (isSheltered ? 0.38 : 1.0);
+    midGain.gain.setValueAtTime(0.0001, now);
+    midGain.gain.linearRampToValueAtTime(midPeak, now + 0.08);
+    midGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.55);
+
+    midSrc.connect(midFilter);
+    midFilter.connect(midGain);
+    midGain.connect(this.ambientBus);
+    midSrc.onended = () => {
+      midSrc.disconnect();
+      midFilter.disconnect();
+      midGain.disconnect();
+    };
+    midSrc.start(now, Math.random() * 1.2);
+    midSrc.stop(now + 1.65);
   }
 
   public playTorchClick(enabled: boolean): void {
@@ -200,6 +298,10 @@ export class SoundSystem {
 
     osc.connect(gain);
     gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.055);
   }
@@ -270,12 +372,16 @@ export class SoundSystem {
     this.oceanFilter = null;
     this.streamGain = null;
     this.breezeGain = null;
+    this.rainBodyGain = null;
+    this.rainSheetGain = null;
+    this.rainMasterGain = null;
+    this.rainShelterFilter = null;
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
   }
 
   private unlock(): void {
-    if (this.isDisposed) {
+    if (this.isDisposed || (this.ctx && this.ctx.state === 'running')) {
       return;
     }
 
@@ -402,6 +508,64 @@ export class SoundSystem {
     breezeSrc.start();
     breezeLfo.start();
     this.loopingNodes.push(breezeSrc, breezeLfo);
+
+    // 4. Tropical rain & storm sub-chain routed through shelter lowpass filter
+    this.rainShelterFilter = ctx.createBiquadFilter();
+    this.rainShelterFilter.type = 'lowpass';
+    this.rainShelterFilter.frequency.value = 5500;
+    this.rainShelterFilter.Q.value = 0.7;
+
+    this.rainMasterGain = ctx.createGain();
+    this.rainMasterGain.gain.value = 0.0;
+    this.rainShelterFilter.connect(this.rainMasterGain);
+    this.rainMasterGain.connect(this.ambientBus);
+
+    // 4a. Crisp rainfall body (filtered white noise)
+    const rainBodySrc = ctx.createBufferSource();
+    rainBodySrc.buffer = this.whiteNoiseBuffer;
+    rainBodySrc.loop = true;
+
+    const rainBodyHp = ctx.createBiquadFilter();
+    rainBodyHp.type = 'highpass';
+    rainBodyHp.frequency.value = 320;
+    rainBodyHp.Q.value = 0.7;
+
+    this.rainBodyGain = ctx.createGain();
+    this.rainBodyGain.gain.value = 0.0;
+
+    rainBodySrc.connect(rainBodyHp);
+    rainBodyHp.connect(this.rainBodyGain);
+    this.rainBodyGain.connect(this.rainShelterFilter);
+    rainBodySrc.start();
+    this.loopingNodes.push(rainBodySrc);
+
+    // 4b. Rain sheet & storm wind wash (modulated pink noise)
+    const rainSheetSrc = ctx.createBufferSource();
+    rainSheetSrc.buffer = this.pinkNoiseBuffer;
+    rainSheetSrc.loop = true;
+
+    const rainSheetBand = ctx.createBiquadFilter();
+    rainSheetBand.type = 'bandpass';
+    rainSheetBand.frequency.value = 1250;
+    rainSheetBand.Q.value = 0.55;
+
+    const rainLfo = ctx.createOscillator();
+    rainLfo.type = 'sine';
+    rainLfo.frequency.value = 0.17;
+    const rainLfoGain = ctx.createGain();
+    rainLfoGain.gain.value = 180;
+    rainLfo.connect(rainLfoGain);
+    rainLfoGain.connect(rainSheetBand.frequency);
+
+    this.rainSheetGain = ctx.createGain();
+    this.rainSheetGain.gain.value = 0.0;
+
+    rainSheetSrc.connect(rainSheetBand);
+    rainSheetBand.connect(this.rainSheetGain);
+    this.rainSheetGain.connect(this.rainShelterFilter);
+    rainSheetSrc.start();
+    rainLfo.start();
+    this.loopingNodes.push(rainSheetSrc, rainLfo);
   }
 
   private createNoiseBuffer(ctx: AudioContext, pink: boolean): AudioBuffer {
@@ -452,14 +616,17 @@ export class SoundSystem {
     py: number,
     pz: number,
     elapsedSeconds: number,
+    weather?: WeatherAudioState,
   ): void {
     if (!this.ctx || !this.oceanGain || !this.streamGain || !this.breezeGain) {
       return;
     }
 
     const now = this.ctx.currentTime;
-    const indoors = isInsideBuilding(px, pz);
+    const indoors = weather ? weather.isSheltered : isInsideBuilding(px, pz);
     const indoorDamp = indoors ? 0.42 : 1.0;
+    const rain = weather ? Math.max(0, Math.min(1, weather.rainIntensity)) : 0;
+    const storm = weather ? Math.max(0, Math.min(1, weather.stormIntensity)) : 0;
 
     // 1. Ocean surf proximity via terrain elevation & pier check
     let oceanWeight = 0;
@@ -471,9 +638,8 @@ export class SoundSystem {
         oceanWeight = Math.max(0.45, Math.min(1.0, (1.8 - centerH) / 2.2));
       } else {
         let minProbeH = centerH;
-        const probes: readonly [number, number] = [22, 44];
-        for (let r = 0; r < probes.length; r += 1) {
-          const dist = probes[r];
+        for (let r = 0; r < OCEAN_PROBE_DISTANCES.length; r += 1) {
+          const dist = OCEAN_PROBE_DISTANCES[r];
           minProbeH = Math.min(
             minProbeH,
             getTerrainHeight(px + dist, pz),
@@ -502,11 +668,32 @@ export class SoundSystem {
     const targetStream = streamWeight * 0.14 * (indoors ? 0.25 : 1.0);
     this.streamGain.gain.setTargetAtTime(targetStream, now, 0.18);
 
-    // 3. Tropical breeze (boosted softly on higher ridges)
+    // 3. Tropical breeze (boosted softly on ridges & during storms)
     const ridgeBoost = py > 8 ? Math.min(1.85, 1 + (py - 8) * 0.048) : 1.0;
     const breezeSwell = 0.78 + 0.22 * Math.sin(elapsedSeconds * 0.28 + 1.3);
-    const targetBreeze = 0.024 * ridgeBoost * breezeSwell * (indoors ? 0.35 : 1.0);
+    const weatherWindBoost = 1 + rain * 0.35 + storm * 0.85;
+    const targetBreeze =
+      0.024 * ridgeBoost * breezeSwell * weatherWindBoost * (indoors ? 0.35 : 1.0);
     this.breezeGain.gain.setTargetAtTime(targetBreeze, now, 0.25);
+
+    // 4. Rain & storm low-pass shelter muffling (~650 Hz sheltered <-> ~5500 Hz outdoor)
+    if (
+      this.rainShelterFilter &&
+      this.rainMasterGain &&
+      this.rainBodyGain &&
+      this.rainSheetGain
+    ) {
+      const targetCutoff = indoors ? 650 : 5500;
+      this.rainShelterFilter.frequency.setTargetAtTime(targetCutoff, now, 0.14);
+
+      const rainBodyTarget = rain * (0.048 + 0.04 * storm);
+      const rainSheetTarget = rain * (0.065 + 0.055 * storm);
+      const rainMasterTarget = rain > 0.01 ? (indoors ? 0.72 : 1.0) : 0.0;
+
+      this.rainBodyGain.gain.setTargetAtTime(rainBodyTarget, now, 0.22);
+      this.rainSheetGain.gain.setTargetAtTime(rainSheetTarget, now, 0.22);
+      this.rainMasterGain.gain.setTargetAtTime(rainMasterTarget, now, 0.18);
+    }
   }
 
   private playFootstep(
@@ -545,6 +732,10 @@ export class SoundSystem {
 
       osc.connect(gain);
       gain.connect(this.sfxBus);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(now);
       osc.stop(now + 0.095);
 
@@ -588,6 +779,10 @@ export class SoundSystem {
 
       osc.connect(gain);
       gain.connect(this.sfxBus);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(now);
       osc.stop(now + 0.052);
 
@@ -652,7 +847,42 @@ export class SoundSystem {
     filter.connect(gain);
     gain.connect(this.sfxBus);
 
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
     src.start(now, offset, durationSec + 0.01);
+  }
+
+  private playRainDrip(rainIntensity: number, isSheltered: boolean): void {
+    if (!this.ctx || !this.ambientBus) {
+      return;
+    }
+    const targetNode: AudioNode = this.rainShelterFilter ?? this.ambientBus;
+    const now = this.ctx.currentTime;
+    const baseFreq = (isSheltered ? 820 : 1080) + Math.random() * 1050;
+    const dur = 0.025 + Math.random() * 0.02;
+    const peak = (isSheltered ? 0.022 : 0.012) * Math.min(1, 0.4 + rainIntensity * 0.6);
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.38, now + dur);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(gain);
+    gain.connect(targetNode);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + dur + 0.006);
   }
 
   private playCricketChirp(intensity: number): void {
@@ -678,6 +908,10 @@ export class SoundSystem {
 
       osc.connect(gain);
       gain.connect(this.ambientBus);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(t0);
       osc.stop(t0 + 0.05);
     }
@@ -704,6 +938,10 @@ export class SoundSystem {
 
     osc.connect(gain);
     gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(startTime);
     osc.stop(startTime + durationSec + 0.01);
   }

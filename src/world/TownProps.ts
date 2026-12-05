@@ -12,6 +12,7 @@ import {
   STREET_BOUNDS,
   TOWN_ELEVATION,
 } from './Terrain';
+import type { RoofShelterBounds, WetSurfaceSpec } from './WeatherSystem';
 
 export interface ExclusionBox {
   minX: number;
@@ -192,6 +193,8 @@ export const TOWN_EXCLUSION_BOXES: readonly ExclusionBox[] = [
 
 export class TownProps {
   public readonly group = new THREE.Group();
+  public readonly roofShelters: RoofShelterBounds[] = [];
+  public readonly wetSurfaces: WetSurfaceSpec[] = [];
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -408,9 +411,11 @@ export class TownProps {
     lampFactor: number,
     windowFactor: number,
     elapsedSeconds: number,
+    wetness = 0,
   ): void {
     const lf = THREE.MathUtils.clamp(lampFactor, 0, 1);
     const wf = THREE.MathUtils.clamp(windowFactor, 0, 1);
+    const wet = THREE.MathUtils.clamp(wetness, 0, 1);
     const flicker = 0.96 + 0.04 * Math.sin(elapsedSeconds * 3.7);
 
     this.harborBulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.08, 3.3, lf) * flicker;
@@ -428,9 +433,11 @@ export class TownProps {
     }
 
     const haloOpacity = THREE.MathUtils.lerp(0.0, 0.85, lf);
-    const poolFactor = THREE.MathUtils.smoothstep(lf, 0.56, 0.94);
-    const roadPoolOpacity = THREE.MathUtils.lerp(0.0, 0.46, poolFactor);
-    const sidewalkPoolOpacity = THREE.MathUtils.lerp(0.0, 0.34, poolFactor);
+    const poolStart = THREE.MathUtils.lerp(0.56, 0.34, wet);
+    const poolFactor = THREE.MathUtils.smoothstep(lf, poolStart, 0.94);
+    const wetBoost = 1 + wet * 0.55;
+    const roadPoolOpacity = THREE.MathUtils.lerp(0.0, 0.46 * wetBoost, poolFactor);
+    const sidewalkPoolOpacity = THREE.MathUtils.lerp(0.0, 0.34 * wetBoost, poolFactor);
 
     this.haloSpriteMat.opacity = haloOpacity;
     this.roadPoolMat.opacity = roadPoolOpacity;
@@ -451,8 +458,8 @@ export class TownProps {
     this.indoorLampMat.emissiveIntensity = THREE.MathUtils.lerp(1.4, 2.8, lf) * flicker;
     this.interiorGlowMat.opacity = THREE.MathUtils.lerp(0.14, 0.34, lf);
 
-    const spillFactor = THREE.MathUtils.smoothstep(wf, 0.48, 0.92);
-    const spillOpacity = THREE.MathUtils.lerp(0.0, 0.2, spillFactor);
+    const spillFactor = THREE.MathUtils.smoothstep(wf, THREE.MathUtils.lerp(0.48, 0.3, wet), 0.92);
+    const spillOpacity = THREE.MathUtils.lerp(0.0, 0.2 * (1 + wet * 0.45), spillFactor);
     this.windowSpillMat.opacity = spillOpacity;
     const showSpills = spillOpacity > 0.01;
     for (let i = 0; i < this.windowSpills.length; i += 1) {
@@ -493,6 +500,8 @@ export class TownProps {
     this.litWarmParts.length = 0;
     this.litAmberParts.length = 0;
     this.cullEntries.length = 0;
+    this.roofShelters.length = 0;
+    this.wetSurfaces.length = 0;
   }
 
   private registerDistanceCull(
@@ -540,6 +549,25 @@ export class TownProps {
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
+    );
+
+    this.wetSurfaces.push(
+      {
+        material: deckMat,
+        dryRoughness: 1.0,
+        wetRoughness: 0.18,
+        dryMetalness: 0.04,
+        wetMetalness: 0.14,
+        dryColorHex: 0xffffff,
+        wetColorHex: 0x9c9892,
+      },
+      {
+        material: timberMat,
+        dryRoughness: 1.0,
+        wetRoughness: 0.24,
+        dryColorHex: 0x564333,
+        wetColorHex: 0x3b2d22,
+      },
     );
 
     const ironMat = this.trackMat(
@@ -931,6 +959,45 @@ export class TownProps {
     sidewalksMesh.castShadow = false;
     sidewalksMesh.receiveShadow = true;
     this.group.add(sidewalksMesh);
+
+    this.wetSurfaces.push(
+      {
+        material: roadMat,
+        dryRoughness: 1.0,
+        wetRoughness: 0.18,
+        dryMetalness: 0.02,
+        wetMetalness: 0.16,
+        dryColorHex: 0xffffff,
+        wetColorHex: 0x9aa4b0,
+      },
+      {
+        material: plainAsphaltMat,
+        dryRoughness: 1.0,
+        wetRoughness: 0.18,
+        dryMetalness: 0.02,
+        wetMetalness: 0.16,
+        dryColorHex: 0xffffff,
+        wetColorHex: 0x9aa4b0,
+      },
+      {
+        material: stripeMat,
+        dryRoughness: 0.92,
+        wetRoughness: 0.22,
+        dryMetalness: 0.0,
+        wetMetalness: 0.1,
+        dryColorHex: 0xddd4bf,
+        wetColorHex: 0xb0a999,
+      },
+      {
+        material: sidewalkMat,
+        dryRoughness: 1.0,
+        wetRoughness: 0.2,
+        dryMetalness: 0.02,
+        wetMetalness: 0.12,
+        dryColorHex: 0xffffff,
+        wetColorHex: 0xa8afb6,
+      },
+    );
   }
 
   private buildTrafficLights(collisionWorld: CollisionWorld): void {
@@ -1356,6 +1423,37 @@ export class TownProps {
       baseY + 2.9,
       cz + 4.2,
     );
+
+    this.roofShelters.push({
+      id: 'bus_interchange_shelter',
+      minX: -10.65,
+      maxX: -7.9,
+      minZ: 12.65,
+      maxZ: 20.35,
+      minY: 2.0,
+      roofY: 4.68,
+    });
+
+    this.wetSurfaces.push(
+      {
+        material: concreteMat,
+        dryRoughness: 1.0,
+        wetRoughness: 0.22,
+        dryMetalness: 0.0,
+        wetMetalness: 0.1,
+        dryColorHex: 0xffffff,
+        wetColorHex: 0xabb2b8,
+      },
+      {
+        material: tealCanopyMat,
+        dryRoughness: 0.78,
+        wetRoughness: 0.18,
+        dryMetalness: 0.15,
+        wetMetalness: 0.28,
+        dryColorHex: 0x356968,
+        wetColorHex: 0x264e4d,
+      },
+    );
   }
 
   private buildVoidDeckPlaza(
@@ -1651,6 +1749,16 @@ export class TownProps {
       this.indoorLampMat,
     );
     voidDeck.add(tubesMesh);
+
+    this.roofShelters.push({
+      id: 'void_deck_plaza',
+      minX: 11.7,
+      maxX: 30.3,
+      minZ: 11.7,
+      maxZ: 30.3,
+      minY: 2.0,
+      roofY: 6.0,
+    });
 
     this.group.add(voidDeck);
   }
@@ -2125,6 +2233,35 @@ export class TownProps {
     store.add(martInteriorGroup);
     this.registerDistanceCull(martInteriorGroup, -18, -16, MICRO_CULL_DIST + 9);
 
+    this.roofShelters.push(
+      {
+        id: 'tengah_mart_main',
+        minX: -24.2,
+        maxX: -11.8,
+        minZ: -21.2,
+        maxZ: -10.8,
+        minY: 2.0,
+        roofY: 6.0,
+      },
+      {
+        id: 'tengah_mart_awning',
+        minX: -23.7,
+        maxX: -12.3,
+        minZ: -10.8,
+        maxZ: -9.55,
+        minY: 2.0,
+        roofY: 4.85,
+      },
+    );
+
+    this.wetSurfaces.push({
+      material: stripeGreenMat,
+      dryRoughness: 0.72,
+      wetRoughness: 0.2,
+      dryColorHex: 0x2d6b57,
+      wetColorHex: 0x204f40,
+    });
+
     this.group.add(store);
   }
 
@@ -2588,6 +2725,46 @@ export class TownProps {
     cafe.add(cafeInteriorGroup);
     this.registerDistanceCull(cafeInteriorGroup, 18.5, -15.5, MICRO_CULL_DIST + 9);
 
+    this.roofShelters.push(
+      {
+        id: 'kopi_cafe_main',
+        minX: 12.0,
+        maxX: 25.0,
+        minZ: -21.9,
+        maxZ: -11.1,
+        minY: 2.0,
+        roofY: 6.0,
+      },
+      {
+        id: 'kopi_cafe_awning',
+        minX: 12.4,
+        maxX: 24.6,
+        minZ: -11.1,
+        maxZ: -9.45,
+        minY: 2.0,
+        roofY: 4.9,
+      },
+      {
+        id: 'kopi_cafe_umbrella',
+        minX: 21.6,
+        maxX: 24.0,
+        minZ: -9.8,
+        maxZ: -7.4,
+        minY: 2.0,
+        roofY: 4.7,
+      },
+    );
+
+    this.wetSurfaces.push({
+      material: roofClayMat,
+      dryRoughness: 0.8,
+      wetRoughness: 0.18,
+      dryMetalness: 0.0,
+      wetMetalness: 0.14,
+      dryColorHex: 0x994a36,
+      wetColorHex: 0x703425,
+    });
+
     this.group.add(cafe);
   }
 
@@ -3027,6 +3204,27 @@ export class TownProps {
         awningTopY,
         awningCenterWorldZ + awningHalfZ,
       );
+
+      this.roofShelters.push(
+        {
+          id: `${s.name}_main`,
+          minX: s.cx - halfWorldX - 0.15,
+          maxX: s.cx + halfWorldX + 0.15,
+          minZ: s.cz - halfWorldZ - 0.15,
+          maxZ: s.cz + halfWorldZ + 0.15,
+          minY: baseY,
+          roofY: baseY + 0.25 + totalH + 1.2,
+        },
+        {
+          id: `${s.name}_veranda`,
+          minX: awningCenterWorldX - awningHalfX - 0.1,
+          maxX: awningCenterWorldX + awningHalfX + 0.1,
+          minZ: awningCenterWorldZ - awningHalfZ - 0.1,
+          maxZ: awningCenterWorldZ + awningHalfZ + 0.1,
+          minY: baseY,
+          roofY: baseY + 2.65,
+        },
+      );
     }
 
     winFrameBase.dispose();
@@ -3054,6 +3252,16 @@ export class TownProps {
     roofsMesh.castShadow = true;
     roofsMesh.receiveShadow = true;
     this.group.add(roofsMesh);
+
+    this.wetSurfaces.push({
+      material: roofBatchMat,
+      dryRoughness: 0.82,
+      wetRoughness: 0.18,
+      dryMetalness: 0.0,
+      wetMetalness: 0.14,
+      dryColorHex: 0xffffff,
+      wetColorHex: 0xa6a29e,
+    });
 
     const trimMacroMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(macroTrimParts, { keepUv: true, keepColor: true })),

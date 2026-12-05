@@ -19,6 +19,7 @@ export class InputManager {
   private gameplayPaused = false;
 
   private lookPointerId: number | null = null;
+  private lookPointerType = '';
   private lastLookX = 0;
   private lastLookY = 0;
   private pendingLookDeltaX = 0;
@@ -35,10 +36,10 @@ export class InputManager {
     this.callbacks = callbacks;
 
     this.lookSurface.addEventListener('pointerdown', this.onLookPointerDown);
-    this.lookSurface.addEventListener('pointermove', this.onLookPointerMove);
-    this.lookSurface.addEventListener('pointerup', this.onLookPointerUp);
-    this.lookSurface.addEventListener('pointercancel', this.onLookPointerUp);
-    this.lookSurface.addEventListener('lostpointercapture', this.onLookPointerUp);
+    this.lookSurface.addEventListener('pointermove', this.onLookPointerMove, { passive: true });
+    this.lookSurface.addEventListener('pointerup', this.onLookPointerUp, { passive: true });
+    this.lookSurface.addEventListener('pointercancel', this.onLookPointerUp, { passive: true });
+    this.lookSurface.addEventListener('lostpointercapture', this.onLookPointerUp, { passive: true });
     this.lookSurface.addEventListener('wheel', this.onWheel, { passive: true });
     this.lookSurface.addEventListener('contextmenu', this.onContextMenu);
 
@@ -163,7 +164,11 @@ export class InputManager {
   }
 
   private readonly onLookPointerDown = (e: PointerEvent): void => {
-    if (this.gameplayPaused || this.lookPointerId !== null) {
+    if (
+      this.gameplayPaused ||
+      this.lookPointerId !== null ||
+      e.pointerId === this.touchControls.activeJoystickPointerId
+    ) {
       return;
     }
 
@@ -176,16 +181,21 @@ export class InputManager {
       return;
     }
 
-    // Reserve the lower-left thumb corner on touch screens so missed stick edges never jerk camera look
+    // Reserve the lower-left thumbstick safety zone on touch screens so missed stick edges never jerk camera look
     if (e.pointerType !== 'mouse') {
       const vw = window.innerWidth || 1;
       const vh = window.innerHeight || 1;
-      if (e.clientX < vw * 0.34 && e.clientY > vh * 0.58) {
+      if (
+        e.clientX < Math.min(vw * 0.32, 176) &&
+        e.clientY > vh - Math.min(vh * 0.35, 180)
+      ) {
         return;
       }
     }
 
+    e.preventDefault();
     this.lookPointerId = e.pointerId;
+    this.lookPointerType = e.pointerType;
     this.lastLookX = e.clientX;
     this.lastLookY = e.clientY;
 
@@ -200,10 +210,23 @@ export class InputManager {
     if (this.gameplayPaused || e.pointerId !== this.lookPointerId) {
       return;
     }
-    this.pendingLookDeltaX += e.clientX - this.lastLookX;
-    this.pendingLookDeltaY += e.clientY - this.lastLookY;
+    let dx = e.clientX - this.lastLookX;
+    let dy = e.clientY - this.lastLookY;
     this.lastLookX = e.clientX;
     this.lastLookY = e.clientY;
+
+    if (
+      this.lookPointerType === 'mouse' &&
+      dx === 0 &&
+      dy === 0 &&
+      (e.movementX !== 0 || e.movementY !== 0)
+    ) {
+      dx = e.movementX;
+      dy = e.movementY;
+    }
+
+    this.pendingLookDeltaX += dx;
+    this.pendingLookDeltaY += dy;
   };
 
   private readonly onLookPointerUp = (e: PointerEvent): void => {
@@ -211,6 +234,7 @@ export class InputManager {
       return;
     }
     this.lookPointerId = null;
+    this.lookPointerType = '';
   };
 
   private readonly onWheel = (e: WheelEvent): void => {
@@ -291,6 +315,7 @@ export class InputManager {
     this.kbTorchToggleQueued = false;
     this.kbInteractQueued = false;
     this.lookPointerId = null;
+    this.lookPointerType = '';
     this.pendingLookDeltaX = 0;
     this.pendingLookDeltaY = 0;
     this.pendingZoomDelta = 0;

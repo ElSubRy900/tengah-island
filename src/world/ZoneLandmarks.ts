@@ -16,6 +16,7 @@ import {
   getBridgeDeckY,
   getTerrainHeight,
 } from './Terrain';
+import type { RoofShelterBounds, WetSurfaceSpec } from './WeatherSystem';
 
 const STREAM_TINT_DEEP = new THREE.Color(0x144e56);
 const STREAM_TINT_SHALLOW = new THREE.Color(0x32928a);
@@ -98,6 +99,8 @@ void main() {
 
 export class ZoneLandmarks {
   public readonly group = new THREE.Group();
+  public readonly roofShelters: RoofShelterBounds[] = [];
+  public readonly wetSurfaces: WetSurfaceSpec[] = [];
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -231,6 +234,8 @@ export class ZoneLandmarks {
     this.materials.length = 0;
     this.bridgeHalos.length = 0;
     this.beaconRedHalos.length = 0;
+    this.roofShelters.length = 0;
+    this.wetSurfaces.length = 0;
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -330,6 +335,16 @@ export class ZoneLandmarks {
         roughness: 1.0,
       }),
     );
+
+    this.wetSurfaces.push({
+      material: deckMat,
+      dryRoughness: 1.0,
+      wetRoughness: 0.19,
+      dryMetalness: 0.0,
+      wetMetalness: 0.12,
+      dryColorHex: 0xffffff,
+      wetColorHex: 0xa29c95,
+    });
 
     const timberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -622,6 +637,16 @@ export class ZoneLandmarks {
       }),
     );
 
+    this.wetSurfaces.push({
+      material: concreteMat,
+      dryRoughness: 1.0,
+      wetRoughness: 0.24,
+      dryMetalness: 0.0,
+      wetMetalness: 0.1,
+      dryColorHex: 0xa29c91,
+      wetColorHex: 0x78746c,
+    });
+
     const steelMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x5c646b,
@@ -842,6 +867,23 @@ export class ZoneLandmarks {
     conduit.rotation.y = Math.atan2(-(bz - tz), bx - tx);
     ridgeGroup.add(conduit);
 
+    // Cantilevered steel storm awning over bunker south doorway (zero floor posts)
+    const canopyGeo = this.trackGeo(new THREE.BoxGeometry(4.6, 0.12, 1.95));
+    const canopy = new THREE.Mesh(canopyGeo, steelMat);
+    canopy.position.set(bx, bunkerBaseY + 2.68, bz + 2.88);
+    canopy.rotation.x = 0.08;
+    canopy.castShadow = true;
+    canopy.receiveShadow = true;
+    ridgeGroup.add(canopy);
+
+    const braceGeo = this.trackGeo(new THREE.BoxGeometry(0.1, 0.1, 1.55));
+    for (const braceX of [bx - 1.75, bx + 1.75]) {
+      const brace = new THREE.Mesh(braceGeo, darkIronMat);
+      brace.position.set(braceX, bunkerBaseY + 2.28, bz + 2.48);
+      brace.rotation.x = -0.58;
+      ridgeGroup.add(brace);
+    }
+
     collisionWorld.addBox(bx, bz, 5.2, 4.0, 0);
     collisionWorld.addCameraBox(
       bx - 2.6,
@@ -850,6 +892,35 @@ export class ZoneLandmarks {
       bx + 2.6,
       bunkerBaseY + 3.4,
       bz + 2.0,
+    );
+    collisionWorld.addCameraBox(
+      bx - 2.35,
+      bunkerBaseY + 2.45,
+      bz + 1.85,
+      bx + 2.35,
+      bunkerBaseY + 2.9,
+      bz + 3.9,
+    );
+
+    this.roofShelters.push(
+      {
+        id: 'watchtower_bunker_roof',
+        minX: bx - 2.6,
+        maxX: bx + 2.6,
+        minZ: bz - 2.0,
+        maxZ: bz + 2.0,
+        minY: bunkerBaseY - 0.5,
+        roofY: bunkerBaseY + 3.15,
+      },
+      {
+        id: 'watchtower_bunker_porch',
+        minX: bx - 2.35,
+        maxX: bx + 2.35,
+        minZ: bz + 1.9,
+        maxZ: bz + 3.88,
+        minY: bunkerBaseY - 0.5,
+        roofY: bunkerBaseY + 2.66,
+      },
     );
 
     this.group.add(ridgeGroup);
@@ -892,6 +963,14 @@ export class ZoneLandmarks {
         roughness: 1.0,
       }),
     );
+
+    this.wetSurfaces.push({
+      material: deckWoodMat,
+      dryRoughness: 1.0,
+      wetRoughness: 0.22,
+      dryColorHex: 0x6e543b,
+      wetColorHex: 0x4f3b28,
+    });
 
     const cabinMat = this.trackMat(
       new THREE.MeshStandardMaterial({

@@ -106,8 +106,8 @@
 
 ---
 
-### 🚧 Current — `v0.6.0`: Survival Mechanics, Scavenging, Island Lore Notes & 3D Procedural Audio
-*In progress on branch `feat/v0.6-survival-scavenging-audio`*
+### ✅ Completed — `v0.6.0`: Survival Mechanics, Scavenging, Island Lore Notes & 3D Procedural Audio
+*Merged via [PR #6](https://github.com/ElSubRy900/tengah-island/pull/6)*
 - **Scavenging & Contextual Interact System (`src/gameplay/ScavengeSystem.ts`, `src/gameplay/SurvivalTypes.ts`)**:
   - 24 distinct 3D pickups across all 6 island zones (`Harbor Pier` crates & bench, `TENGAH MART` shelves/cooler/counter, `KOPI CAFE` counter/tables, `Void-Deck Plaza` noticeboard & bench, `Bus Shelter`, `Rainforest Bridge` & valley trail, `Lighthouse Headland`, `Shipwreck Cove` cargo, and `Radio Watchtower` bunker) with a zero-light-cost emissive highlight ring when nearby.
   - 4 consumable types (`Mineral Water`, `Canned Ration / Kaya Tin`, `Battery Cell`, `First-Aid Kit`) plus **6 Story Lore Notes** (`Harbor Log`, `Plaza Evacuation Notice`, `Tengah Mart Note`, `Valley Ranger Memo`, `Shipwreck Log`, `Watchtower Signal`) revealing the atmospheric mystery of the Tengah Island evacuation.
@@ -123,9 +123,24 @@
 
 ---
 
+### 🚧 Current — `v0.7.0`: Living Tropical Island — Dynamic Rainstorms, Wet Street Reflections, Roof Shelter & Ambient Wildlife
+*In progress on branch `feat/v0.7-weather-wildlife`*
+- **Dynamic Tropical Weather System (`src/world/WeatherSystem.ts`, `src/world/AtmosphereSystem.ts`, `src/ui/HudOverlay.ts`)**:
+  - Smooth weather states (`Clear`, `Overcast`, `Rain`, `Storm`, plus `Auto` ~150s equatorial weather cycle) toggled via a compact weather button in the top-right HUD pill and persisted across reloads in `localStorage`.
+  - 450-drop camera-following `LineSegments` rain streak pool active strictly during `Rain` and `Storm`, with zero new `PointLight` or `SpotLight` allocations (zero shader recompiles).
+  - Distant storm sheet-lightning flashes modulate existing sky/fog uniforms and hemisphere fill intensity, followed ~1.2s later by a deep procedural rolling thunderclap.
+- **PBR Wetness Road Reflections (`src/world/WeatherSystem.ts`, `src/world/TownProps.ts`, `src/world/ZoneLandmarks.ts`)**:
+  - Smooth `wetness` interpolation (`0 -> 1` in Rain/Storm, drying gently back to `0` in Clear) lowers surface `roughness` (`~0.85 -> ~0.16`) and deepens diffuse tone across town asphalt, crosswalks, sidewalks, pier planks, footbridge timber, and roofs while boosting wet streetlight pools and window spills so streetlights, sky, and the survivor's flashlight gleam off wet streets with `polygonOffset` anti-Z-fighting preserved.
+- **Indoor Roof Shelter Detection & Muffled Audio (`src/world/WeatherSystem.ts`, `src/audio/SoundSystem.ts`, `src/ui/HudOverlay.ts`)**:
+  - 3D roof shelter footprints covering `TENGAH MART`, `KOPI CAFE` (+ awning & patio umbrella), `Void-Deck Plaza`, `Bus Shelter`, shophouse verandas, and a cantilevered `Watchtower Bunker` storm porch prevent raindrops from rendering indoors and display a subtle `🏠 Sheltered` HUD tag during active rain.
+  - Procedural rainfall noise and rooftop drip texture pass through a `BiquadFilterNode` low-pass filter that smoothly muffles to `~650 Hz` indoors and opens back to crisp downpour (`~5500 Hz`) the moment you step outside.
+- **Instanced Coastal & Forest Wildlife (`src/world/WildlifeSystem.ts`, `src/world/Ocean.ts`)**:
+  - 4 batched `InstancedMesh` pools (~46 instances, zero per-frame allocations) keeping the survivor as the sole human on the island: 14 **Coastal Crabs** along sandy coves that scuttle sideways and flee within `3.5m`; 16 **Tropical Butterflies** fluttering through town greenery and Rainforest Valley in dry weather and hiding automatically during `Rain`/`Storm`; and 16 **Shallow-Water Fish** darting beneath translucent `Harbor Pier` surf and the `Rainforest Valley` brook.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v0.7.0` — Dynamic Equatorial Weather, Rain Squalls & Expanded Draco/KTX2 GLB Asset Pack
-- Dynamic tropical weather states (coastal sea breeze, passing clouds, rain squalls with wet surface sheen and ripple splashes).
+#### `v0.8.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.
-
+- Interactive coastal campfire checkpoints, simple survival crafting, and dynamic radio beacon rescue climax.
