@@ -66,6 +66,36 @@ export class ThirdPersonCamera {
     }
   }
 
+  public snapToTarget(
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    collisionWorld?: CollisionWorld,
+  ): void {
+    let camYaw = playerYaw - Math.PI;
+    while (camYaw > Math.PI) camYaw -= Math.PI * 2;
+    while (camYaw < -Math.PI) camYaw += Math.PI * 2;
+
+    this.targetYaw = camYaw;
+    this.currentYaw = camYaw;
+    this.targetPitch = 0.25;
+    this.currentPitch = 0.25;
+
+    this.smoothedTarget.set(playerPos.x, playerPos.y + 1.48, playerPos.z);
+    this.hasInitialized = true;
+
+    this.desiredDistance = this.baseDistance + this.zoomOffset;
+    this.springDistance = this.desiredDistance;
+
+    this.computeOrbitPosition(
+      this.smoothedTarget,
+      this.springDistance,
+      this.finalCamPos,
+      collisionWorld,
+    );
+    this.camera.position.copy(this.finalCamPos);
+    this.camera.lookAt(this.smoothedTarget);
+  }
+
   public update(
     deltaSeconds: number,
     playerPos: THREE.Vector3,

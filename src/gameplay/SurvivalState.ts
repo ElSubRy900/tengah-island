@@ -1,4 +1,5 @@
-import type { ZoneName } from '../world/Terrain';
+import type { TimePreset } from '../world/AtmosphereSystem';
+import { PLAYER_SPAWN, type ZoneName } from '../world/Terrain';
 import {
   clearSavedGame,
   loadSavedGame,
@@ -20,6 +21,8 @@ const DEFAULT_TORCH_BATTERY = 95;
 
 const SPRINT_EXHAUST_RECOVERY_THRESHOLD = 20;
 const AUTO_SAVE_INTERVAL_SECONDS = 12;
+const POSITION_SAVE_INTERVAL_SECONDS = 4.0;
+const POSITION_SAVE_MIN_DIST_SQ = 4.0;
 
 const VALID_ZONES: ReadonlySet<string> = new Set<ZoneName>([
   'Harbor Pier',
@@ -35,6 +38,11 @@ export interface SurvivalUpdateOptions {
   isSprinting: boolean;
   isMoving: boolean;
   torchOn: boolean;
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
+  timePreset: TimePreset;
+  timeOfDay: number;
 }
 
 export interface PickupCollectResult {
@@ -56,6 +64,14 @@ export class SurvivalState {
   public isSprintExhausted = false;
   public audioMuted = false;
 
+  public playerX: number = PLAYER_SPAWN.x;
+  public playerZ: number = PLAYER_SPAWN.z;
+  public playerYaw: number = PLAYER_SPAWN.yaw;
+  public hasSavedPosition = false;
+  public torchOn = false;
+  public timePreset: TimePreset = 'sunset';
+  public timeOfDay = 0.5;
+
   public readonly inventory: Record<ConsumableType, number> = {
     water: 0,
     ration: 0,
@@ -69,6 +85,9 @@ export class SurvivalState {
 
   private dirty = false;
   private autoSaveTimer = 0;
+  private lastSavedX: number = PLAYER_SPAWN.x;
+  private lastSavedZ: number = PLAYER_SPAWN.z;
+  private positionSaveTimer = 0;
 
   public loadFromStorage(): void {
     const saved = loadSavedGame();
@@ -82,6 +101,25 @@ export class SurvivalState {
     this.torchBattery = saved.torchBattery;
     this.isSprintExhausted = this.stamina < SPRINT_EXHAUST_RECOVERY_THRESHOLD && this.stamina <= 0.5;
     this.audioMuted = saved.audioMuted;
+
+    if (saved.playerX !== undefined && saved.playerZ !== undefined) {
+      this.playerX = saved.playerX;
+      this.playerZ = saved.playerZ;
+      this.hasSavedPosition = true;
+      this.lastSavedX = saved.playerX;
+      this.lastSavedZ = saved.playerZ;
+    } else {
+      this.playerX = PLAYER_SPAWN.x;
+      this.playerZ = PLAYER_SPAWN.z;
+      this.hasSavedPosition = false;
+      this.lastSavedX = PLAYER_SPAWN.x;
+      this.lastSavedZ = PLAYER_SPAWN.z;
+    }
+
+    this.playerYaw = saved.playerYaw ?? PLAYER_SPAWN.yaw;
+    this.torchOn = saved.torchOn ?? false;
+    this.timePreset = saved.timePreset ?? 'sunset';
+    this.timeOfDay = saved.timeOfDay ?? 0.5;
 
     this.inventory.water = saved.inventory.water;
     this.inventory.ration = saved.inventory.ration;
@@ -109,6 +147,7 @@ export class SurvivalState {
 
     this.dirty = false;
     this.autoSaveTimer = 0;
+    this.positionSaveTimer = 0;
   }
 
   public saveNow(): void {
@@ -128,11 +167,20 @@ export class SurvivalState {
       readNoteIds: Array.from(this.readNoteIds),
       discoveredZones: Array.from(this.discoveredZones),
       audioMuted: this.audioMuted,
+      playerX: Math.round(this.playerX * 100) / 100,
+      playerZ: Math.round(this.playerZ * 100) / 100,
+      playerYaw: Math.round(this.playerYaw * 1000) / 1000,
+      torchOn: this.torchOn,
+      timePreset: this.timePreset,
+      timeOfDay: Math.round(this.timeOfDay * 10000) / 10000,
     };
 
     writeSavedGame(payload);
-    this.dirty = false;
+    this.lastSavedX = this.playerX;
+    this.lastSavedZ = this.playerZ;
+    this.positionSaveTimer = 0;
     this.autoSaveTimer = 0;
+    this.dirty = false;
   }
 
   public canSprint(): boolean {
@@ -144,6 +192,13 @@ export class SurvivalState {
     if (dt <= 0) {
       return;
     }
+
+    this.playerX = opts.playerX;
+    this.playerZ = opts.playerZ;
+    this.playerYaw = opts.playerYaw;
+    this.torchOn = opts.torchOn;
+    this.timePreset = opts.timePreset;
+    this.timeOfDay = opts.timeOfDay;
 
     const prevStamina = this.stamina;
     const prevHydration = this.hydration;
@@ -192,6 +247,19 @@ export class SurvivalState {
       Math.abs(this.torchBattery - prevBattery) > 1e-4
     ) {
       this.dirty = true;
+    }
+
+    this.positionSaveTimer = Math.min(
+      POSITION_SAVE_INTERVAL_SECONDS,
+      this.positionSaveTimer + dt,
+    );
+    if (this.positionSaveTimer >= POSITION_SAVE_INTERVAL_SECONDS) {
+      const dx = this.playerX - this.lastSavedX;
+      const dz = this.playerZ - this.lastSavedZ;
+      if (dx * dx + dz * dz > POSITION_SAVE_MIN_DIST_SQ) {
+        this.saveNow();
+        return;
+      }
     }
 
     if (this.dirty) {
@@ -291,6 +359,22 @@ export class SurvivalState {
     this.saveNow();
   }
 
+  public setTimePreset(preset: TimePreset, timeOfDay?: number): void {
+    this.timePreset = preset;
+    if (timeOfDay !== undefined && Number.isFinite(timeOfDay)) {
+      this.timeOfDay = ((timeOfDay % 1) + 1) % 1;
+    }
+    this.saveNow();
+  }
+
+  public setTorchOn(enabled: boolean): void {
+    if (this.torchOn === enabled) {
+      return;
+    }
+    this.torchOn = enabled;
+    this.saveNow();
+  }
+
   public resetProgress(): void {
     clearSavedGame();
     this.stamina = DEFAULT_STAMINA;
@@ -298,6 +382,16 @@ export class SurvivalState {
     this.energy = DEFAULT_ENERGY;
     this.torchBattery = DEFAULT_TORCH_BATTERY;
     this.isSprintExhausted = false;
+
+    this.playerX = PLAYER_SPAWN.x;
+    this.playerZ = PLAYER_SPAWN.z;
+    this.playerYaw = PLAYER_SPAWN.yaw;
+    this.lastSavedX = PLAYER_SPAWN.x;
+    this.lastSavedZ = PLAYER_SPAWN.z;
+    this.hasSavedPosition = false;
+    this.torchOn = false;
+    this.timePreset = 'sunset';
+    this.timeOfDay = 0.5;
 
     this.inventory.water = 0;
     this.inventory.ration = 0;
@@ -311,6 +405,7 @@ export class SurvivalState {
 
     this.dirty = false;
     this.autoSaveTimer = 0;
+    this.positionSaveTimer = 0;
     this.saveNow();
   }
 }

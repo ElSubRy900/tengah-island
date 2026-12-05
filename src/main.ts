@@ -21,7 +21,7 @@ import {
   TouchControlsOverlay,
 } from './ui/TouchControlsOverlay';
 import { IslandWorld } from './world/IslandWorld';
-import { getZoneName } from './world/Terrain';
+import { PLAYER_SPAWN, getZoneName } from './world/Terrain';
 
 const canvasMount = document.getElementById('canvas-mount');
 const hudRoot = document.getElementById('hud-root');
@@ -87,6 +87,19 @@ const syncHudSurvivalBars = (force = false): void => {
   );
 };
 
+const flushSaveNow = (): void => {
+  survivalState.playerX = player.position.x;
+  survivalState.playerZ = player.position.z;
+  survivalState.playerYaw = player.getYaw();
+  survivalState.torchOn = player.isTorchEnabled();
+  survivalState.timePreset = islandWorld.getTimePreset();
+  const atm = islandWorld.getAtmosphereState();
+  if (atm) {
+    survivalState.timeOfDay = atm.timeOfDay;
+  }
+  survivalState.saveNow();
+};
+
 const survivalModal = new SurvivalModalOverlay(hudRoot, {
   onUseConsumable: (type) => {
     const result = survivalState.useConsumable(type);
@@ -100,12 +113,31 @@ const survivalModal = new SurvivalModalOverlay(hudRoot, {
   },
   onResetProgress: () => {
     survivalState.resetProgress();
+    islandWorld.setTimePreset('sunset', true);
+    wasStarryNight = false;
+    player.setTorchEnabled(false);
+    syncTorchUi(false);
+
+    player.teleportTo(
+      PLAYER_SPAWN.x,
+      PLAYER_SPAWN.z,
+      PLAYER_SPAWN.yaw,
+      islandWorld.collisionWorld,
+    );
+    thirdPersonCamera?.snapToTarget(
+      player.position,
+      PLAYER_SPAWN.yaw,
+      islandWorld.collisionWorld,
+    );
+
     scavengeSystem.syncCollectedIds(survivalState.collectedIds);
     hud?.setDiscoveredZones(survivalState.discoveredZones);
+    hud?.setTimePreset('sunset');
+    hud?.setZone(getZoneName(player.position.x, player.position.z));
     syncBagHud();
     syncHudSurvivalBars(true);
     survivalModal.refreshIfOpen(survivalState);
-    survivalModal.showToast('Progress reset to fresh island survival.');
+    survivalModal.showToast('Progress reset to Harbor Pier.');
   },
   onPauseChange: (paused) => {
     inputManager?.setGameplayPaused(paused);
@@ -135,7 +167,12 @@ hud = new HudOverlay(hudRoot, {
     if (nextPreset === 'night' && !player.isTorchEnabled()) {
       player.setTorchEnabled(true);
       syncTorchUi(true);
+      survivalState.setTorchOn(true);
     }
+    survivalState.setTimePreset(
+      nextPreset,
+      islandWorld.getAtmosphereState()?.timeOfDay,
+    );
   },
   onToggleFx: () => {
     if (!engine) {
@@ -175,10 +212,48 @@ const frameInput: InputState = {
 const gameWorld: WorldScene = {
   init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
     islandWorld.init(scene);
+    islandWorld.setTimePreset(
+      survivalState.timePreset,
+      true,
+      survivalState.timeOfDay,
+    );
+
     player.attachToScene(scene);
+
+    let restored = false;
+    if (survivalState.hasSavedPosition) {
+      restored = player.teleportTo(
+        survivalState.playerX,
+        survivalState.playerZ,
+        survivalState.playerYaw,
+        islandWorld.collisionWorld,
+      );
+    }
+    if (!restored) {
+      player.teleportTo(
+        PLAYER_SPAWN.x,
+        PLAYER_SPAWN.z,
+        PLAYER_SPAWN.yaw,
+        islandWorld.collisionWorld,
+      );
+    }
+
+    const atmInit = islandWorld.getAtmosphereState();
+    wasStarryNight = atmInit ? atmInit.isStarryNight : false;
+    player.setTorchEnabled(survivalState.torchOn);
+    syncTorchUi(survivalState.torchOn);
+
     scavengeSystem.init(scene, survivalState.collectedIds);
+
     thirdPersonCamera = new ThirdPersonCamera(camera, player.position);
+    thirdPersonCamera.snapToTarget(
+      player.position,
+      player.getYaw(),
+      islandWorld.collisionWorld,
+    );
+
     hud?.setTimePreset(islandWorld.getTimePreset());
+    hud?.setZone(getZoneName(player.position.x, player.position.z));
   },
 
   onResize(aspect: number, pixelRatio: number): void {
@@ -202,7 +277,14 @@ const gameWorld: WorldScene = {
       if (result.loreNote) {
         soundSystem.playNoteChime();
         syncBagHud();
-        survivalModal.openLoreNote(result.loreNote, survivalState.getReadNoteCount());
+        const readCount = survivalState.getReadNoteCount();
+        survivalModal.openLoreNote(result.loreNote, readCount);
+        if (result.isNew && readCount === LORE_NOTES.length) {
+          survivalModal.showToast(
+            '📡 ALL 6 ISLAND LOGS RECOVERED — MYSTERY SOLVED!',
+            { celebration: true, durationMs: 4800 },
+          );
+        }
       } else if (target.kind !== 'lore') {
         const meta = CONSUMABLE_META[target.kind];
         soundSystem.playPickupChime();
@@ -233,7 +315,9 @@ const gameWorld: WorldScene = {
     );
 
     if (frameInput.torchToggleQueued) {
-      soundSystem.playTorchClick(player.isTorchEnabled());
+      const torchEnabled = player.isTorchEnabled();
+      soundSystem.playTorchClick(torchEnabled);
+      survivalState.setTorchOn(torchEnabled);
     }
 
     if (!survivalModal.isOpen) {
@@ -241,6 +325,11 @@ const gameWorld: WorldScene = {
         isSprinting: player.isActuallySprinting,
         isMoving: player.horizontalSpeed > 0.35,
         torchOn: player.isTorchEnabled(),
+        playerX: player.position.x,
+        playerZ: player.position.z,
+        playerYaw: player.getYaw(),
+        timePreset: islandWorld.getTimePreset(),
+        timeOfDay: atmBefore ? atmBefore.timeOfDay : 0.5,
       });
     }
 
@@ -307,12 +396,12 @@ const gameWorld: WorldScene = {
 
 const handleVisibilitySave = (): void => {
   if (document.hidden) {
-    survivalState.saveNow();
+    flushSaveNow();
   }
 };
 
 const handlePageHideSave = (): void => {
-  survivalState.saveNow();
+  flushSaveNow();
 };
 
 document.addEventListener('visibilitychange', handleVisibilitySave);
@@ -333,7 +422,7 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     document.removeEventListener('visibilitychange', handleVisibilitySave);
     window.removeEventListener('pagehide', handlePageHideSave);
-    survivalState.saveNow();
+    flushSaveNow();
     engine?.dispose();
     soundSystem.dispose();
     inputManager?.dispose();

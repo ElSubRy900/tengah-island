@@ -473,11 +473,20 @@ export class AtmosphereSystem {
     this.evaluateAtTime(this.currentTime, 0);
   }
 
-  public setPreset(preset: TimePreset): void {
+  public setPreset(preset: TimePreset, instant = false, overrideTime?: number): void {
     this.presetValue = preset;
     this.state.preset = preset;
     if (preset !== 'auto') {
       this.targetTime = PRESET_TARGET_TIME[preset];
+    }
+
+    if (instant) {
+      if (preset === 'auto' && overrideTime !== undefined && Number.isFinite(overrideTime)) {
+        this.currentTime = ((overrideTime % 1) + 1) % 1;
+      } else if (preset !== 'auto') {
+        this.currentTime = this.targetTime;
+      }
+      this.evaluateAtTime(this.currentTime, 0);
     }
   }
 

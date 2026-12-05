@@ -3,7 +3,9 @@ import { AssetLoader } from '../core/AssetLoader';
 import type { InputState } from '../input/InputState';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import {
+  MAX_WADING_DEPTH,
   PLAYER_SPAWN,
+  getTerrainHeight,
   getWalkableHeight,
 } from '../world/Terrain';
 import {
@@ -60,6 +62,56 @@ export class PlayerController {
     this.position.set(PLAYER_SPAWN.x, spawnY, PLAYER_SPAWN.z);
     this.mesh.root.position.copy(this.position);
     this.mesh.root.rotation.y = this.yaw;
+  }
+
+  public getYaw(): number {
+    return this.yaw;
+  }
+
+  public teleportTo(
+    x: number,
+    z: number,
+    yaw: number,
+    collisionWorld: CollisionWorld,
+  ): boolean {
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(z) ||
+      !Number.isFinite(yaw) ||
+      Math.abs(x) > 270 ||
+      Math.abs(z) > 270
+    ) {
+      return false;
+    }
+
+    const safeY = collisionWorld.getSupportHeight(x, z, 100);
+    const onBridge = collisionWorld.isOnWaterBridgeSurface(x, z, safeY);
+    if (!onBridge && getTerrainHeight(x, z) < MAX_WADING_DEPTH - 0.05) {
+      return false;
+    }
+
+    this.position.set(x, safeY, z);
+    collisionWorld.resolvePlayerPosition(x, z, this.position, PLAYER_RADIUS);
+    this.position.y = collisionWorld.getSupportHeight(
+      this.position.x,
+      this.position.z,
+      100,
+    );
+
+    this.velocity.set(0, 0, 0);
+    this.yaw = yaw;
+    this.isGrounded = true;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.footstepPhase = 0;
+    this.lastStepHalfCycle = 0;
+    this.footstepPending = false;
+    this.actuallySprinting = false;
+    this.lastHorizSpeed = 0;
+
+    this.mesh.root.position.copy(this.position);
+    this.mesh.root.rotation.y = this.yaw;
+    return true;
   }
 
   public get isActuallySprinting(): boolean {

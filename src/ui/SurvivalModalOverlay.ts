@@ -214,17 +214,23 @@ export class SurvivalModalOverlay {
     return this.bagOpen || this.loreOpen;
   }
 
-  public showToast(message: string): void {
+  public showToast(
+    message: string,
+    options?: { celebration?: boolean; durationMs?: number },
+  ): void {
     if (this.toastTimerId !== null) {
       window.clearTimeout(this.toastTimerId);
       this.toastTimerId = null;
     }
+    const isCelebration = options?.celebration === true;
+    const duration = options?.durationMs ?? 1900;
+    this.toastElement.classList.toggle('is-celebration', isCelebration);
     this.toastElement.textContent = message;
     this.toastElement.classList.add('is-visible');
     this.toastTimerId = window.setTimeout(() => {
-      this.toastElement.classList.remove('is-visible');
+      this.toastElement.classList.remove('is-visible', 'is-celebration');
       this.toastTimerId = null;
-    }, 1900);
+    }, duration);
   }
 
   public openBackpack(state: SurvivalState, tab?: ModalTab): void {
@@ -337,7 +343,9 @@ export class SurvivalModalOverlay {
   }
 
   private renderBackpack(state: SurvivalState): void {
-    this.tabNotesBtn.textContent = `📖 Island Notes (${state.getReadNoteCount()}/${LORE_NOTES.length})`;
+    const readCount = state.getReadNoteCount();
+    this.tabNotesBtn.textContent = `📖 Island Notes (${readCount}/${LORE_NOTES.length})`;
+    this.tabNotesBtn.classList.toggle('is-complete', readCount >= LORE_NOTES.length);
 
     // Status pills
     const pills: ReadonlyArray<[string, number]> = [

@@ -43,7 +43,8 @@ export class HudOverlay {
   private readonly fpsElement: HTMLSpanElement;
   private readonly survivalPanel: HTMLDivElement;
   private readonly bagButton: HTMLButtonElement;
-  private readonly bagText: HTMLSpanElement;
+  private readonly bagSuppliesText: HTMLSpanElement;
+  private readonly bagNotesBadge: HTMLSpanElement;
 
   private readonly staminaBar: BarDomState;
   private readonly hydrationBar: BarDomState;
@@ -68,7 +69,10 @@ export class HudOverlay {
   private lastTimePreset: TimePreset = 'sunset';
   private lastFxMode: FxMode = '120hz';
   private lastAudioMuted = false;
-  private lastBagSummary = '';
+  private lastBagSupplies = 0;
+  private lastBagNotesRead = 0;
+  private lastBagNotesTotal = 6;
+  private lastNotesComplete = false;
   private lastStatsUpdateSec = -1;
   private hintFadeTimeoutId: number | null = null;
   private zoneBannerTimeoutId: number | null = null;
@@ -144,11 +148,20 @@ export class HudOverlay {
     this.bagButton.className = 'hud-bag-btn touch-control-interactive';
     this.bagButton.setAttribute('aria-label', 'Open backpack and island lore journal');
 
-    this.bagText = document.createElement('span');
-    this.bagText.className = 'hud-bag-text';
-    this.bagText.textContent = '🎒 BAG • 0  |  📄 0/6';
-    this.lastBagSummary = this.bagText.textContent;
-    this.bagButton.append(this.bagText);
+    this.bagSuppliesText = document.createElement('span');
+    this.bagSuppliesText.className = 'hud-bag-text';
+    this.bagSuppliesText.textContent = '🎒 BAG • 0';
+
+    const bagSep = document.createElement('span');
+    bagSep.className = 'hud-bag-sep';
+    bagSep.setAttribute('aria-hidden', 'true');
+    bagSep.textContent = '|';
+
+    this.bagNotesBadge = document.createElement('span');
+    this.bagNotesBadge.className = 'hud-bag-notes';
+    this.bagNotesBadge.textContent = '📄 0/6';
+
+    this.bagButton.append(this.bagSuppliesText, bagSep, this.bagNotesBadge);
 
     this.topLeftContainer.append(this.badgeElement, this.survivalPanel, this.bagButton);
 
@@ -309,12 +322,23 @@ export class HudOverlay {
   }
 
   public setBagCounts(supplyCount: number, notesRead: number, notesTotal: number): void {
-    const next = `🎒 BAG • ${supplyCount}  |  📄 ${notesRead}/${notesTotal}`;
-    if (next === this.lastBagSummary) {
-      return;
+    if (supplyCount !== this.lastBagSupplies) {
+      this.lastBagSupplies = supplyCount;
+      this.bagSuppliesText.textContent = `🎒 BAG • ${supplyCount}`;
     }
-    this.lastBagSummary = next;
-    this.bagText.textContent = next;
+
+    if (notesRead !== this.lastBagNotesRead || notesTotal !== this.lastBagNotesTotal) {
+      this.lastBagNotesRead = notesRead;
+      this.lastBagNotesTotal = notesTotal;
+      this.bagNotesBadge.textContent = `📄 ${notesRead}/${notesTotal}`;
+    }
+
+    const allNotesFound = notesTotal > 0 && notesRead >= notesTotal;
+    if (allNotesFound !== this.lastNotesComplete) {
+      this.lastNotesComplete = allNotesFound;
+      this.bagButton.classList.toggle('is-complete', allNotesFound);
+      this.bagNotesBadge.classList.toggle('is-complete', allNotesFound);
+    }
   }
 
   public updateSurvivalStats(
