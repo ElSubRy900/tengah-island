@@ -93,6 +93,7 @@ uniform vec3 uDeepColor;
 uniform vec3 uShallowColor;
 uniform vec3 uFoamColor;
 uniform float uAmbientScale;
+uniform float uEnvIntensity;
 uniform vec3 uSkyHorizonColor;
 uniform vec3 uSkyZenithColor;
 uniform vec3 uFogColor;
@@ -200,12 +201,17 @@ void main() {
   vec3 R = reflect(-V, N);
   float skyBlend = clamp(R.y * 2.4, 0.0, 1.0);
   vec3 skyReflection = mix(uSkyHorizonColor, uSkyZenithColor, skyBlend);
+  float horizonSheen =
+    exp(-abs(R.y) * 9.0) *
+    (0.28 + 0.35 * max(dot(normalize(vec3(R.x, 0.0, R.z)), normalize(vec3(L.x, 0.0, L.z))), 0.0));
+  skyReflection += uSunColor * horizonSheen * uEnvIntensity * 0.55;
 
   vec3 H = normalize(L + V);
   float nDotH = max(dot(N, H), 0.0);
   float specTight = pow(nDotH, 210.0) * 2.1;
   float specBroad = pow(nDotH, 30.0) * 0.36;
-  vec3 specular = uSunColor * (specTight + specBroad) * (1.0 - foamAmount * 0.7);
+  vec3 specular =
+    uSunColor * (specTight + specBroad) * (1.0 - foamAmount * 0.7) * (1.0 + uEnvIntensity * 0.26);
 
   float nDotL = max(dot(N, L), 0.0);
   vec3 subsurface =
@@ -243,6 +249,7 @@ export class OceanSurface {
   private readonly shallowColorUniform: { value: THREE.Color };
   private readonly foamColorUniform: { value: THREE.Color };
   private readonly ambientScaleUniform: { value: number };
+  private readonly envIntensityUniform: { value: number };
   private readonly skyHorizonUniform: { value: THREE.Color };
   private readonly skyZenithUniform: { value: THREE.Color };
   private readonly fogColorUniform: { value: THREE.Color };
@@ -274,6 +281,7 @@ export class OceanSurface {
     this.shallowColorUniform = { value: new THREE.Color(0x1c6670) };
     this.foamColorUniform = { value: new THREE.Color(0xf2e8d6) };
     this.ambientScaleUniform = { value: 0.64 };
+    this.envIntensityUniform = { value: 0.95 };
     this.skyHorizonUniform = { value: new THREE.Color(0xf8af5e) };
     this.skyZenithUniform = { value: new THREE.Color(0x1b2449) };
     this.fogColorUniform = { value: new THREE.Color(options.fogColor) };
@@ -292,6 +300,7 @@ export class OceanSurface {
         uShallowColor: this.shallowColorUniform,
         uFoamColor: this.foamColorUniform,
         uAmbientScale: this.ambientScaleUniform,
+        uEnvIntensity: this.envIntensityUniform,
         uSkyHorizonColor: this.skyHorizonUniform,
         uSkyZenithColor: this.skyZenithUniform,
         uFogColor: this.fogColorUniform,
@@ -317,6 +326,7 @@ export class OceanSurface {
     this.shallowColorUniform.value.copy(state.oceanShallowColor);
     this.foamColorUniform.value.copy(state.oceanFoamColor);
     this.ambientScaleUniform.value = state.oceanAmbientScale;
+    this.envIntensityUniform.value = state.envIntensity;
     this.skyHorizonUniform.value.copy(state.skyHorizonColor);
     this.skyZenithUniform.value.copy(state.skyZenithColor);
     this.fogColorUniform.value.copy(state.fogColor);

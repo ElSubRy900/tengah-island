@@ -116,40 +116,44 @@ export class RescueFerry {
     const navyHullMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x162b46,
-        roughness: 0.46,
-        metalness: 0.22,
+        roughness: 0.32,
+        metalness: 0.28,
+        envMapIntensity: 1.35,
       }),
     );
 
     const waterlineRedMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x8e2e24,
-        roughness: 0.55,
-        metalness: 0.14,
+        roughness: 0.52,
+        metalness: 0.16,
       }),
     );
 
     const goldStripeMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xe39b34,
-        roughness: 0.42,
-        metalness: 0.3,
+        roughness: 0.28,
+        metalness: 0.55,
+        envMapIntensity: 1.6,
       }),
     );
 
     const whiteCabinMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xf4f0e6,
-        roughness: 0.5,
-        metalness: 0.08,
+        roughness: 0.36,
+        metalness: 0.12,
+        envMapIntensity: 1.25,
       }),
     );
 
     const bridgeGlassMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x162432,
-        roughness: 0.18,
-        metalness: 0.65,
+        roughness: 0.08,
+        metalness: 0.82,
+        envMapIntensity: 2.1,
       }),
     );
 
@@ -190,8 +194,9 @@ export class RescueFerry {
         color: 0xffe4ad,
         emissive: 0xffb854,
         emissiveIntensity: 1.75,
-        roughness: 0.22,
-        metalness: 0.1,
+        roughness: 0.14,
+        metalness: 0.2,
+        envMapIntensity: 1.5,
       }),
     );
 

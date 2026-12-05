@@ -1,5 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
+import { MusicSystem } from './audio/MusicSystem';
 import { SoundSystem } from './audio/SoundSystem';
 import { Engine, type FxMode, type WorldScene } from './core/Engine';
 import {
@@ -30,9 +31,10 @@ import { CompassOverlay } from './ui/CompassOverlay';
 import { HudOverlay } from './ui/HudOverlay';
 import { RescueModal } from './ui/RescueModal';
 import { SurvivalModalOverlay } from './ui/SurvivalModalOverlay';
-import { TitleScreen } from './ui/TitleScreen';
+import { type SettingsSnapshot, TitleScreen } from './ui/TitleScreen';
 import { TouchControlsOverlay } from './ui/TouchControlsOverlay';
 import { type WorldMapData, WorldMapModal } from './ui/WorldMapModal';
+import type { TimePreset } from './world/AtmosphereSystem';
 import { IslandWorld } from './world/IslandWorld';
 import type { FerryMapPose } from './world/RescueFerry';
 import {
@@ -41,6 +43,7 @@ import {
   getTerrainHeight,
   getZoneName,
 } from './world/Terrain';
+import type { WeatherMode } from './world/WeatherSystem';
 
 type AppMode = 'title' | 'transition' | 'playing';
 
@@ -70,11 +73,18 @@ const survivalState = new SurvivalState();
 const scavengeSystem = new ScavengeSystem();
 const missionSystem = new MissionSystem();
 const soundSystem = new SoundSystem();
+const musicSystem = new MusicSystem();
 
 survivalState.loadFromStorage();
 const gameSettings: GameSettingsData = loadGameSettings(survivalState.audioMuted);
 survivalState.audioMuted = gameSettings.audioMuted;
 soundSystem.setMuted(gameSettings.audioMuted);
+soundSystem.setSfxVolume(gameSettings.sfxVolume);
+musicSystem.setMuted(gameSettings.audioMuted);
+musicSystem.setVolume(gameSettings.musicVolume);
+soundSystem.setOnContextReady((ctx, masterGain) => {
+  musicSystem.attachAudioContext(ctx, masterGain);
+});
 
 let activeCamera: THREE.PerspectiveCamera | null = null;
 let thirdPersonCamera: ThirdPersonCamera | null = null;
@@ -86,6 +96,7 @@ const touchControls = new TouchControlsOverlay(hudRoot);
 const compass = new CompassOverlay(hudRoot);
 
 let appMode: AppMode = 'title';
+let photoModeActive = false;
 let aerialAngle = 0.52;
 let transitionElapsed = 0;
 
@@ -161,6 +172,29 @@ const populateWorldMapScratch = (): WorldMapData => {
     ? ferryMapPoseScratch
     : null;
   return worldMapDataScratch;
+};
+
+const settingsSnapshotScratch: SettingsSnapshot = {
+  lookSensitivity: gameSettings.lookSensitivity,
+  audioMuted: gameSettings.audioMuted,
+  musicVolume: gameSettings.musicVolume,
+  sfxVolume: gameSettings.sfxVolume,
+  fxMode: gameSettings.fxMode,
+  timePreset: survivalState.timePreset,
+  weatherMode: survivalState.weatherMode,
+  showFps: gameSettings.showFps,
+};
+
+const buildSettingsSnapshot = (): SettingsSnapshot => {
+  settingsSnapshotScratch.lookSensitivity = gameSettings.lookSensitivity;
+  settingsSnapshotScratch.audioMuted = gameSettings.audioMuted;
+  settingsSnapshotScratch.musicVolume = gameSettings.musicVolume;
+  settingsSnapshotScratch.sfxVolume = gameSettings.sfxVolume;
+  settingsSnapshotScratch.fxMode = gameSettings.fxMode;
+  settingsSnapshotScratch.timePreset = islandWorld.getTimePreset();
+  settingsSnapshotScratch.weatherMode = islandWorld.getWeatherMode();
+  settingsSnapshotScratch.showFps = gameSettings.showFps;
+  return settingsSnapshotScratch;
 };
 
 const syncTorchUi = (enabled: boolean): void => {
@@ -277,8 +311,6 @@ const resetRunState = (): void => {
   );
   rescueModal.close();
   hud?.setDiscoveredZones(survivalState.discoveredZones);
-  hud?.setTimePreset('sunset');
-  hud?.setWeatherMode('clear');
   hud?.setSheltered(false);
   hud?.setZone(getZoneName(player.position.x, player.position.z));
   syncWaypointUi();
@@ -328,8 +360,43 @@ const enterGameplay = (isNewVoyage: boolean): void => {
   syncGameplayPaused();
 };
 
+const enterPhotoMode = (): void => {
+  if (appMode !== 'playing' || photoModeActive) {
+    return;
+  }
+  survivalModal.closeAll();
+  worldMapModal.close();
+  rescueModal.close();
+  titleScreen.closeSettings();
+  photoModeActive = true;
+  hud?.setVisible(false);
+  compass.setVisible(false);
+  touchControls.setVisible(false);
+  survivalModal.setToastHidden(true);
+  hud?.setPhotoModeHintVisible(true);
+  inputManager?.setPhotoMode(true);
+  syncGameplayPaused();
+};
+
+const exitPhotoMode = (): void => {
+  if (!photoModeActive) {
+    return;
+  }
+  photoModeActive = false;
+  hud?.setPhotoModeHintVisible(false);
+  inputManager?.setPhotoMode(false);
+  if (appMode !== 'title') {
+    hud?.setVisible(true);
+    compass.setVisible(true);
+    touchControls.setVisible(true);
+    survivalModal.setToastHidden(false);
+  }
+  syncGameplayPaused();
+};
+
 const returnToTitleScreen = (): void => {
   flushSaveNow();
+  exitPhotoMode();
   survivalModal.closeAll();
   worldMapModal.close();
   rescueModal.close();
@@ -356,23 +423,22 @@ const returnToTitleScreen = (): void => {
 
 const applyAudioMuteToggle = (): void => {
   const muted = soundSystem.toggleMuted();
+  musicSystem.setMuted(muted);
   gameSettings.audioMuted = muted;
   if (survivalState.hasLoadedSave) {
     survivalState.setAudioMuted(muted);
   } else {
     survivalState.audioMuted = muted;
   }
-  hud?.setAudioMuted(muted);
   persistSettings();
-  titleScreen.syncSettings(gameSettings);
+  titleScreen.syncSettings(buildSettingsSnapshot());
 };
 
 const applyFxMode = (mode: FxMode): void => {
   engine?.setFxMode(mode);
   gameSettings.fxMode = mode;
-  hud?.setFxMode(mode);
   persistSettings();
-  titleScreen.syncSettings(gameSettings);
+  titleScreen.syncSettings(buildSettingsSnapshot());
 };
 
 survivalModal = new SurvivalModalOverlay(hudRoot, {
@@ -427,7 +493,44 @@ titleScreen = new TitleScreen(hudRoot, {
     persistSettings();
   },
   onToggleMute: applyAudioMuteToggle,
+  onMusicVolumeChange: (value) => {
+    gameSettings.musicVolume = value;
+    musicSystem.setVolume(value);
+    persistSettings();
+  },
+  onSfxVolumeChange: (value) => {
+    gameSettings.sfxVolume = value;
+    soundSystem.setSfxVolume(value);
+    persistSettings();
+  },
   onSelectFxMode: applyFxMode,
+  onSelectTimePreset: (preset: TimePreset) => {
+    islandWorld.setTimePreset(preset, false);
+    if (preset === 'night' && !player.isTorchEnabled()) {
+      player.setTorchEnabled(true);
+      syncTorchUi(true);
+      survivalState.setTorchOn(true);
+    }
+    survivalState.setTimePreset(
+      preset,
+      islandWorld.getAtmosphereState()?.timeOfDay,
+    );
+    titleScreen.syncSettings(buildSettingsSnapshot());
+  },
+  onSelectWeatherMode: (mode: WeatherMode) => {
+    islandWorld.setWeatherMode(mode, false);
+    survivalState.setWeatherMode(mode);
+    titleScreen.syncSettings(buildSettingsSnapshot());
+  },
+  onToggleShowFps: () => {
+    gameSettings.showFps = !gameSettings.showFps;
+    hud?.setShowFps(gameSettings.showFps);
+    persistSettings();
+    titleScreen.syncSettings(buildSettingsSnapshot());
+  },
+  onEnterPhotoMode: () => {
+    enterPhotoMode();
+  },
   onReturnToTitle: returnToTitleScreen,
   onSettingsPauseChange: () => {
     syncGameplayPaused();
@@ -461,7 +564,7 @@ rescueModal = new RescueModal(hudRoot, {
 
 inputManager = new InputManager(canvasMount, touchControls, {
   onToggleBackpack: () => {
-    if (appMode === 'title') {
+    if (appMode === 'title' || photoModeActive) {
       return;
     }
     worldMapModal.close();
@@ -471,7 +574,7 @@ inputManager = new InputManager(canvasMount, touchControls, {
     syncGameplayPaused();
   },
   onToggleMap: () => {
-    if (appMode === 'title') {
+    if (appMode === 'title' || photoModeActive) {
       return;
     }
     survivalModal.closeAll();
@@ -481,7 +584,19 @@ inputManager = new InputManager(canvasMount, touchControls, {
     syncGameplayPaused();
   },
   onToggleMute: applyAudioMuteToggle,
+  onTogglePhotoMode: () => {
+    if (photoModeActive) {
+      exitPhotoMode();
+    } else {
+      enterPhotoMode();
+    }
+  },
+  onPhotoModeTapExit: exitPhotoMode,
   onEscape: () => {
+    if (photoModeActive) {
+      exitPhotoMode();
+      return;
+    }
     if (titleScreen.closeSettings()) {
       syncGameplayPaused();
       return;
@@ -503,37 +618,8 @@ inputManager = new InputManager(canvasMount, touchControls, {
 });
 
 hud = new HudOverlay(hudRoot, {
-  onCycleTime: () => {
-    const nextPreset = islandWorld.cycleTimePreset();
-    hud?.setTimePreset(nextPreset);
-    if (nextPreset === 'night' && !player.isTorchEnabled()) {
-      player.setTorchEnabled(true);
-      syncTorchUi(true);
-      survivalState.setTorchOn(true);
-    }
-    survivalState.setTimePreset(
-      nextPreset,
-      islandWorld.getAtmosphereState()?.timeOfDay,
-    );
-  },
-  onCycleWeather: () => {
-    const nextWeather = islandWorld.cycleWeatherMode();
-    hud?.setWeatherMode(nextWeather);
-    survivalState.setWeatherMode(nextWeather);
-  },
-  onToggleFx: () => {
-    if (!engine) {
-      return;
-    }
-    const nextMode = engine.cycleFxMode();
-    gameSettings.fxMode = nextMode;
-    hud?.setFxMode(nextMode);
-    persistSettings();
-    titleScreen.syncSettings(gameSettings);
-  },
-  onToggleMute: applyAudioMuteToggle,
   onOpenBackpack: () => {
-    if (appMode === 'title') {
+    if (appMode === 'title' || photoModeActive) {
       return;
     }
     worldMapModal.close();
@@ -543,7 +629,7 @@ hud = new HudOverlay(hudRoot, {
     syncGameplayPaused();
   },
   onOpenMap: () => {
-    if (appMode === 'title') {
+    if (appMode === 'title' || photoModeActive) {
       return;
     }
     survivalModal.closeAll();
@@ -556,7 +642,7 @@ hud = new HudOverlay(hudRoot, {
     survivalModal.closeAll();
     worldMapModal.close();
     rescueModal.close();
-    titleScreen.openSettings(gameSettings, appMode !== 'title');
+    titleScreen.openSettings(buildSettingsSnapshot(), appMode !== 'title');
     syncGameplayPaused();
   },
   onZoneDiscovered: (zone) => {
@@ -565,8 +651,7 @@ hud = new HudOverlay(hudRoot, {
 });
 
 hud.setDiscoveredZones(survivalState.discoveredZones);
-hud.setAudioMuted(gameSettings.audioMuted);
-hud.setFxMode(gameSettings.fxMode);
+hud.setShowFps(gameSettings.showFps);
 syncBagHud();
 syncWaypointUi();
 syncHudSurvivalBars(true);
@@ -575,7 +660,7 @@ syncHudSurvivalBars(true);
 hud.setVisible(false);
 compass.setVisible(false);
 touchControls.setVisible(false);
-titleScreen.syncSettings(gameSettings);
+titleScreen.syncSettings(buildSettingsSnapshot());
 titleScreen.show({
   hasSave: survivalState.hasLoadedSave,
   zoneName: survivalState.getSavedZoneName(),
@@ -599,9 +684,13 @@ const frameInput: InputState = {
 };
 
 const gameWorld: WorldScene = {
-  init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  init(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    renderer?: THREE.WebGLRenderer,
+  ): void {
     activeCamera = camera;
-    islandWorld.init(scene);
+    islandWorld.init(scene, renderer);
     islandWorld.setTimePreset(
       survivalState.timePreset,
       true,
@@ -673,8 +762,7 @@ const gameWorld: WorldScene = {
     camera.position.set(ax0, ay0, az0);
     camera.lookAt(aerialLookTarget);
 
-    hud?.setTimePreset(islandWorld.getTimePreset());
-    hud?.setWeatherMode(islandWorld.getWeatherMode());
+    titleScreen.syncSettings(buildSettingsSnapshot());
     hud?.setZone(getZoneName(player.position.x, player.position.z));
     syncMissionUi();
   },
@@ -702,6 +790,13 @@ const gameWorld: WorldScene = {
         activeCamera.lookAt(aerialLookTarget);
       }
       islandWorld.update(deltaSeconds, elapsedSeconds, titleFocusPos);
+      const atmTitle = islandWorld.getAtmosphereState();
+      const weatherTitle = islandWorld.getWeatherState();
+      musicSystem.update(
+        deltaSeconds,
+        atmTitle ? atmTitle.nightFactor : 0.08,
+        weatherTitle ? weatherTitle.stormIntensity : 0,
+      );
       return;
     }
 
@@ -742,6 +837,14 @@ const gameWorld: WorldScene = {
           islandWorld.isRescueFerryDocked(),
         );
 
+        const atmTrans = islandWorld.getAtmosphereState();
+        const weatherTrans = islandWorld.getWeatherState();
+        musicSystem.update(
+          deltaSeconds,
+          atmTrans ? atmTrans.nightFactor : 0.08,
+          weatherTrans ? weatherTrans.stormIntensity : 0,
+        );
+
         if (t >= 1) {
           appMode = 'playing';
         }
@@ -759,7 +862,7 @@ const gameWorld: WorldScene = {
       titleScreen.isSettingsOpen ||
       rescueModal.isOpen;
 
-    if (frameInput.interactQueued && !anyModalOpen) {
+    if (frameInput.interactQueued && !anyModalOpen && !photoModeActive) {
       if (nearestMissionInteract !== null) {
         const missionTarget = nearestMissionInteract;
         switch (missionTarget.action) {
@@ -872,6 +975,7 @@ const gameWorld: WorldScene = {
         }
 
         if (missionTarget.action !== 'inspect_locked') {
+          player.triggerInteractAnimation();
           nearestMissionInteract = null;
           lastPromptIdSent = null;
           lastPromptTextSent = null;
@@ -879,6 +983,7 @@ const gameWorld: WorldScene = {
         }
       } else if (nearestInteractable !== null) {
         const target = nearestInteractable;
+        player.triggerInteractAnimation();
         const result = survivalState.collectPickup(target);
         scavengeSystem.markCollected(target.id);
 
@@ -930,7 +1035,7 @@ const gameWorld: WorldScene = {
       survivalState.setTorchOn(torchEnabled);
     }
 
-    if (!anyModalOpen) {
+    if (!anyModalOpen && !photoModeActive) {
       survivalUpdateScratch.isSprinting = player.isActuallySprinting;
       survivalUpdateScratch.isMoving = player.horizontalSpeed > 0.35;
       survivalUpdateScratch.torchOn = player.isTorchEnabled();
@@ -971,7 +1076,7 @@ const gameWorld: WorldScene = {
       ferryDocked,
     );
 
-    if (anyModalOpen) {
+    if (anyModalOpen || photoModeActive) {
       nearestMissionInteract = null;
       nearestInteractable = null;
     } else if (nearbyMission !== null) {
@@ -995,7 +1100,9 @@ const gameWorld: WorldScene = {
     const nextPromptText = nearestMissionInteract
       ? nearestMissionInteract.promptText
       : nearestInteractable
-        ? nearestInteractable.label
+        ? nearestInteractable.kind === 'lore'
+          ? 'Read Note'
+          : nearestInteractable.label
         : null;
 
     if (nextPromptId !== lastPromptIdSent || nextPromptText !== lastPromptTextSent) {
@@ -1014,8 +1121,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isNote = nearestInteractable.kind === 'lore';
         interactPromptScratch.isMission = false;
         interactPromptScratch.text = interactPromptScratch.isNote
-          ? `📖 READ: ${nearestInteractable.label}`
-          : `✋ PICK UP: ${nearestInteractable.label}`;
+          ? 'Read Note'
+          : nearestInteractable.label;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else {
         touchControls.setInteractPrompt(null);
@@ -1066,13 +1173,19 @@ const gameWorld: WorldScene = {
       soundSystem.playThunderRumble(thunderIntensity, isSheltered);
     }
 
+    const activeNightFactor = atmAfter ? atmAfter.nightFactor : nightFactor;
     soundSystem.update(
       deltaSeconds,
       elapsedSeconds,
       player.position,
-      atmAfter ? atmAfter.nightFactor : nightFactor,
+      activeNightFactor,
       player.consumeFootstep(),
       weatherState ?? undefined,
+    );
+    musicSystem.update(
+      deltaSeconds,
+      activeNightFactor,
+      weatherState ? weatherState.stormIntensity : 0,
     );
   },
 
@@ -1110,7 +1223,7 @@ engine = new Engine({
 });
 
 engine.setFxMode(gameSettings.fxMode);
-hud.setFxMode(engine.getFxMode());
+titleScreen.syncSettings(buildSettingsSnapshot());
 engine.start();
 
 if (import.meta.hot) {
@@ -1121,6 +1234,7 @@ if (import.meta.hot) {
       flushSaveNow();
     }
     engine?.dispose();
+    musicSystem.dispose();
     soundSystem.dispose();
     inputManager?.dispose();
     titleScreen.dispose();

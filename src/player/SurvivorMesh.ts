@@ -71,6 +71,7 @@ export class SurvivorMesh {
   private stridePhase = 0;
   private landSquashTimer = 0;
   private torchRaiseBlend = 0;
+  private interactReachTimer = 0;
 
   private glbAsset: LoadedGlbAsset | null = null;
   private activeGlbState: SurvivorAnimState | null = null;
@@ -490,6 +491,10 @@ export class SurvivorMesh {
     }
   }
 
+  public triggerInteractReach(): void {
+    this.interactReachTimer = 0.34;
+  }
+
   public updateAnimation(
     deltaSeconds: number,
     elapsedSeconds: number,
@@ -510,6 +515,10 @@ export class SurvivorMesh {
       this.landSquashTimer = 0.16;
     } else if (this.landSquashTimer > 0) {
       this.landSquashTimer = Math.max(0, this.landSquashTimer - deltaSeconds);
+    }
+
+    if (this.interactReachTimer > 0) {
+      this.interactReachTimer = Math.max(0, this.interactReachTimer - deltaSeconds);
     }
 
     const targetTorchRaise = torchEnabled ? 1 : 0;
@@ -660,6 +669,17 @@ export class SurvivorMesh {
       torsoYaw += aimYawClamped * 0.16 * this.torchRaiseBlend;
       headYaw += aimYawClamped * 0.22 * this.torchRaiseBlend;
       headPitch += -aimPitchClamped * 0.18 * this.torchRaiseBlend;
+    }
+
+    // Brief crisp right-arm forward reach when player presses Interact
+    if (this.interactReachTimer > 0) {
+      const reach = Math.sin((1 - this.interactReachTimer / 0.34) * Math.PI);
+      rightShoulderX = THREE.MathUtils.lerp(rightShoulderX, -1.18, reach);
+      rightShoulderY = THREE.MathUtils.lerp(rightShoulderY, 0.22, reach);
+      rightShoulderZ = THREE.MathUtils.lerp(rightShoulderZ, 0.08, reach);
+      rightElbowX = THREE.MathUtils.lerp(rightElbowX, -0.34, reach);
+      torsoPitch += reach * 0.14;
+      torsoYaw += reach * 0.18;
     }
 
     const blend = 14;

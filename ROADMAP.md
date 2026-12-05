@@ -156,8 +156,8 @@
 
 ---
 
-### 🚧 Current — `v0.9.0`: Island Power Restoration & MV Merlion Rescue Mission
-*In progress on branch `feat/v0.9-power-rescue-mission`*
+### ✅ Completed — `v0.9.0`: Island Power Restoration & MV Merlion Rescue Mission
+*Merged via [PR #9](https://github.com/ElSubRy900/tengah-island/pull/9)*
 - **4-Stage Guided Survival Mission (`src/gameplay/MissionSystem.ts`, `src/gameplay/SaveSystem.ts`, `src/gameplay/SurvivalState.ts`)**:
   - Persistent mission stage (`1..5`), collected fuse IDs, and rescue completion state saved cleanly in `localStorage` (resetting on `New Voyage` / `Reset Progress`), paired with a compact non-blocking **Active Objective** HUD bar (`pointer-events: none`) and live `⚡` / `🎯` quest markers on `WorldMapModal` and `CompassOverlay`.
   - **Stage 1 (`Collect 3 Relay Fuses — 0/3`)**: 3 glowing cyan-amber 3D `Relay Fuse` pickups placed at `Shipwreck Cove`, `Rainforest Valley & Bridge`, and `Town Crossroads` (`East Avenue Hardware` utility porch).
@@ -170,8 +170,26 @@
 
 ---
 
+### 🚧 Current — `v1.0.0`: Official Gold Release — Real HDRI Reflections, Animated GLB Coastal Birds, Ambient Island Soundtrack & Photo Mode
+*In progress on branch `feat/v1.0-gold-release`*
+- **Real Open-Source `.HDR` Environment Reflections (`src/world/EnvironmentHdri.ts`, `public/hdr/island_env_1k.hdr`, `src/world/AtmosphereSystem.ts`, `src/world/WeatherSystem.ts`)**:
+  - Loads official MIT/CC0 `venice_sunset_1k.hdr` once asynchronously via `HDRLoader` + `PMREMGenerator` into `scene.environment` (0ms per-frame cost, with a procedural PMREM fallback if offline).
+  - Smoothly modulates `scene.environmentIntensity` across `Day / Golden Sunset / Misty Dusk / Starry Night`, overcast clouds, rain wetness, and lightning flashes while tuning PBR reflections on wet rain-soaked asphalt, ocean horizon sheen, storefront glass, and `MV Merlion`.
+- **Real Animated `.GLB` Coastal Birds (`src/world/CoastalBirds.ts`, `public/models/Stork.glb`, `public/models/Flamingo.glb`)**:
+  - Loads compact MIT/CC0 animated Three.js `Stork.glb` and `Flamingo.glb` models via `GLTFLoader` and drives staggered morph-target wingbeats with `THREE.AnimationMixer` along sweeping harbor, headland, valley, and shipwreck cove flight paths, falling back seamlessly to procedural seabirds if unavailable.
+- **Adaptive Ambient Felt-Piano Soundtrack & Custom `.MP3` Pipeline (`src/audio/MusicSystem.ts`, `src/audio/SoundSystem.ts`, `public/audio/manifest.json`)**:
+  - Non-repetitive, breathing felt-piano and warm ambient pad progressions routed through a lush stereo `ConvolverNode` reverb impulse with natural quiet pauses and mood shifts between `Day / Sunset` and `Night / Storm`.
+  - Supports streaming custom `.mp3`/`.ogg` tracks via `public/audio/manifest.json` (defaulting to `"tracks": []` with zero 404 requests, documented in `public/audio/README.md`).
+  - Separate **Music Volume (`0–100%`)** and **SFX Volume (`0–100%`)** sliders inside `⚙️ Settings` persisted in `localStorage`.
+- **`📷 Photo Mode` & `v1.0.0` HUD Polish (`src/ui/HudOverlay.ts`, `src/input/InputManager.ts`, `src/ui/TitleScreen.ts`, `src/gameplay/MissionSystem.ts`)**:
+  - Fixed top-left `🏝️ Island Restored • Free-Roam` mission pill width (`width: fit-content`) across wide and compact Samsung Galaxy viewports.
+  - Compact `📷` Photo Mode button (`P` shortcut) cleanly hides HUD & touch controls while keeping instant camera orbit & zoom active, showing a faint `Tap anywhere to exit Photo Mode` hint that fades after 1.5s and restoring HUD cleanly on tap.
+  - Updated Title Screen, top-left badge, page title, and PWA service worker cache to `TENGAH ISLAND • v1.0.0`.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v0.10.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
+#### `v1.1.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.
 - Interactive coastal campfire checkpoints and simple survival crafting.

@@ -22,7 +22,10 @@ export interface SavedMissionData {
 export interface GameSettingsData {
   lookSensitivity: number;
   audioMuted: boolean;
+  musicVolume: number;
+  sfxVolume: number;
   fxMode: FxMode;
+  showFps: boolean;
 }
 
 export interface SavedGameData {
@@ -253,7 +256,10 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
   const defaults: GameSettingsData = {
     lookSensitivity: 1.0,
     audioMuted: fallbackAudioMuted,
+    musicVolume: 0.7,
+    sfxVolume: 0.85,
     fxMode: '120hz',
+    showFps: false,
   };
 
   try {
@@ -275,12 +281,25 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
     const audioMuted =
       typeof record.audioMuted === 'boolean' ? record.audioMuted : defaults.audioMuted;
 
+    const musicVolume =
+      typeof record.musicVolume === 'number' && Number.isFinite(record.musicVolume)
+        ? Math.max(0, Math.min(1, Math.round(record.musicVolume * 100) / 100))
+        : defaults.musicVolume;
+
+    const sfxVolume =
+      typeof record.sfxVolume === 'number' && Number.isFinite(record.sfxVolume)
+        ? Math.max(0, Math.min(1, Math.round(record.sfxVolume * 100) / 100))
+        : defaults.sfxVolume;
+
     const fxMode =
       typeof record.fxMode === 'string' && VALID_FX_MODES.has(record.fxMode)
         ? (record.fxMode as FxMode)
         : defaults.fxMode;
 
-    return { lookSensitivity, audioMuted, fxMode };
+    const showFps =
+      typeof record.showFps === 'boolean' ? record.showFps : defaults.showFps;
+
+    return { lookSensitivity, audioMuted, musicVolume, sfxVolume, fxMode, showFps };
   } catch {
     return defaults;
   }
@@ -294,7 +313,10 @@ export function writeGameSettings(settings: GameSettingsData): void {
         Math.min(2.0, Math.round(settings.lookSensitivity * 20) / 20),
       ),
       audioMuted: settings.audioMuted === true,
+      musicVolume: Math.max(0, Math.min(1, Math.round(settings.musicVolume * 100) / 100)),
+      sfxVolume: Math.max(0, Math.min(1, Math.round(settings.sfxVolume * 100) / 100)),
       fxMode: VALID_FX_MODES.has(settings.fxMode) ? settings.fxMode : '120hz',
+      showFps: settings.showFps === true,
     };
     window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
   } catch {

@@ -359,10 +359,12 @@ export class ZoneLandmarks {
 
     this.wetSurfaces.push({
       material: deckMat,
-      dryRoughness: 1.0,
-      wetRoughness: 0.19,
+      dryRoughness: 0.96,
+      wetRoughness: 0.42,
       dryMetalness: 0.0,
-      wetMetalness: 0.12,
+      wetMetalness: 0.05,
+      dryEnvMapIntensity: 0.26,
+      wetEnvMapIntensity: 0.62,
       dryColorHex: 0xffffff,
       wetColorHex: 0xa29c95,
     });
@@ -660,10 +662,12 @@ export class ZoneLandmarks {
 
     this.wetSurfaces.push({
       material: concreteMat,
-      dryRoughness: 1.0,
-      wetRoughness: 0.24,
+      dryRoughness: 0.96,
+      wetRoughness: 0.42,
       dryMetalness: 0.0,
-      wetMetalness: 0.1,
+      wetMetalness: 0.04,
+      dryEnvMapIntensity: 0.22,
+      wetEnvMapIntensity: 0.5,
       dryColorHex: 0xa29c91,
       wetColorHex: 0x78746c,
     });
@@ -681,6 +685,34 @@ export class ZoneLandmarks {
         color: 0x262b30,
         roughness: 0.58,
         metalness: 0.55,
+      }),
+    );
+
+    const bunkerConcreteMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xa29c91,
+        map: textures.sidewalk.map,
+        roughnessMap: textures.sidewalk.roughnessMap,
+        roughness: 0.96,
+        envMapIntensity: 0.03,
+      }),
+    );
+
+    const bunkerSteelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c646b,
+        roughness: 0.58,
+        metalness: 0.55,
+        envMapIntensity: 0.03,
+      }),
+    );
+
+    const bunkerDarkIronMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x262b30,
+        roughness: 0.62,
+        metalness: 0.48,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -871,25 +903,25 @@ export class ZoneLandmarks {
     const bunkerBaseY = getTerrainHeight(bx, bz) - 0.12;
 
     const bunkerPlinthGeo = this.trackGeo(new THREE.BoxGeometry(5.6, 2.6, 4.4));
-    const bunkerPlinth = new THREE.Mesh(bunkerPlinthGeo, concreteMat);
+    const bunkerPlinth = new THREE.Mesh(bunkerPlinthGeo, bunkerConcreteMat);
     bunkerPlinth.position.set(bx, bunkerBaseY + 0.45 - 1.3, bz);
     bunkerPlinth.receiveShadow = true;
     ridgeGroup.add(bunkerPlinth);
 
     const bunkerBodyGeo = this.trackGeo(new THREE.BoxGeometry(5.0, 2.85, 3.8));
-    const bunkerBody = new THREE.Mesh(bunkerBodyGeo, concreteMat);
+    const bunkerBody = new THREE.Mesh(bunkerBodyGeo, bunkerConcreteMat);
     bunkerBody.position.set(bx, bunkerBaseY + 1.65, bz);
     bunkerBody.castShadow = true;
     bunkerBody.receiveShadow = true;
     ridgeGroup.add(bunkerBody);
 
     const bunkerDoorGeo = this.trackGeo(new THREE.BoxGeometry(1.15, 2.1, 0.16));
-    const bunkerDoor = new THREE.Mesh(bunkerDoorGeo, darkIronMat);
+    const bunkerDoor = new THREE.Mesh(bunkerDoorGeo, bunkerDarkIronMat);
     bunkerDoor.position.set(bx - 1.1, bunkerBaseY + 1.32, bz + 1.9);
     ridgeGroup.add(bunkerDoor);
 
     const louverGeo = this.trackGeo(new THREE.BoxGeometry(1.4, 0.72, 0.14));
-    const louver = new THREE.Mesh(louverGeo, steelMat);
+    const louver = new THREE.Mesh(louverGeo, bunkerSteelMat);
     louver.position.set(bx + 1.1, bunkerBaseY + 1.9, bz + 1.9);
     ridgeGroup.add(louver);
 
@@ -908,7 +940,7 @@ export class ZoneLandmarks {
 
     // Cantilevered steel storm awning over bunker south doorway (zero floor posts)
     const canopyGeo = this.trackGeo(new THREE.BoxGeometry(4.6, 0.12, 1.95));
-    const canopy = new THREE.Mesh(canopyGeo, steelMat);
+    const canopy = new THREE.Mesh(canopyGeo, bunkerSteelMat);
     canopy.position.set(bx, bunkerBaseY + 2.68, bz + 2.88);
     canopy.rotation.x = 0.08;
     canopy.castShadow = true;
@@ -917,7 +949,7 @@ export class ZoneLandmarks {
 
     const braceGeo = this.trackGeo(new THREE.BoxGeometry(0.1, 0.1, 1.55));
     for (const braceX of [bx - 1.75, bx + 1.75]) {
-      const brace = new THREE.Mesh(braceGeo, darkIronMat);
+      const brace = new THREE.Mesh(braceGeo, bunkerDarkIronMat);
       brace.position.set(braceX, bunkerBaseY + 2.28, bz + 2.48);
       brace.rotation.x = -0.58;
       ridgeGroup.add(brace);
@@ -999,14 +1031,16 @@ export class ZoneLandmarks {
         color: 0x6e543b,
         map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.96,
       }),
     );
 
     this.wetSurfaces.push({
       material: deckWoodMat,
-      dryRoughness: 1.0,
-      wetRoughness: 0.22,
+      dryRoughness: 0.96,
+      wetRoughness: 0.42,
+      dryEnvMapIntensity: 0.25,
+      wetEnvMapIntensity: 0.58,
       dryColorHex: 0x6e543b,
       wetColorHex: 0x4f3b28,
     });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tengah-island-runtime-v0.9.0';
+const CACHE_NAME = 'tengah-island-runtime-v1.0.0';
 const SHELL_ASSETS = ['./manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {

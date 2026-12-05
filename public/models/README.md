@@ -2,6 +2,8 @@
 
 Tengah Island renders a high-craft sculpted procedural explorer by default, and includes a drop-in **`.glb` (`glTF 2.0` binary)** pipeline (`src/core/AssetLoader.ts`) so you can swap in a custom rigged 3D character right through GitHub without touching any TypeScript code.
 
+This folder also ships with compact MIT/CC0 animated coastal bird models (`Stork.glb` and `Flamingo.glb` from the official Three.js examples) loaded automatically by `src/world/CoastalBirds.ts` with `THREE.AnimationMixer` morph-target wingbeats.
+
 ---
 
 ## How to Drop In a Custom Survivor `.glb` via GitHub
