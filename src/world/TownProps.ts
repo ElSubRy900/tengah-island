@@ -1,20 +1,22 @@
 import * as THREE from 'three';
 import type { CollisionWorld } from './CollisionWorld';
+import type { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
   PIER_BOUNDS,
   STREET_BOUNDS,
   TOWN_ELEVATION,
-  getTerrainHeight,
-  getWalkableHeight,
 } from './Terrain';
 
-interface ShophouseSpec {
-  name: string;
+export interface ShophouseFootprint {
   cx: number;
   cz: number;
-  facingDir: 1 | -1; // +1 faces +X (west side), -1 faces -X (east side)
   widthX: number;
   depthZ: number;
+}
+
+interface ShophouseSpec extends ShophouseFootprint {
+  name: string;
+  facingDir: 1 | -1; // +1 faces +X (west side), -1 faces -X (east side)
   stories: 1 | 2;
   wallColor: number;
   trimColor: number;
@@ -22,213 +24,99 @@ interface ShophouseSpec {
   shutterColor: number;
   signColor: number;
   hasBalcony: boolean;
+  litGroundWindowIndex: number | null;
+  litUpperWindowIndex: number | null;
 }
 
-function createRoadTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 1024;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Failed to acquire 2D canvas context for road texture.');
-  }
+const SHOPHOUSE_SPECS: readonly ShophouseSpec[] = [
+  {
+    name: 'HarborProvisionShophouse',
+    cx: 10.4,
+    cz: 26,
+    facingDir: -1,
+    widthX: 6.4,
+    depthZ: 8.8,
+    stories: 2,
+    wallColor: 0xd9c29c,
+    trimColor: 0x73523b,
+    roofColor: 0x914a37,
+    shutterColor: 0x2f5e56,
+    signColor: 0x2b4d59,
+    hasBalcony: true,
+    litGroundWindowIndex: 0,
+    litUpperWindowIndex: 2,
+  },
+  {
+    name: 'MarineSupplyShop',
+    cx: -10.5,
+    cz: 25,
+    facingDir: 1,
+    widthX: 6.2,
+    depthZ: 8.2,
+    stories: 1,
+    wallColor: 0xb7cabd,
+    trimColor: 0x5c4738,
+    roofColor: 0x51686a,
+    shutterColor: 0x8a4d3a,
+    signColor: 0x7c4334,
+    hasBalcony: false,
+    litGroundWindowIndex: 1,
+    litUpperWindowIndex: null,
+  },
+  {
+    name: 'TerracottaMerchantHouse',
+    cx: 10.6,
+    cz: 6,
+    facingDir: -1,
+    widthX: 6.6,
+    depthZ: 9.2,
+    stories: 2,
+    wallColor: 0xc9886b,
+    trimColor: 0xebe0cf,
+    roofColor: 0x7c3e30,
+    shutterColor: 0x3b4d3f,
+    signColor: 0x475e48,
+    hasBalcony: true,
+    litGroundWindowIndex: null,
+    litUpperWindowIndex: 0,
+  },
+  {
+    name: 'CoastalPostStation',
+    cx: -10.6,
+    cz: -3,
+    facingDir: 1,
+    widthX: 6.4,
+    depthZ: 8.6,
+    stories: 2,
+    wallColor: 0xdfd8c8,
+    trimColor: 0x3b5f70,
+    roofColor: 0x874534,
+    shutterColor: 0x355c6e,
+    signColor: 0x2f4d5e,
+    hasBalcony: true,
+    litGroundWindowIndex: 0,
+    litUpperWindowIndex: 1,
+  },
+  {
+    name: 'CornerGuesthouse',
+    cx: 10.4,
+    cz: -14,
+    facingDir: -1,
+    widthX: 6.4,
+    depthZ: 8.4,
+    stories: 2,
+    wallColor: 0x9cb3ab,
+    trimColor: 0xe6dac4,
+    roofColor: 0x6f4335,
+    shutterColor: 0x5f4232,
+    signColor: 0x664935,
+    hasBalcony: false,
+    litGroundWindowIndex: null,
+    litUpperWindowIndex: 2,
+  },
+];
 
-  // Sun-bleached tropical asphalt base
-  ctx.fillStyle = '#383a3f';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // Subtle aggregate & weathering noise
-  for (let i = 0; i < 6500; i += 1) {
-    const x = (Math.sin(i * 12.9898) * 43758.5453) % 1;
-    const y = (Math.sin(i * 78.233) * 19341.123) % 1;
-    const px = Math.abs(x) * canvas.width;
-    const py = Math.abs(y) * canvas.height;
-    const shade = i % 3 === 0 ? 'rgba(255,235,205,0.05)' : 'rgba(18,20,24,0.10)';
-    ctx.fillStyle = shade;
-    ctx.fillRect(px, py, 2 + (i % 3), 2 + ((i + 1) % 3));
-  }
-
-  // Coastal sand & dust creeping along road edges
-  const leftDust = ctx.createLinearGradient(0, 0, 38, 0);
-  leftDust.addColorStop(0, 'rgba(176, 154, 114, 0.55)');
-  leftDust.addColorStop(1, 'rgba(176, 154, 114, 0.0)');
-  ctx.fillStyle = leftDust;
-  ctx.fillRect(0, 0, 38, canvas.height);
-
-  const rightDust = ctx.createLinearGradient(canvas.width, 0, canvas.width - 38, 0);
-  rightDust.addColorStop(0, 'rgba(176, 154, 114, 0.55)');
-  rightDust.addColorStop(1, 'rgba(176, 154, 114, 0.0)');
-  ctx.fillStyle = rightDust;
-  ctx.fillRect(canvas.width - 38, 0, 38, canvas.height);
-
-  // Faint tire tracks
-  ctx.fillStyle = 'rgba(24, 24, 28, 0.16)';
-  ctx.fillRect(72, 0, 22, canvas.height);
-  ctx.fillRect(162, 0, 22, canvas.height);
-
-  // Worn faded edge lines
-  ctx.fillStyle = 'rgba(232, 219, 188, 0.34)';
-  ctx.fillRect(18, 0, 4, canvas.height);
-  ctx.fillRect(canvas.width - 22, 0, 4, canvas.height);
-
-  // Faded dashed yellow/cream center markings
-  for (let y = 24; y < canvas.height; y += 92) {
-    ctx.fillStyle = 'rgba(232, 194, 114, 0.55)';
-    ctx.fillRect(canvas.width / 2 - 4, y, 8, 46);
-    // Scuff breaks
-    ctx.fillStyle = 'rgba(56, 58, 63, 0.42)';
-    ctx.fillRect(canvas.width / 2 - 4, y + 14, 8, 5);
-    ctx.fillRect(canvas.width / 2 - 4, y + 32, 8, 4);
-  }
-
-  // Hairline asphalt cracks
-  ctx.strokeStyle = 'rgba(22, 22, 26, 0.45)';
-  ctx.lineWidth = 1.5;
-  for (let c = 0; c < 14; c += 1) {
-    const startX = 24 + ((c * 53) % (canvas.width - 48));
-    const startY = 40 + c * 68;
-    ctx.beginPath();
-    ctx.moveTo(startX, startY);
-    ctx.lineTo(startX + (c % 2 === 0 ? 18 : -18), startY + 16);
-    ctx.lineTo(startX + (c % 2 === 0 ? 30 : -26), startY + 26);
-    ctx.stroke();
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(1, 2.5);
-  texture.anisotropy = 4;
-  return texture;
-}
-
-function createSidewalkTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Failed to acquire 2D canvas context for sidewalk texture.');
-  }
-
-  ctx.fillStyle = '#9c9383';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  for (let i = 0; i < 1600; i += 1) {
-    const px = Math.abs((Math.sin(i * 41.3) * 9183.1) % 1) * canvas.width;
-    const py = Math.abs((Math.sin(i * 19.7) * 5131.7) % 1) * canvas.height;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,245,225,0.06)' : 'rgba(42,38,32,0.08)';
-    ctx.fillRect(px, py, 2, 2);
-  }
-
-  // Concrete expansion slab joints
-  ctx.fillStyle = 'rgba(48, 44, 38, 0.35)';
-  for (let y = 0; y < canvas.height; y += 64) {
-    ctx.fillRect(0, y, canvas.width, 2);
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(1, 7.5);
-  texture.anisotropy = 4;
-  return texture;
-}
-
-function createPierPlankTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Failed to acquire 2D canvas context for pier texture.');
-  }
-
-  ctx.fillStyle = '#6c543e';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  const plankHeight = 16;
-  for (let y = 0; y < canvas.height; y += plankHeight) {
-    const toneOffset = ((y / plankHeight) % 5) * 6 - 12;
-    const r = Math.min(255, Math.max(0, 110 + toneOffset));
-    const g = Math.min(255, Math.max(0, 86 + toneOffset));
-    const b = Math.min(255, Math.max(0, 64 + Math.round(toneOffset * 0.7)));
-    ctx.fillStyle = `rgb(${r},${g},${b})`;
-    ctx.fillRect(0, y + 1, canvas.width, plankHeight - 2);
-
-    ctx.fillStyle = 'rgba(30, 22, 16, 0.55)';
-    ctx.fillRect(0, y, canvas.width, 2);
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(1, 3.2);
-  texture.anisotropy = 4;
-  return texture;
-}
-
-function createGrassTuftGeometry(): THREE.BufferGeometry {
-  const blades = 5;
-  const positions: number[] = [];
-  const normals: number[] = [];
-
-  for (let b = 0; b < blades; b += 1) {
-    const angle = (b / blades) * Math.PI * 2 + (b % 2) * 0.25;
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    const perpX = -sin;
-    const perpZ = cos;
-
-    const baseHalfW = 0.042;
-    const height = 0.28 + (b % 3) * 0.08;
-    const lean = 0.14 + (b % 2) * 0.07;
-
-    const x0 = cos * 0.04 - perpX * baseHalfW;
-    const z0 = sin * 0.04 - perpZ * baseHalfW;
-    const x1 = cos * 0.04 + perpX * baseHalfW;
-    const z1 = sin * 0.04 + perpZ * baseHalfW;
-    const xt = cos * (0.04 + lean);
-    const zt = sin * (0.04 + lean);
-
-    positions.push(x0, 0, z0, x1, 0, z1, xt, height, zt);
-    normals.push(cos * 0.4, 0.9, sin * 0.4, cos * 0.4, 0.9, sin * 0.4, cos * 0.4, 0.9, sin * 0.4);
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-function createRadialGlowTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Failed to acquire 2D canvas context for radial glow texture.');
-  }
-
-  const half = size * 0.5;
-  const gradient = ctx.createRadialGradient(half, half, 0, half, half, half);
-  gradient.addColorStop(0.0, 'rgba(255, 232, 168, 1.0)');
-  gradient.addColorStop(0.32, 'rgba(255, 176, 74, 0.42)');
-  gradient.addColorStop(0.7, 'rgba(255, 148, 42, 0.12)');
-  gradient.addColorStop(1.0, 'rgba(255, 140, 36, 0.0)');
-
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, size, size);
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
+export const SHOPHOUSE_FOOTPRINTS: readonly ShophouseFootprint[] = SHOPHOUSE_SPECS;
 
 interface SharedLampGlowResources {
   haloSpriteMat: THREE.SpriteMaterial;
@@ -242,61 +130,171 @@ export class TownProps {
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
-  private readonly textures: THREE.Texture[] = [];
 
-  constructor(collisionWorld: CollisionWorld) {
+  private readonly haloSpriteMat: THREE.SpriteMaterial;
+  private readonly roadPoolMat: THREE.MeshBasicMaterial;
+  private readonly sidewalkPoolMat: THREE.MeshBasicMaterial;
+  private readonly windowSpillMat: THREE.MeshBasicMaterial;
+
+  private readonly harborBulbMat: THREE.MeshStandardMaterial;
+  private readonly streetBulbMat: THREE.MeshStandardMaterial;
+  private readonly litWindowMatWarm: THREE.MeshStandardMaterial;
+  private readonly litWindowMatAmber: THREE.MeshStandardMaterial;
+
+  private readonly haloSprites: THREE.Sprite[] = [];
+  private readonly groundPools: THREE.Mesh[] = [];
+  private readonly windowSpills: THREE.Mesh[] = [];
+
+  constructor(collisionWorld: CollisionWorld, textures: ProceduralTextureLibrary) {
     this.group.name = 'OvergrownCoastalTown';
 
-    const glowTex = this.trackTex(createRadialGlowTexture());
     const poolGeo = this.trackGeo(new THREE.PlaneGeometry(1, 1));
     poolGeo.rotateX(-Math.PI / 2);
 
+    this.haloSpriteMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: textures.radialGlow,
+        color: 0xffd082,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+
+    this.roadPoolMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: textures.radialGlow,
+        color: 0xffb85e,
+        transparent: true,
+        opacity: 0.34,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+
+    this.sidewalkPoolMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: textures.radialGlow,
+        color: 0xffbe68,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+
+    this.windowSpillMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: textures.radialGlow,
+        color: 0xffab52,
+        transparent: true,
+        opacity: 0.14,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+
+    this.harborBulbMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe4a0,
+        emissive: 0xffaf4c,
+        emissiveIntensity: 2.3,
+        roughness: 0.25,
+      }),
+    );
+
+    this.streetBulbMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe5a8,
+        emissive: 0xffb357,
+        emissiveIntensity: 2.5,
+        roughness: 0.2,
+      }),
+    );
+
+    this.litWindowMatWarm = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x26252b,
+        emissive: 0xffae4a,
+        emissiveIntensity: 0.85,
+        roughness: 0.28,
+        metalness: 0.15,
+      }),
+    );
+
+    this.litWindowMatAmber = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x26252b,
+        emissive: 0xffc66e,
+        emissiveIntensity: 0.75,
+        roughness: 0.28,
+        metalness: 0.15,
+      }),
+    );
+
     const glowResources: SharedLampGlowResources = {
-      haloSpriteMat: this.trackMat(
-        new THREE.SpriteMaterial({
-          map: glowTex,
-          color: 0xffd082,
-          transparent: true,
-          opacity: 0.72,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      ),
-      roadPoolMat: this.trackMat(
-        new THREE.MeshBasicMaterial({
-          map: glowTex,
-          color: 0xffb85e,
-          transparent: true,
-          opacity: 0.34,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        }),
-      ),
-      sidewalkPoolMat: this.trackMat(
-        new THREE.MeshBasicMaterial({
-          map: glowTex,
-          color: 0xffbe68,
-          transparent: true,
-          opacity: 0.24,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        }),
-      ),
+      haloSpriteMat: this.haloSpriteMat,
+      roadPoolMat: this.roadPoolMat,
+      sidewalkPoolMat: this.sidewalkPoolMat,
       poolGeo,
     };
 
-    this.buildHarborPier(collisionWorld, glowResources);
-    this.buildRoadAndSidewalks();
+    this.buildHarborPier(collisionWorld, textures, glowResources);
+    this.buildRoadAndSidewalks(textures);
     this.buildStreetlamps(collisionWorld, glowResources);
-    this.buildBusStopShelter(collisionWorld);
-    this.buildShophouses(collisionWorld);
-    this.buildOvergrownGrass();
+    this.buildBusStopShelter(collisionWorld, textures);
+    this.buildShophouses(collisionWorld, textures, poolGeo);
+  }
+
+  public updateNightLighting(
+    lampFactor: number,
+    windowFactor: number,
+    elapsedSeconds: number,
+  ): void {
+    const lf = THREE.MathUtils.clamp(lampFactor, 0, 1);
+    const wf = THREE.MathUtils.clamp(windowFactor, 0, 1);
+    const flicker = 0.96 + 0.04 * Math.sin(elapsedSeconds * 3.7);
+
+    this.harborBulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.08, 3.3, lf) * flicker;
+    this.streetBulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.08, 3.45, lf) * flicker;
+
+    const haloOpacity = THREE.MathUtils.lerp(0.0, 0.88, lf);
+    const roadPoolOpacity = THREE.MathUtils.lerp(0.0, 0.50, lf);
+    const sidewalkPoolOpacity = THREE.MathUtils.lerp(0.0, 0.36, lf);
+
+    this.haloSpriteMat.opacity = haloOpacity;
+    this.roadPoolMat.opacity = roadPoolOpacity;
+    this.sidewalkPoolMat.opacity = sidewalkPoolOpacity;
+
+    const showLamps = haloOpacity > 0.01;
+    for (let i = 0; i < this.haloSprites.length; i += 1) {
+      this.haloSprites[i].visible = showLamps;
+    }
+    const showPools = roadPoolOpacity > 0.01;
+    for (let i = 0; i < this.groundPools.length; i += 1) {
+      this.groundPools[i].visible = showPools;
+    }
+
+    const warmPulse = 0.97 + 0.03 * Math.sin(elapsedSeconds * 1.9 + 0.7);
+    this.litWindowMatWarm.emissiveIntensity = THREE.MathUtils.lerp(0.0, 2.35, wf) * warmPulse;
+    this.litWindowMatAmber.emissiveIntensity = THREE.MathUtils.lerp(0.0, 2.05, wf);
+
+    const spillOpacity = THREE.MathUtils.lerp(0.0, 0.22, wf);
+    this.windowSpillMat.opacity = spillOpacity;
+    const showSpills = spillOpacity > 0.01;
+    for (let i = 0; i < this.windowSpills.length; i += 1) {
+      this.windowSpills[i].visible = showSpills;
+    }
   }
 
   public dispose(): void {
@@ -307,12 +305,11 @@ export class TownProps {
     for (let i = 0; i < this.materials.length; i += 1) {
       this.materials[i].dispose();
     }
-    for (let i = 0; i < this.textures.length; i += 1) {
-      this.textures[i].dispose();
-    }
     this.geometries.length = 0;
     this.materials.length = 0;
-    this.textures.length = 0;
+    this.haloSprites.length = 0;
+    this.groundPools.length = 0;
+    this.windowSpills.length = 0;
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -325,28 +322,29 @@ export class TownProps {
     return mat;
   }
 
-  private trackTex<T extends THREE.Texture>(tex: T): T {
-    this.textures.push(tex);
-    return tex;
-  }
-
   private buildHarborPier(
     collisionWorld: CollisionWorld,
+    textures: ProceduralTextureLibrary,
     glowResources: SharedLampGlowResources,
   ): void {
-    const pierTex = this.trackTex(createPierPlankTexture());
     const deckMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        map: pierTex,
-        roughness: 0.9,
+        map: textures.pierTimber.map,
+        bumpMap: textures.pierTimber.bumpMap,
+        bumpScale: 0.045,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 1.0,
         metalness: 0.04,
       }),
     );
 
     const timberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x4f3d2e,
-        roughness: 0.94,
+        color: 0x564333,
+        bumpMap: textures.pierTimber.bumpMap,
+        bumpScale: 0.03,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 1.0,
       }),
     );
 
@@ -355,15 +353,6 @@ export class TownProps {
         color: 0x262930,
         roughness: 0.65,
         metalness: 0.45,
-      }),
-    );
-
-    const lanternGlowMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xffe4a0,
-        emissive: 0xffaf4c,
-        emissiveIntensity: 2.3,
-        roughness: 0.25,
       }),
     );
 
@@ -430,7 +419,7 @@ export class TownProps {
       collisionWorld.addCircle(bx, bz, 0.22);
     }
 
-    // Harbor lantern post near pier tip (emissive bulb + additive halo sprite + pier light pool)
+    // Harbor lantern post near pier tip
     const lampX = 1.9;
     const lampZ = 60.5;
     const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.055, 0.08, 2.7, 7));
@@ -440,7 +429,7 @@ export class TownProps {
     this.group.add(post);
 
     const bulbGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.11, 0.3, 6));
-    const bulb = new THREE.Mesh(bulbGeo, lanternGlowMat);
+    const bulb = new THREE.Mesh(bulbGeo, this.harborBulbMat);
     bulb.position.set(lampX, PIER_BOUNDS.deckY + 2.82, lampZ);
     this.group.add(bulb);
 
@@ -451,23 +440,27 @@ export class TownProps {
 
     const halo = new THREE.Sprite(glowResources.haloSpriteMat);
     halo.position.set(lampX, PIER_BOUNDS.deckY + 2.82, lampZ);
-    halo.scale.set(1.85, 1.85, 1);
+    halo.scale.set(1.9, 1.9, 1);
     this.group.add(halo);
+    this.haloSprites.push(halo);
 
     const pierPool = new THREE.Mesh(glowResources.poolGeo, glowResources.sidewalkPoolMat);
     pierPool.position.set(0.6, PIER_BOUNDS.deckY + 0.012, lampZ);
     pierPool.scale.set(3.2, 1, 3.6);
     this.group.add(pierPool);
+    this.groundPools.push(pierPool);
 
     collisionWorld.addCircle(lampX, lampZ, 0.22);
   }
 
-  private buildRoadAndSidewalks(): void {
-    const roadTex = this.trackTex(createRoadTexture());
+  private buildRoadAndSidewalks(textures: ProceduralTextureLibrary): void {
     const roadMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        map: roadTex,
-        roughness: 0.94,
+        map: textures.road.map,
+        bumpMap: textures.road.bumpMap,
+        bumpScale: 0.04,
+        roughnessMap: textures.road.roughnessMap,
+        roughness: 1.0,
         metalness: 0.02,
         polygonOffset: true,
         polygonOffsetFactor: -1,
@@ -491,7 +484,9 @@ export class TownProps {
     const apronMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x454446,
-        roughness: 0.96,
+        bumpMap: textures.road.bumpMap,
+        bumpScale: 0.035,
+        roughness: 0.94,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -505,11 +500,13 @@ export class TownProps {
     this.group.add(apronMesh);
 
     // Raised concrete sidewalks
-    const sidewalkTex = this.trackTex(createSidewalkTexture());
     const sidewalkMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        map: sidewalkTex,
-        roughness: 0.92,
+        map: textures.sidewalk.map,
+        bumpMap: textures.sidewalk.bumpMap,
+        bumpScale: 0.035,
+        roughnessMap: textures.sidewalk.roughnessMap,
+        roughness: 1.0,
         metalness: 0.02,
       }),
     );
@@ -542,15 +539,6 @@ export class TownProps {
         color: 0x25282e,
         roughness: 0.62,
         metalness: 0.45,
-      }),
-    );
-
-    const glowMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xffe5a8,
-        emissive: 0xffb357,
-        emissiveIntensity: 2.5,
-        roughness: 0.2,
       }),
     );
 
@@ -601,23 +589,25 @@ export class TownProps {
       hood.position.set(tipX, tipY + 0.08, 0);
       lamp.add(hood);
 
-      const bulb = new THREE.Mesh(bulbGeo, glowMat);
+      const bulb = new THREE.Mesh(bulbGeo, this.streetBulbMat);
       bulb.position.set(tipX, tipY - 0.06, 0);
       lamp.add(bulb);
 
       const halo = new THREE.Sprite(glowResources.haloSpriteMat);
       halo.position.set(tipX, tipY - 0.06, 0);
-      halo.scale.set(2.25, 2.25, 1);
+      halo.scale.set(2.35, 2.35, 1);
       lamp.add(halo);
+      this.haloSprites.push(halo);
 
       this.group.add(lamp);
       collisionWorld.addCircle(x, z, 0.22);
 
-      // Warm additive ground light pools on road and adjacent sidewalk (zero PointLight shader cost)
+      // Warm additive ground light pools on road and adjacent sidewalk
       const roadPool = new THREE.Mesh(glowResources.poolGeo, glowResources.roadPoolMat);
       roadPool.position.set(x < 0 ? -1.85 : 1.85, STREET_BOUNDS.roadY + 0.015, z);
-      roadPool.scale.set(3.2, 1, 4.4);
+      roadPool.scale.set(3.4, 1, 4.6);
       this.group.add(roadPool);
+      this.groundPools.push(roadPool);
 
       const sidewalkPool = new THREE.Mesh(
         glowResources.poolGeo,
@@ -628,12 +618,16 @@ export class TownProps {
         STREET_BOUNDS.sidewalkY + 0.012,
         z,
       );
-      sidewalkPool.scale.set(2.1, 1, 3.0);
+      sidewalkPool.scale.set(2.2, 1, 3.1);
       this.group.add(sidewalkPool);
+      this.groundPools.push(sidewalkPool);
     }
   }
 
-  private buildBusStopShelter(collisionWorld: CollisionWorld): void {
+  private buildBusStopShelter(
+    collisionWorld: CollisionWorld,
+    textures: ProceduralTextureLibrary,
+  ): void {
     const cx = -5.1;
     const cz = 12.0;
     const baseY = STREET_BOUNDS.sidewalkY;
@@ -661,14 +655,21 @@ export class TownProps {
     const creamWallMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xd6cab6,
-        roughness: 0.9,
+        map: textures.plasterWeathered.map,
+        bumpMap: textures.plasterWeathered.bumpMap,
+        bumpScale: 0.04,
+        roughnessMap: textures.plasterWeathered.roughnessMap,
+        roughness: 1.0,
       }),
     );
 
     const timberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x6b4e38,
-        roughness: 0.9,
+        bumpMap: textures.pierTimber.bumpMap,
+        bumpScale: 0.025,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 1.0,
       }),
     );
 
@@ -756,85 +757,11 @@ export class TownProps {
     collisionWorld.addCircle(cx + 0.95, cz + 2.5, 0.2);
   }
 
-  private buildShophouses(collisionWorld: CollisionWorld): void {
-    const specs: ShophouseSpec[] = [
-      {
-        name: 'HarborProvisionShophouse',
-        cx: 10.4,
-        cz: 26,
-        facingDir: -1,
-        widthX: 6.4,
-        depthZ: 8.8,
-        stories: 2,
-        wallColor: 0xd9c29c,
-        trimColor: 0x73523b,
-        roofColor: 0x914a37,
-        shutterColor: 0x2f5e56,
-        signColor: 0x2b4d59,
-        hasBalcony: true,
-      },
-      {
-        name: 'MarineSupplyShop',
-        cx: -10.5,
-        cz: 25,
-        facingDir: 1,
-        widthX: 6.2,
-        depthZ: 8.2,
-        stories: 1,
-        wallColor: 0xb7cabd,
-        trimColor: 0x5c4738,
-        roofColor: 0x51686a,
-        shutterColor: 0x8a4d3a,
-        signColor: 0x7c4334,
-        hasBalcony: false,
-      },
-      {
-        name: 'TerracottaMerchantHouse',
-        cx: 10.6,
-        cz: 6,
-        facingDir: -1,
-        widthX: 6.6,
-        depthZ: 9.2,
-        stories: 2,
-        wallColor: 0xc9886b,
-        trimColor: 0xebe0cf,
-        roofColor: 0x7c3e30,
-        shutterColor: 0x3b4d3f,
-        signColor: 0x475e48,
-        hasBalcony: true,
-      },
-      {
-        name: 'CoastalPostStation',
-        cx: -10.6,
-        cz: -3,
-        facingDir: 1,
-        widthX: 6.4,
-        depthZ: 8.6,
-        stories: 2,
-        wallColor: 0xdfd8c8,
-        trimColor: 0x3b5f70,
-        roofColor: 0x874534,
-        shutterColor: 0x355c6e,
-        signColor: 0x2f4d5e,
-        hasBalcony: true,
-      },
-      {
-        name: 'CornerGuesthouse',
-        cx: 10.4,
-        cz: -14,
-        facingDir: -1,
-        widthX: 6.4,
-        depthZ: 8.4,
-        stories: 2,
-        wallColor: 0x9cb3ab,
-        trimColor: 0xe6dac4,
-        roofColor: 0x6f4335,
-        shutterColor: 0x5f4232,
-        signColor: 0x664935,
-        hasBalcony: false,
-      },
-    ];
-
+  private buildShophouses(
+    collisionWorld: CollisionWorld,
+    textures: ProceduralTextureLibrary,
+    poolGeo: THREE.PlaneGeometry,
+  ): void {
     const darkInteriorMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x1b191d,
@@ -852,12 +779,15 @@ export class TownProps {
     const crateMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x7a5b3e,
-        roughness: 0.92,
+        bumpMap: textures.pierTimber.bumpMap,
+        bumpScale: 0.025,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 1.0,
       }),
     );
 
-    for (let i = 0; i < specs.length; i += 1) {
-      const s = specs[i];
+    for (let i = 0; i < SHOPHOUSE_SPECS.length; i += 1) {
+      const s = SHOPHOUSE_SPECS[i];
       const baseY = TOWN_ELEVATION - 0.12;
       const storyH = 2.95;
       const totalH = s.stories * storyH;
@@ -869,13 +799,20 @@ export class TownProps {
       const wallMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: s.wallColor,
-          roughness: 0.9,
+          map: textures.plasterWeathered.map,
+          bumpMap: textures.plasterWeathered.bumpMap,
+          bumpScale: 0.045,
+          roughnessMap: textures.plasterWeathered.roughnessMap,
+          roughness: 1.0,
         }),
       );
       const trimMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: s.trimColor,
-          roughness: 0.86,
+          bumpMap: textures.sidewalk.bumpMap,
+          bumpScale: 0.028,
+          roughnessMap: textures.sidewalk.roughnessMap,
+          roughness: 1.0,
         }),
       );
       const roofMat = this.trackMat(
@@ -904,7 +841,7 @@ export class TownProps {
       plinth.receiveShadow = true;
       house.add(plinth);
 
-      // Main building mass
+      // Main building mass with aged tropical plaster & subtle lower moss
       const bodyGeo = this.trackGeo(new THREE.BoxGeometry(s.widthX, totalH, s.depthZ));
       const body = new THREE.Mesh(bodyGeo, wallMat);
       body.position.y = 0.25 + totalH * 0.5;
@@ -951,12 +888,34 @@ export class TownProps {
       door.position.set(frontX + s.facingDir * 0.02, 1.32, 0);
       house.add(door);
 
-      // Ground-floor shuttered windows
+      // Ground-floor shuttered / warm lit windows
       const winGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 1.15, 1.05));
-      for (const wz of [-s.depthZ * 0.27, s.depthZ * 0.27]) {
-        const win = new THREE.Mesh(winGeo, shutterMat);
-        win.position.set(frontX + s.facingDir * 0.03, 1.65, wz);
-        house.add(win);
+      const litPaneGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 0.94, 0.84));
+      const groundOffsets = [-s.depthZ * 0.27, s.depthZ * 0.27];
+      for (let wIdx = 0; wIdx < groundOffsets.length; wIdx += 1) {
+        const wz = groundOffsets[wIdx];
+        const isLit = s.litGroundWindowIndex === wIdx;
+        const winFrame = new THREE.Mesh(winGeo, isLit ? trimMat : shutterMat);
+        winFrame.position.set(frontX + s.facingDir * 0.03, 1.65, wz);
+        house.add(winFrame);
+
+        if (isLit) {
+          const paneMat = i % 2 === 0 ? this.litWindowMatWarm : this.litWindowMatAmber;
+          const pane = new THREE.Mesh(litPaneGeo, paneMat);
+          pane.position.set(frontX + s.facingDir * 0.095, 1.65, wz);
+          house.add(pane);
+
+          // Soft warm veranda light spill beneath lit storefront window
+          const spill = new THREE.Mesh(poolGeo, this.windowSpillMat);
+          spill.position.set(
+            s.cx + frontX + s.facingDir * 0.85,
+            STREET_BOUNDS.sidewalkY + 0.014,
+            s.cz + wz,
+          );
+          spill.scale.set(2.2, 1, 2.4);
+          this.group.add(spill);
+          this.windowSpills.push(spill);
+        }
       }
 
       // Storefront fascia signboard
@@ -967,10 +926,20 @@ export class TownProps {
 
       // Upper story windows & optional balcony
       if (s.stories === 2) {
-        for (const wz of [-s.depthZ * 0.28, 0, s.depthZ * 0.28]) {
-          const upperWin = new THREE.Mesh(winGeo, shutterMat);
+        const upperOffsets = [-s.depthZ * 0.28, 0, s.depthZ * 0.28];
+        for (let wIdx = 0; wIdx < upperOffsets.length; wIdx += 1) {
+          const wz = upperOffsets[wIdx];
+          const isLit = s.litUpperWindowIndex === wIdx;
+          const upperWin = new THREE.Mesh(winGeo, isLit ? trimMat : shutterMat);
           upperWin.position.set(frontX + s.facingDir * 0.03, 4.45, wz);
           house.add(upperWin);
+
+          if (isLit) {
+            const paneMat = (i + wIdx) % 2 === 0 ? this.litWindowMatWarm : this.litWindowMatAmber;
+            const pane = new THREE.Mesh(litPaneGeo, paneMat);
+            pane.position.set(frontX + s.facingDir * 0.095, 4.45, wz);
+            house.add(pane);
+          }
         }
 
         if (s.hasBalcony) {
@@ -1010,99 +979,5 @@ export class TownProps {
         0.25 + i * 0.3,
       );
     }
-  }
-
-  private buildOvergrownGrass(): void {
-    const tuftGeo = this.trackGeo(createGrassTuftGeometry());
-    const oliveGrassMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x5c7739,
-        roughness: 0.88,
-        side: THREE.DoubleSide,
-      }),
-    );
-    const lushGrassMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x41642f,
-        roughness: 0.88,
-        side: THREE.DoubleSide,
-      }),
-    );
-
-    const positionsA: Array<[number, number, number, number, number]> = [];
-    const positionsB: Array<[number, number, number, number, number]> = [];
-
-    // Helper deterministic hash
-    const rand = (seed: number): number => {
-      const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
-      return v - Math.floor(v);
-    };
-
-    let seed = 1;
-    // 1. Tufts creeping over both asphalt edges & sidewalk joints
-    for (let i = 0; i < 160; i += 1) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const z = -23 + rand(seed++) * 62;
-      const curbCluster = rand(seed++) > 0.35;
-      const xOffset = curbCluster
-        ? 3.15 + rand(seed++) * 0.65 // creeping right onto asphalt shoulder!
-        : 5.45 + rand(seed++) * 1.4; // outer sidewalk edge & walls
-      const x = side * xOffset;
-      const y = getWalkableHeight(x, z) - 0.02;
-      const scale = 0.72 + rand(seed++) * 0.75;
-      const rotY = rand(seed++) * Math.PI * 2;
-
-      if (i % 2 === 0) {
-        positionsA.push([x, y, z, scale, rotY]);
-      } else {
-        positionsB.push([x, y, z, scale, rotY]);
-      }
-    }
-
-    // 2. Tufts around north turnaround, bus stop & dirt path border
-    for (let i = 0; i < 80; i += 1) {
-      const r1 = rand(seed++);
-      const r2 = rand(seed++);
-      const x = -34 * r1 + (rand(seed++) - 0.5) * 6;
-      const z = -23 - r1 * 12 + (r2 - 0.5) * 6;
-      const y = getTerrainHeight(x, z) - 0.02;
-      if (y < 0.8) {
-        continue;
-      }
-      const scale = 0.8 + rand(seed++) * 0.85;
-      const rotY = rand(seed++) * Math.PI * 2;
-      if (i % 2 === 0) {
-        positionsA.push([x, y, z, scale, rotY]);
-      } else {
-        positionsB.push([x, y, z, scale, rotY]);
-      }
-    }
-
-    const dummy = new THREE.Object3D();
-
-    const buildBatch = (
-      items: Array<[number, number, number, number, number]>,
-      mat: THREE.Material,
-    ): void => {
-      if (items.length === 0) {
-        return;
-      }
-      const mesh = new THREE.InstancedMesh(tuftGeo, mat, items.length);
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
-      for (let i = 0; i < items.length; i += 1) {
-        const [x, y, z, scale, rotY] = items[i];
-        dummy.position.set(x, y, z);
-        dummy.rotation.set(0, rotY, 0);
-        dummy.scale.set(scale, scale, scale);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      this.group.add(mesh);
-    };
-
-    buildBatch(positionsA, oliveGrassMat);
-    buildBatch(positionsB, lushGrassMat);
   }
 }

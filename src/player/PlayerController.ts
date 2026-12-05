@@ -9,6 +9,7 @@ import {
   type SurvivorAnimState,
   SurvivorMesh,
 } from './SurvivorMesh';
+import { SurvivorTorch } from './SurvivorTorch';
 
 const WALK_SPEED = 4.2;
 const SPRINT_SPEED = 7.8;
@@ -24,6 +25,7 @@ const STEP_SNAP_DOWN = 0.36;
 
 export class PlayerController {
   public readonly mesh: SurvivorMesh;
+  public readonly torch: SurvivorTorch;
   public readonly position = new THREE.Vector3();
   public readonly velocity = new THREE.Vector3();
 
@@ -34,10 +36,25 @@ export class PlayerController {
 
   constructor() {
     this.mesh = new SurvivorMesh();
+    this.torch = new SurvivorTorch(this.mesh.torchMount);
+
     const spawnY = getWalkableHeight(PLAYER_SPAWN.x, PLAYER_SPAWN.z);
     this.position.set(PLAYER_SPAWN.x, spawnY, PLAYER_SPAWN.z);
     this.mesh.root.position.copy(this.position);
     this.mesh.root.rotation.y = this.yaw;
+  }
+
+  public attachToScene(scene: THREE.Scene): void {
+    scene.add(this.mesh.root);
+    this.torch.attachToScene(scene);
+  }
+
+  public isTorchEnabled(): boolean {
+    return this.torch.isEnabled;
+  }
+
+  public setTorchEnabled(enabled: boolean): void {
+    this.torch.setEnabled(enabled);
   }
 
   public update(
@@ -45,6 +62,8 @@ export class PlayerController {
     elapsedSeconds: number,
     input: InputState,
     cameraYaw: number,
+    cameraPitch: number,
+    nightFactor: number,
     collisionWorld: CollisionWorld,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
@@ -52,6 +71,10 @@ export class PlayerController {
     const prevZ = this.position.z;
     const wasGrounded = this.isGrounded;
     const prevVelY = this.velocity.y;
+
+    if (input.torchToggleQueued) {
+      this.torch.toggle();
+    }
 
     // Camera-relative horizontal wish direction (cameraYaw = 0 looks along -Z)
     const sinCam = Math.sin(cameraYaw);
@@ -165,9 +188,12 @@ export class PlayerController {
       this.velocity.y,
       justLanded,
     );
+
+    this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor);
   }
 
   public dispose(): void {
+    this.torch.dispose();
     this.mesh.dispose();
   }
 }

@@ -43,6 +43,10 @@ export class ThirdPersonCamera {
     return this.currentYaw;
   }
 
+  public get pitch(): number {
+    return this.currentPitch;
+  }
+
   public handleResize(aspect: number): void {
     if (aspect < 0.72) {
       this.baseDistance = 6.35;

@@ -1,0 +1,700 @@
+import * as THREE from 'three';
+
+export type TimePreset = 'sunset' | 'dusk' | 'night' | 'day' | 'auto';
+
+export type AtmospherePhaseName =
+  | 'Tropical Day'
+  | 'Golden Sunset'
+  | 'Misty Dusk'
+  | 'Starry Night';
+
+export interface AtmosphereState {
+  timeOfDay: number;
+  preset: TimePreset;
+  phaseName: AtmospherePhaseName;
+  keyLightDir: THREE.Vector3;
+  keyLightColor: THREE.Color;
+  oceanSpecColor: THREE.Color;
+  oceanDeepColor: THREE.Color;
+  oceanShallowColor: THREE.Color;
+  oceanFoamColor: THREE.Color;
+  oceanAmbientScale: number;
+  skyHorizonColor: THREE.Color;
+  skyZenithColor: THREE.Color;
+  fogColor: THREE.Color;
+  fogDensity: number;
+  lampFactor: number;
+  windowFactor: number;
+  lighthouseFactor: number;
+  nightFactor: number;
+  isStarryNight: boolean;
+}
+
+interface AtmosphereKeyframe {
+  time: number;
+  skyZenith: THREE.Color;
+  skyUpper: THREE.Color;
+  skyMid: THREE.Color;
+  skyHorizon: THREE.Color;
+  skyNadir: THREE.Color;
+  sunTint: THREE.Color;
+  horizonGlow: THREE.Color;
+  fogColor: THREE.Color;
+  fogDensity: number;
+  keyColor: THREE.Color;
+  keyIntensity: number;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  hemiIntensity: number;
+  oceanDeep: THREE.Color;
+  oceanShallow: THREE.Color;
+  oceanSpec: THREE.Color;
+  oceanFoam: THREE.Color;
+  oceanAmbientScale: number;
+  lampFactor: number;
+  windowFactor: number;
+  lighthouseFactor: number;
+  nightFactor: number;
+  starVisibility: number;
+  moonVisibility: number;
+}
+
+const SHADOW_HALF_EXTENT = 34;
+const SHADOW_MAP_RES = 1024;
+const AUTO_DAY_DURATION_SECONDS = 120;
+
+const PRESET_TARGET_TIME: Record<Exclude<TimePreset, 'auto'>, number> = {
+  day: 0.25,
+  sunset: 0.50,
+  dusk: 0.67,
+  night: 0.85,
+};
+
+const PRESET_CYCLE_ORDER: readonly TimePreset[] = [
+  'sunset',
+  'dusk',
+  'night',
+  'day',
+  'auto',
+];
+
+const SKY_VERTEX_SHADER = /* glsl */ `
+varying vec3 vWorldDir;
+
+void main() {
+  vWorldDir = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const SKY_FRAGMENT_SHADER = /* glsl */ `
+uniform float uTime;
+uniform vec3 uSunDir;
+uniform vec3 uMoonDir;
+uniform vec3 uZenithColor;
+uniform vec3 uUpperColor;
+uniform vec3 uMidColor;
+uniform vec3 uHorizonColor;
+uniform vec3 uNadirColor;
+uniform vec3 uSunTint;
+uniform vec3 uHorizonGlowColor;
+uniform float uSunIntensity;
+uniform float uMoonVisibility;
+uniform float uStarVisibility;
+
+varying vec3 vWorldDir;
+
+float hash31(vec3 p) {
+  p = fract(p * vec3(443.897, 441.423, 437.195));
+  p += dot(p, p.yzx + 19.19);
+  return fract((p.x + p.y) * p.z);
+}
+
+vec3 hash33(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+float starLayer(vec3 dir, float scale, float threshold, float maxRadius, float timeSec) {
+  vec3 grid = dir * scale;
+  vec3 cell = floor(grid);
+  vec3 local = fract(grid) - 0.5;
+
+  float chance = hash31(cell);
+  if (chance < threshold) {
+    return 0.0;
+  }
+
+  vec3 rnd = hash33(cell);
+  vec3 center = (rnd - 0.5) * 0.68;
+  float dist = length(local - center);
+  float starSize = mix(maxRadius * 0.48, maxRadius, rnd.x);
+  float core = 1.0 - smoothstep(0.0, starSize, dist);
+  float twinkleSpeed = 1.4 + rnd.y * 3.1;
+  float twinkle = 0.62 + 0.38 * sin(timeSec * twinkleSpeed + rnd.z * 6.2831);
+  return core * core * twinkle;
+}
+
+void main() {
+  vec3 dir = normalize(vWorldDir);
+  float h = clamp(dir.y, -0.25, 1.0);
+
+  vec3 skyColor;
+  if (h < 0.0) {
+    float t = smoothstep(-0.25, 0.0, h);
+    skyColor = mix(uNadirColor, uHorizonColor, t);
+  } else if (h < 0.14) {
+    float t = smoothstep(0.0, 0.14, h);
+    skyColor = mix(uHorizonColor, uMidColor, t);
+  } else if (h < 0.42) {
+    float t = smoothstep(0.14, 0.42, h);
+    skyColor = mix(uMidColor, uUpperColor, t);
+  } else {
+    float t = smoothstep(0.42, 0.96, h);
+    skyColor = mix(uUpperColor, uZenithColor, t);
+  }
+
+  // Sun disc & atmospheric scattering halo
+  vec3 sunDirN = normalize(uSunDir);
+  float sunCos = max(dot(dir, sunDirN), 0.0);
+  float sunVisibility = smoothstep(-0.08, 0.09, sunDirN.y) * clamp(uSunIntensity, 0.0, 1.0);
+  float sunHalo = (pow(sunCos, 6.0) * 0.34 + pow(sunCos, 42.0) * 0.58) * sunVisibility;
+  float sunDisc = smoothstep(0.9986, 0.99945, sunCos) * sunVisibility;
+
+  vec3 sunCore = uSunTint * 1.72;
+  skyColor += uSunTint * sunHalo;
+  skyColor = mix(skyColor, sunCore, sunDisc);
+
+  float horizonBand = exp(-abs(dir.y) * 14.0) * (0.16 + 0.28 * pow(sunCos, 3.0) * sunVisibility);
+  skyColor += uHorizonGlowColor * horizonBand;
+
+  // Moon disc & soft silver halo
+  if (uMoonVisibility > 0.01) {
+    vec3 moonDirN = normalize(uMoonDir);
+    float moonCos = max(dot(dir, moonDirN), 0.0);
+    float moonAbove = smoothstep(-0.04, 0.10, moonDirN.y) * uMoonVisibility;
+    float moonHalo = (pow(moonCos, 16.0) * 0.16 + pow(moonCos, 120.0) * 0.32) * moonAbove;
+    float moonDisc = smoothstep(0.9989, 0.9994, moonCos) * moonAbove;
+
+    skyColor += vec3(0.46, 0.62, 0.88) * moonHalo;
+    skyColor = mix(skyColor, vec3(1.18, 1.24, 1.34), moonDisc);
+  }
+
+  // Twinkling spherical-cell starfield above horizon
+  if (uStarVisibility > 0.01 && dir.y > 0.02) {
+    float altitudeMask = smoothstep(0.02, 0.30, dir.y);
+    float moonGlareSuppress = 1.0 - smoothstep(0.96, 0.998, max(dot(dir, normalize(uMoonDir)), 0.0)) * uMoonVisibility;
+    float sPrimary = starLayer(dir, 96.0, 0.935, 0.15, uTime);
+    float sSecondary = starLayer(dir + vec3(0.17, 0.29, 0.11), 165.0, 0.955, 0.12, uTime * 1.15);
+    vec3 starTint = mix(vec3(0.84, 0.92, 1.12), vec3(1.14, 1.02, 0.84), hash31(floor(dir * 96.0)));
+    float starStrength = (sPrimary * 1.15 + sSecondary * 0.72) * altitudeMask * moonGlareSuppress * uStarVisibility;
+    skyColor += starTint * starStrength;
+  }
+
+  gl_FragColor = vec4(skyColor, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+function buildKeyframes(): AtmosphereKeyframe[] {
+  return [
+    {
+      // Early Dawn / Pre-sunrise transition
+      time: 0.0,
+      skyZenith: new THREE.Color(0x111a36),
+      skyUpper: new THREE.Color(0x362b52),
+      skyMid: new THREE.Color(0x9a4d4c),
+      skyHorizon: new THREE.Color(0xe59062),
+      skyNadir: new THREE.Color(0x52313a),
+      sunTint: new THREE.Color(0xffaf6e),
+      horizonGlow: new THREE.Color(0xff985a),
+      fogColor: new THREE.Color(0x7e5456),
+      fogDensity: 0.0046,
+      keyColor: new THREE.Color(0xffb478),
+      keyIntensity: 0.82,
+      hemiSky: new THREE.Color(0x88769e),
+      hemiGround: new THREE.Color(0x212936),
+      hemiIntensity: 0.56,
+      oceanDeep: new THREE.Color(0x0c2238),
+      oceanShallow: new THREE.Color(0x1c5766),
+      oceanSpec: new THREE.Color(0xffbb7c),
+      oceanFoam: new THREE.Color(0xdfd0be),
+      oceanAmbientScale: 0.40,
+      lampFactor: 0.65,
+      windowFactor: 0.45,
+      lighthouseFactor: 0.75,
+      nightFactor: 0.42,
+      starVisibility: 0.35,
+      moonVisibility: 0.35,
+    },
+    {
+      // Tropical Day — crisp blue-turquoise sky, clear ocean, sun highlights under bloom threshold
+      time: 0.25,
+      skyZenith: new THREE.Color(0x175a9e),
+      skyUpper: new THREE.Color(0x3b86c7),
+      skyMid: new THREE.Color(0x74b5db),
+      skyHorizon: new THREE.Color(0xbce0ea),
+      skyNadir: new THREE.Color(0x5a8ca4),
+      sunTint: new THREE.Color(0xfff1d6),
+      horizonGlow: new THREE.Color(0xd7eef2),
+      fogColor: new THREE.Color(0x9ec9da),
+      fogDensity: 0.0028,
+      keyColor: new THREE.Color(0xfff3de),
+      keyIntensity: 2.12,
+      hemiSky: new THREE.Color(0xa6d8f2),
+      hemiGround: new THREE.Color(0x465840),
+      hemiIntensity: 0.90,
+      oceanDeep: new THREE.Color(0x0a3d5c),
+      oceanShallow: new THREE.Color(0x1e8f96),
+      oceanSpec: new THREE.Color(0xfff6e0),
+      oceanFoam: new THREE.Color(0xf2efe6),
+      oceanAmbientScale: 0.76,
+      lampFactor: 0.0,
+      windowFactor: 0.0,
+      lighthouseFactor: 0.14,
+      nightFactor: 0.0,
+      starVisibility: 0.0,
+      moonVisibility: 0.0,
+    },
+    {
+      // Golden Sunset — signature Tengah Island warm golden-hour atmosphere (default start)
+      time: 0.50,
+      skyZenith: new THREE.Color(0x1b2449),
+      skyUpper: new THREE.Color(0x5f3c6a),
+      skyMid: new THREE.Color(0xc85c3a),
+      skyHorizon: new THREE.Color(0xf8af5e),
+      skyNadir: new THREE.Color(0x9a4b34),
+      sunTint: new THREE.Color(0xffc978),
+      horizonGlow: new THREE.Color(0xffaa58),
+      fogColor: new THREE.Color(0xc97856),
+      fogDensity: 0.0044,
+      keyColor: new THREE.Color(0xffb46a),
+      keyIntensity: 2.45,
+      hemiSky: new THREE.Color(0xffbe86),
+      hemiGround: new THREE.Color(0x1e3848),
+      hemiIntensity: 0.92,
+      oceanDeep: new THREE.Color(0x0a2336),
+      oceanShallow: new THREE.Color(0x1c6670),
+      oceanSpec: new THREE.Color(0xffca7a),
+      oceanFoam: new THREE.Color(0xf2e8d6),
+      oceanAmbientScale: 0.64,
+      lampFactor: 0.55,
+      windowFactor: 0.36,
+      lighthouseFactor: 0.58,
+      nightFactor: 0.08,
+      starVisibility: 0.06,
+      moonVisibility: 0.08,
+    },
+    {
+      // Misty Dusk — violet-indigo twilight & coastal mist awakening town lamps
+      time: 0.67,
+      skyZenith: new THREE.Color(0x0b1229),
+      skyUpper: new THREE.Color(0x272046),
+      skyMid: new THREE.Color(0x633556),
+      skyHorizon: new THREE.Color(0xa65c52),
+      skyNadir: new THREE.Color(0x2b2438),
+      sunTint: new THREE.Color(0xff8e5a),
+      horizonGlow: new THREE.Color(0xb65e54),
+      fogColor: new THREE.Color(0x463952),
+      fogDensity: 0.0056,
+      keyColor: new THREE.Color(0xd2856c),
+      keyIntensity: 0.92,
+      hemiSky: new THREE.Color(0x705d8c),
+      hemiGround: new THREE.Color(0x162230),
+      hemiIntensity: 0.56,
+      oceanDeep: new THREE.Color(0x071728),
+      oceanShallow: new THREE.Color(0x124250),
+      oceanSpec: new THREE.Color(0xe69578),
+      oceanFoam: new THREE.Color(0xb8aea6),
+      oceanAmbientScale: 0.34,
+      lampFactor: 0.90,
+      windowFactor: 0.84,
+      lighthouseFactor: 0.86,
+      nightFactor: 0.56,
+      starVisibility: 0.45,
+      moonVisibility: 0.55,
+    },
+    {
+      // Starry Night — midnight sapphire sky, silver moonlight, glowing town & fireflies
+      time: 0.85,
+      skyZenith: new THREE.Color(0x030714),
+      skyUpper: new THREE.Color(0x071228),
+      skyMid: new THREE.Color(0x0d1c36),
+      skyHorizon: new THREE.Color(0x162a48),
+      skyNadir: new THREE.Color(0x08101e),
+      sunTint: new THREE.Color(0x7898c8),
+      horizonGlow: new THREE.Color(0x182b47),
+      fogColor: new THREE.Color(0x0c1526),
+      fogDensity: 0.0050,
+      keyColor: new THREE.Color(0x88b0e6),
+      keyIntensity: 0.64,
+      hemiSky: new THREE.Color(0x2a4576),
+      hemiGround: new THREE.Color(0x0c1422),
+      hemiIntensity: 0.40,
+      oceanDeep: new THREE.Color(0x040d1a),
+      oceanShallow: new THREE.Color(0x0b2938),
+      oceanSpec: new THREE.Color(0x9ac0f2),
+      oceanFoam: new THREE.Color(0x526478),
+      oceanAmbientScale: 0.22,
+      lampFactor: 1.0,
+      windowFactor: 1.0,
+      lighthouseFactor: 1.0,
+      nightFactor: 1.0,
+      starVisibility: 1.0,
+      moonVisibility: 1.0,
+    },
+  ];
+}
+
+export class AtmosphereSystem {
+  public readonly state: AtmosphereState;
+
+  private readonly keyframes = buildKeyframes();
+  private readonly keyLight: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly skyMesh: THREE.Mesh;
+  private readonly skyGeometry: THREE.BufferGeometry;
+  private readonly skyMaterial: THREE.ShaderMaterial;
+
+  private sceneRef: THREE.Scene | null = null;
+  private fogRef: THREE.FogExp2 | null = null;
+  private bgColorRef: THREE.Color | null = null;
+
+  private presetValue: TimePreset = 'sunset';
+  private currentTime = PRESET_TARGET_TIME.sunset;
+  private targetTime = PRESET_TARGET_TIME.sunset;
+
+  private readonly sunDirScratch = new THREE.Vector3(-0.62, 0.22, -0.755).normalize();
+  private readonly moonDirScratch = new THREE.Vector3(0.45, 0.62, -0.64).normalize();
+
+  private readonly skyZenithUniform = { value: new THREE.Color() };
+  private readonly skyUpperUniform = { value: new THREE.Color() };
+  private readonly skyMidUniform = { value: new THREE.Color() };
+  private readonly skyHorizonUniform = { value: new THREE.Color() };
+  private readonly skyNadirUniform = { value: new THREE.Color() };
+  private readonly skySunTintUniform = { value: new THREE.Color() };
+  private readonly skyHorizonGlowUniform = { value: new THREE.Color() };
+  private readonly skyTimeUniform = { value: 0 };
+  private readonly skySunIntensityUniform = { value: 1 };
+  private readonly skyMoonVisUniform = { value: 0 };
+  private readonly skyStarVisUniform = { value: 0 };
+
+  constructor() {
+    this.state = {
+      timeOfDay: this.currentTime,
+      preset: this.presetValue,
+      phaseName: 'Golden Sunset',
+      keyLightDir: new THREE.Vector3(-0.62, 0.22, -0.755).normalize(),
+      keyLightColor: new THREE.Color(0xffb46a),
+      oceanSpecColor: new THREE.Color(0xffca7a),
+      oceanDeepColor: new THREE.Color(0x0a2336),
+      oceanShallowColor: new THREE.Color(0x1c6670),
+      oceanFoamColor: new THREE.Color(0xf2e8d6),
+      oceanAmbientScale: 0.64,
+      skyHorizonColor: new THREE.Color(0xf8af5e),
+      skyZenithColor: new THREE.Color(0x1b2449),
+      fogColor: new THREE.Color(0xc97856),
+      fogDensity: 0.0044,
+      lampFactor: 0.55,
+      windowFactor: 0.36,
+      lighthouseFactor: 0.58,
+      nightFactor: 0.08,
+      isStarryNight: false,
+    };
+
+    // Single shadow-casting directional light (Sun by day/sunset/dusk, Moon at night)
+    this.keyLight = new THREE.DirectionalLight(0xffb46a, 2.45);
+    this.keyLight.position.copy(this.state.keyLightDir).multiplyScalar(95);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(SHADOW_MAP_RES, SHADOW_MAP_RES);
+    this.keyLight.shadow.camera.left = -SHADOW_HALF_EXTENT;
+    this.keyLight.shadow.camera.right = SHADOW_HALF_EXTENT;
+    this.keyLight.shadow.camera.top = SHADOW_HALF_EXTENT;
+    this.keyLight.shadow.camera.bottom = -SHADOW_HALF_EXTENT;
+    this.keyLight.shadow.camera.near = 20;
+    this.keyLight.shadow.camera.far = 190;
+    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.035;
+    this.keyLight.shadow.radius = 2.5;
+
+    // Single Hemisphere ambient fill
+    this.hemiLight = new THREE.HemisphereLight(0xffbe86, 0x1e3848, 0.92);
+
+    this.skyGeometry = new THREE.SphereGeometry(420, 32, 20);
+    this.skyMaterial = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERTEX_SHADER,
+      fragmentShader: SKY_FRAGMENT_SHADER,
+      uniforms: {
+        uTime: this.skyTimeUniform,
+        uSunDir: { value: this.sunDirScratch },
+        uMoonDir: { value: this.moonDirScratch },
+        uZenithColor: this.skyZenithUniform,
+        uUpperColor: this.skyUpperUniform,
+        uMidColor: this.skyMidUniform,
+        uHorizonColor: this.skyHorizonUniform,
+        uNadirColor: this.skyNadirUniform,
+        uSunTint: this.skySunTintUniform,
+        uHorizonGlowColor: this.skyHorizonGlowUniform,
+        uSunIntensity: this.skySunIntensityUniform,
+        uMoonVisibility: this.skyMoonVisUniform,
+        uStarVisibility: this.skyStarVisUniform,
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+
+    this.skyMesh = new THREE.Mesh(this.skyGeometry, this.skyMaterial);
+    this.skyMesh.name = 'DynamicEquatorialSky';
+    this.skyMesh.frustumCulled = false;
+
+    this.evaluateAtTime(this.currentTime, 0);
+  }
+
+  public init(scene: THREE.Scene, rootGroup: THREE.Group): void {
+    this.sceneRef = scene;
+    this.bgColorRef = new THREE.Color().copy(this.state.fogColor);
+    this.fogRef = new THREE.FogExp2(this.state.fogColor.getHex(), this.state.fogDensity);
+    scene.background = this.bgColorRef;
+    scene.fog = this.fogRef;
+
+    rootGroup.add(this.skyMesh);
+    rootGroup.add(this.keyLight);
+    rootGroup.add(this.keyLight.target);
+    rootGroup.add(this.hemiLight);
+
+    this.evaluateAtTime(this.currentTime, 0);
+  }
+
+  public setPreset(preset: TimePreset): void {
+    this.presetValue = preset;
+    this.state.preset = preset;
+    if (preset !== 'auto') {
+      this.targetTime = PRESET_TARGET_TIME[preset];
+    }
+  }
+
+  public getPreset(): TimePreset {
+    return this.presetValue;
+  }
+
+  public cyclePreset(): TimePreset {
+    const idx = PRESET_CYCLE_ORDER.indexOf(this.presetValue);
+    const next = PRESET_CYCLE_ORDER[(idx + 1) % PRESET_CYCLE_ORDER.length];
+    this.setPreset(next);
+    return next;
+  }
+
+  public update(
+    deltaSeconds: number,
+    elapsedSeconds: number,
+    focusPos?: THREE.Vector3,
+  ): void {
+    const dt = Math.min(deltaSeconds, 0.1);
+
+    if (this.presetValue === 'auto') {
+      this.currentTime = (this.currentTime + dt / AUTO_DAY_DURATION_SECONDS) % 1;
+    } else {
+      let diff = this.targetTime - this.currentTime;
+      if (diff > 0.5) diff -= 1;
+      if (diff < -0.5) diff += 1;
+      const blend = 1 - Math.exp(-3.4 * dt);
+      this.currentTime = (this.currentTime + diff * blend + 1) % 1;
+    }
+
+    this.evaluateAtTime(this.currentTime, elapsedSeconds);
+
+    if (focusPos) {
+      this.updateShadowFocus(focusPos.x, focusPos.y, focusPos.z);
+    }
+  }
+
+  public dispose(): void {
+    this.skyMesh.removeFromParent();
+    this.keyLight.removeFromParent();
+    this.keyLight.target.removeFromParent();
+    this.hemiLight.removeFromParent();
+
+    this.skyGeometry.dispose();
+    this.skyMaterial.dispose();
+
+    this.sceneRef = null;
+    this.fogRef = null;
+    this.bgColorRef = null;
+  }
+
+  private updateShadowFocus(x: number, y: number, z: number): void {
+    const texelStep = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_RES;
+    const snapX = Math.round(x / texelStep) * texelStep;
+    const snapZ = Math.round(z / texelStep) * texelStep;
+    this.keyLight.target.position.set(snapX, y, snapZ);
+    this.keyLight.target.updateMatrixWorld();
+
+    this.keyLight.position.set(
+      snapX + this.state.keyLightDir.x * 95,
+      y + this.state.keyLightDir.y * 95,
+      snapZ + this.state.keyLightDir.z * 95,
+    );
+  }
+
+  private evaluateAtTime(time: number, elapsedSeconds: number): void {
+    const tNorm = ((time % 1) + 1) % 1;
+    this.state.timeOfDay = tNorm;
+    this.skyTimeUniform.value = elapsedSeconds;
+
+    // Find bounding keyframes around the cyclic [0, 1) timeline
+    const frames = this.keyframes;
+    let prev = frames[frames.length - 1];
+    let next = frames[0];
+    for (let i = 0; i < frames.length; i += 1) {
+      if (frames[i].time <= tNorm) {
+        prev = frames[i];
+        next = frames[(i + 1) % frames.length];
+      }
+    }
+
+    const span = next.time >= prev.time ? next.time - prev.time : 1 - prev.time + next.time;
+    const rawStep = tNorm >= prev.time ? tNorm - prev.time : 1 - prev.time + tNorm;
+    const alpha = span > 1e-5 ? THREE.MathUtils.clamp(rawStep / span, 0, 1) : 0;
+
+    // Smoothstep makes preset holds and transitions feel cinematic
+    const s = alpha * alpha * (3 - 2 * alpha);
+
+    this.skyZenithUniform.value.copy(prev.skyZenith).lerp(next.skyZenith, s);
+    this.skyUpperUniform.value.copy(prev.skyUpper).lerp(next.skyUpper, s);
+    this.skyMidUniform.value.copy(prev.skyMid).lerp(next.skyMid, s);
+    this.skyHorizonUniform.value.copy(prev.skyHorizon).lerp(next.skyHorizon, s);
+    this.skyNadirUniform.value.copy(prev.skyNadir).lerp(next.skyNadir, s);
+    this.skySunTintUniform.value.copy(prev.sunTint).lerp(next.sunTint, s);
+    this.skyHorizonGlowUniform.value.copy(prev.horizonGlow).lerp(next.horizonGlow, s);
+
+    this.state.skyZenithColor.copy(this.skyZenithUniform.value);
+    this.state.skyHorizonColor.copy(this.skyHorizonUniform.value);
+
+    this.state.fogColor.copy(prev.fogColor).lerp(next.fogColor, s);
+    this.state.fogDensity = THREE.MathUtils.lerp(prev.fogDensity, next.fogDensity, s);
+
+    if (this.fogRef) {
+      this.fogRef.color.copy(this.state.fogColor);
+      this.fogRef.density = this.state.fogDensity;
+    }
+    if (this.bgColorRef) {
+      this.bgColorRef.copy(this.state.fogColor);
+    }
+    if (this.sceneRef && this.sceneRef.background instanceof THREE.Color) {
+      this.sceneRef.background.copy(this.state.fogColor);
+    }
+
+    this.state.keyLightColor.copy(prev.keyColor).lerp(next.keyColor, s);
+    const baseKeyIntensity = THREE.MathUtils.lerp(prev.keyIntensity, next.keyIntensity, s);
+
+    this.hemiLight.color.copy(prev.hemiSky).lerp(next.hemiSky, s);
+    this.hemiLight.groundColor.copy(prev.hemiGround).lerp(next.hemiGround, s);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(prev.hemiIntensity, next.hemiIntensity, s);
+
+    this.state.oceanDeepColor.copy(prev.oceanDeep).lerp(next.oceanDeep, s);
+    this.state.oceanShallowColor.copy(prev.oceanShallow).lerp(next.oceanShallow, s);
+    this.state.oceanSpecColor.copy(prev.oceanSpec).lerp(next.oceanSpec, s);
+    this.state.oceanFoamColor.copy(prev.oceanFoam).lerp(next.oceanFoam, s);
+    this.state.oceanAmbientScale = THREE.MathUtils.lerp(
+      prev.oceanAmbientScale,
+      next.oceanAmbientScale,
+      s,
+    );
+
+    this.state.lampFactor = THREE.MathUtils.lerp(prev.lampFactor, next.lampFactor, s);
+    this.state.windowFactor = THREE.MathUtils.lerp(prev.windowFactor, next.windowFactor, s);
+    this.state.lighthouseFactor = THREE.MathUtils.lerp(
+      prev.lighthouseFactor,
+      next.lighthouseFactor,
+      s,
+    );
+    this.state.nightFactor = THREE.MathUtils.lerp(prev.nightFactor, next.nightFactor, s);
+    this.skyStarVisUniform.value = THREE.MathUtils.lerp(
+      prev.starVisibility,
+      next.starVisibility,
+      s,
+    );
+    this.skyMoonVisUniform.value = THREE.MathUtils.lerp(
+      prev.moonVisibility,
+      next.moonVisibility,
+      s,
+    );
+
+    // Sun trajectory: rises in +X at dawn (~0.04), high overhead at Day (0.25),
+    // sets across golden-hour vector (-0.62, 0.22, -0.755) at Sunset (0.50), dips after Dusk (0.67)
+    const dayPhase = (tNorm - 0.04) / 0.68; // 0 = sunrise, ~0.31 = day noon, ~0.68 = sunset, 1 = dusk end
+    const sunAngle = dayPhase * Math.PI;
+    const sunElev = Math.sin(sunAngle) * 0.88;
+    const sunHorizX = THREE.MathUtils.lerp(0.68, -0.72, THREE.MathUtils.clamp(dayPhase, 0, 1));
+    const sunHorizZ = THREE.MathUtils.lerp(-0.36, -0.78, THREE.MathUtils.clamp(dayPhase, 0, 1));
+    const horizLen = Math.hypot(sunHorizX, sunHorizZ) || 1;
+    const horizScale = Math.sqrt(Math.max(0.02, 1 - sunElev * sunElev));
+
+    this.sunDirScratch.set(
+      (sunHorizX / horizLen) * horizScale,
+      sunElev,
+      (sunHorizZ / horizLen) * horizScale,
+    ).normalize();
+
+    // Moon trajectory over night arc (0.68 .. 1.04)
+    const nightProgress = tNorm >= 0.68 ? (tNorm - 0.68) / 0.36 : (tNorm + 0.32) / 0.36;
+    const moonElev = Math.sin(THREE.MathUtils.clamp(nightProgress, 0, 1) * Math.PI) * 0.62;
+    const moonX = THREE.MathUtils.lerp(0.58, -0.45, THREE.MathUtils.clamp(nightProgress, 0, 1));
+    const moonZ = -0.64;
+    const moonH = Math.hypot(moonX, moonZ) || 1;
+    const moonScale = Math.sqrt(Math.max(0.05, 1 - moonElev * moonElev));
+    this.moonDirScratch.set(
+      (moonX / moonH) * moonScale,
+      Math.max(0.06, moonElev),
+      (moonZ / moonH) * moonScale,
+    ).normalize();
+
+    this.skySunIntensityUniform.value = THREE.MathUtils.smoothstep(
+      this.sunDirScratch.y,
+      -0.02,
+      0.16,
+    );
+
+    // Smooth sun -> moon key light handoff around t = 0.72 and t = 0.04 so shadow angles never snap visibly
+    const useMoon = tNorm >= 0.72 || tNorm < 0.04;
+    if (useMoon) {
+      this.state.keyLightDir.copy(this.moonDirScratch);
+    } else {
+      this.state.keyLightDir.copy(this.sunDirScratch);
+    }
+
+    let handoffAtten: number;
+    if (useMoon) {
+      const distPastMoonRise = tNorm >= 0.72 ? tNorm - 0.72 : tNorm + 0.28;
+      const distBeforeMoonSet = tNorm < 0.04 ? 0.04 - tNorm : 1.04 - tNorm;
+      handoffAtten = THREE.MathUtils.smoothstep(
+        Math.min(distPastMoonRise, distBeforeMoonSet),
+        0.0,
+        0.05,
+      );
+    } else {
+      handoffAtten = Math.min(
+        THREE.MathUtils.smoothstep(tNorm, 0.04, 0.09),
+        1 - THREE.MathUtils.smoothstep(tNorm, 0.67, 0.72),
+      );
+    }
+
+    this.keyLight.color.copy(this.state.keyLightColor);
+    this.keyLight.intensity = baseKeyIntensity * Math.max(0.08, handoffAtten);
+
+    // Semantic phase label & starry-night flag
+    if (tNorm >= 0.10 && tNorm < 0.40) {
+      this.state.phaseName = 'Tropical Day';
+    } else if (tNorm >= 0.40 && tNorm < 0.59) {
+      this.state.phaseName = 'Golden Sunset';
+    } else if (tNorm >= 0.59 && tNorm < 0.75) {
+      this.state.phaseName = 'Misty Dusk';
+    } else {
+      this.state.phaseName = 'Starry Night';
+    }
+    this.state.isStarryNight = this.state.nightFactor >= 0.78;
+  }
+}

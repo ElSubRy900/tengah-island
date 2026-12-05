@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ProceduralTextureLibrary } from './ProceduralTextures';
 
 export type ZoneName =
   | 'Harbor Pier'
@@ -293,7 +294,9 @@ export interface IslandTerrainBuild {
   material: THREE.MeshStandardMaterial;
 }
 
-export function createIslandTerrainMesh(): IslandTerrainBuild {
+export function createIslandTerrainMesh(
+  textures: ProceduralTextureLibrary,
+): IslandTerrainBuild {
   const segments = 160;
   const geometry = new THREE.PlaneGeometry(
     ISLAND_WORLD_SIZE,
@@ -313,6 +316,7 @@ export function createIslandTerrainMesh(): IslandTerrainBuild {
 
   const normAttr = geometry.attributes.normal as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
+  const sandWeights = new Float32Array(posAttr.count);
 
   const submergedSand = new THREE.Color(0x6e5f47);
   const wetSand = new THREE.Color(0xb89c6f);
@@ -329,6 +333,8 @@ export function createIslandTerrainMesh(): IslandTerrainBuild {
     const y = posAttr.getY(i);
     const z = posAttr.getZ(i);
     const ny = normAttr.getY(i);
+
+    let sandWeight = 1 - smoothstep(0.75, 1.45, y);
 
     if (y < -0.15) {
       const t = smoothstep(-2.4, -0.15, y);
@@ -354,12 +360,14 @@ export function createIslandTerrainMesh(): IslandTerrainBuild {
     if (ny < 0.87 && y > 0.8) {
       const rockT = smoothstep(0.87, 0.65, ny);
       tempColor.lerp(cliffRock, rockT * 0.88);
+      sandWeight *= 1 - rockT * 0.88;
     }
 
     // Winding packed dirt trail to Lighthouse Hill
     const pathT = getDirtPathFactor(x, z);
     if (pathT > 0) {
       tempColor.lerp(packedDirt, pathT * 0.86);
+      sandWeight *= 1 - pathT * 0.86;
     }
 
     // Gentle deterministic organic variation
@@ -371,16 +379,97 @@ export function createIslandTerrainMesh(): IslandTerrainBuild {
     colors[i * 3] = THREE.MathUtils.clamp(tempColor.r * microTint, 0, 1);
     colors[i * 3 + 1] = THREE.MathUtils.clamp(tempColor.g * microTint, 0, 1);
     colors[i * 3 + 2] = THREE.MathUtils.clamp(tempColor.b * microTint, 0, 1);
+    sandWeights[i] = THREE.MathUtils.clamp(sandWeight, 0, 1);
   }
 
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute('aSandWeight', new THREE.Float32BufferAttribute(sandWeights, 1));
 
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: false,
-    roughness: 0.92,
+    map: textures.terrainGrass.map,
+    bumpMap: textures.terrainGrass.bumpMap,
+    bumpScale: 0.14,
+    roughnessMap: textures.terrainGrass.roughnessMap,
+    roughness: 1.0,
     metalness: 0.02,
   });
+
+  material.customProgramCacheKey = (): string => 'tengah-terrain-pbr-v1';
+  material.onBeforeCompile = (shader): void => {
+    shader.uniforms.uSandMap = { value: textures.terrainSand.map };
+    shader.uniforms.uSandBumpMap = { value: textures.terrainSand.bumpMap };
+    shader.uniforms.uSandRoughnessMap = { value: textures.terrainSand.roughnessMap };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute float aSandWeight;\nvarying float vSandWeight;',
+      )
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSandWeight = aSandWeight;');
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_pars_fragment>',
+        [
+          '#include <map_pars_fragment>',
+          'uniform sampler2D uSandMap;',
+          'uniform sampler2D uSandBumpMap;',
+          'uniform sampler2D uSandRoughnessMap;',
+          'varying float vSandWeight;',
+        ].join('\n'),
+      )
+      .replace(
+        '#include <map_fragment>',
+        [
+          '#ifdef USE_MAP',
+          '  vec4 grassDiffuse = texture2D( map, vMapUv );',
+          '  vec4 sandDiffuse = texture2D( uSandMap, vMapUv );',
+          '  diffuseColor *= mix( grassDiffuse, sandDiffuse, clamp( vSandWeight, 0.0, 1.0 ) );',
+          '#endif',
+        ].join('\n'),
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        [
+          'float roughnessFactor = roughness;',
+          '#ifdef USE_ROUGHNESSMAP',
+          '  vec4 texelGrassRoughness = texture2D( roughnessMap, vRoughnessMapUv );',
+          '  vec4 texelSandRoughness = texture2D( uSandRoughnessMap, vRoughnessMapUv );',
+          '  roughnessFactor *= mix( texelGrassRoughness.g, texelSandRoughness.g, clamp( vSandWeight, 0.0, 1.0 ) );',
+          '#endif',
+        ].join('\n'),
+      )
+      .replace(
+        '#include <bumpmap_pars_fragment>',
+        [
+          '#ifdef USE_BUMPMAP',
+          '  uniform sampler2D bumpMap;',
+          '  uniform float bumpScale;',
+          '  vec2 dHdxy_fwd() {',
+          '    vec2 dSTdx = dFdx( vBumpMapUv );',
+          '    vec2 dSTdy = dFdy( vBumpMapUv );',
+          '    float sandMix = clamp( vSandWeight, 0.0, 1.0 );',
+          '    float Hll = bumpScale * mix( texture2D( bumpMap, vBumpMapUv ).x, texture2D( uSandBumpMap, vBumpMapUv ).x, sandMix );',
+          '    float dBx = bumpScale * mix( texture2D( bumpMap, vBumpMapUv + dSTdx ).x, texture2D( uSandBumpMap, vBumpMapUv + dSTdx ).x, sandMix ) - Hll;',
+          '    float dBy = bumpScale * mix( texture2D( bumpMap, vBumpMapUv + dSTdy ).x, texture2D( uSandBumpMap, vBumpMapUv + dSTdy ).x, sandMix ) - Hll;',
+          '    return vec2( dBx, dBy );',
+          '  }',
+          '  vec3 perturbNormalArb( vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection ) {',
+          '    vec3 vSigmaX = normalize( dFdx( surf_pos.xyz ) );',
+          '    vec3 vSigmaY = normalize( dFdy( surf_pos.xyz ) );',
+          '    vec3 vN = surf_norm;',
+          '    vec3 R1 = cross( vSigmaY, vN );',
+          '    vec3 R2 = cross( vN, vSigmaX );',
+          '    float fDet = dot( vSigmaX, R1 ) * faceDirection;',
+          '    vec3 vGrad = sign( fDet ) * ( dHdxy.x * R1 + dHdxy.y * R2 );',
+          '    return normalize( abs( fDet ) * surf_norm - vGrad );',
+          '  }',
+          '#endif',
+        ].join('\n'),
+      );
+  };
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'CoastalIslandTerrain';

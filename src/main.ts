@@ -17,13 +17,42 @@ if (!canvasMount || !hudRoot) {
   throw new Error('Failed to mount Tengah Island: missing #canvas-mount or #hud-root element.');
 }
 
-const hud = new HudOverlay(hudRoot);
-const touchControls = new TouchControlsOverlay(hudRoot);
-const inputManager = new InputManager(canvasMount, touchControls);
-
 const islandWorld = new IslandWorld();
 const player = new PlayerController();
 let thirdPersonCamera: ThirdPersonCamera | null = null;
+let engine: Engine | null = null;
+
+const touchControls = new TouchControlsOverlay(hudRoot);
+const inputManager = new InputManager(canvasMount, touchControls);
+
+let wasStarryNight = false;
+let lastTorchVisualState = false;
+
+const syncTorchUi = (enabled: boolean): void => {
+  if (enabled !== lastTorchVisualState) {
+    lastTorchVisualState = enabled;
+    touchControls.setTorchVisualState(enabled);
+  }
+};
+
+const hud = new HudOverlay(hudRoot, {
+  onCycleTime: () => {
+    const nextPreset = islandWorld.cycleTimePreset();
+    hud.setTimePreset(nextPreset);
+    if (nextPreset === 'night' && !player.isTorchEnabled()) {
+      player.setTorchEnabled(true);
+      syncTorchUi(true);
+    }
+  },
+  onToggleFx: () => {
+    if (!engine) {
+      return;
+    }
+    const nextHigh = !engine.isFxHigh();
+    engine.setFxHigh(nextHigh);
+    hud.setFxHigh(nextHigh);
+  },
+});
 
 const frameInput: InputState = {
   moveX: 0,
@@ -32,6 +61,7 @@ const frameInput: InputState = {
   sprint: false,
   jumpQueued: false,
   jumpHeld: false,
+  torchToggleQueued: false,
   lookDeltaX: 0,
   lookDeltaY: 0,
   zoomDelta: 0,
@@ -40,28 +70,45 @@ const frameInput: InputState = {
 const gameWorld: WorldScene = {
   init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
     islandWorld.init(scene);
-    scene.add(player.mesh.root);
+    player.attachToScene(scene);
     thirdPersonCamera = new ThirdPersonCamera(camera, player.position);
+    hud.setTimePreset(islandWorld.getTimePreset());
   },
 
-  onResize(aspect: number): void {
+  onResize(aspect: number, pixelRatio: number): void {
     thirdPersonCamera?.handleResize(aspect);
+    islandWorld.setPixelRatio(pixelRatio);
   },
 
   update(deltaSeconds: number, elapsedSeconds: number): void {
     inputManager.updateAndRead(frameInput);
 
+    const atmBefore = islandWorld.getAtmosphereState();
     const camYaw = thirdPersonCamera ? thirdPersonCamera.yaw : 0;
+    const camPitch = thirdPersonCamera ? thirdPersonCamera.pitch : 0.25;
+    const nightFactor = atmBefore ? atmBefore.nightFactor : 0.08;
+
     player.update(
       deltaSeconds,
       elapsedSeconds,
       frameInput,
       camYaw,
+      camPitch,
+      nightFactor,
       islandWorld.collisionWorld,
     );
 
     thirdPersonCamera?.update(deltaSeconds, player.position, frameInput);
     islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
+
+    const atmAfter = islandWorld.getAtmosphereState();
+    const isStarryNight = atmAfter ? atmAfter.isStarryNight : false;
+    if (isStarryNight && !wasStarryNight && !player.isTorchEnabled()) {
+      player.setTorchEnabled(true);
+    }
+    wasStarryNight = isStarryNight;
+
+    syncTorchUi(player.isTorchEnabled());
     hud.setZone(getZoneName(player.position.x, player.position.z));
   },
 
@@ -72,7 +119,7 @@ const gameWorld: WorldScene = {
   },
 };
 
-const engine = new Engine({
+engine = new Engine({
   container: canvasMount,
   world: gameWorld,
   onFps: (fps) => {
@@ -80,11 +127,12 @@ const engine = new Engine({
   },
 });
 
+hud.setFxHigh(engine.isFxHigh());
 engine.start();
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
-    engine.dispose();
+    engine?.dispose();
     inputManager.dispose();
     touchControls.dispose();
     hud.dispose();
