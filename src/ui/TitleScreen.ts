@@ -80,7 +80,7 @@ export class TitleScreen {
 
     const versionPill = document.createElement('span');
     versionPill.className = 'title-version-pill';
-    versionPill.textContent = 'v0.8.0 • GOLDEN ARCHIPELAGO';
+    versionPill.textContent = 'v0.9.0 • RESCUE MISSION';
 
     const actions = document.createElement('div');
     actions.className = 'title-actions';

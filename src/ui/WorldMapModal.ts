@@ -1,5 +1,7 @@
+import type { QuestMarker } from '../gameplay/MissionSystem';
 import type { WaypointCoords } from '../gameplay/SaveSystem';
 import { LORE_NOTES } from '../gameplay/SurvivalTypes';
+import type { FerryMapPose } from '../world/RescueFerry';
 import {
   BRIDGE_BOUNDS,
   DIRT_TRAIL_POLYLINES,
@@ -23,6 +25,9 @@ export interface WorldMapData {
   discoveredZones: ReadonlySet<ZoneName>;
   readNoteIds: ReadonlySet<string>;
   waypoint: WaypointCoords | null;
+  questMarkers: readonly QuestMarker[];
+  objectiveText: string;
+  ferryPos: FerryMapPose | null;
 }
 
 export interface WorldMapCallbacks {
@@ -166,6 +171,9 @@ export class WorldMapModal {
       discoveredZones: data.discoveredZones,
       readNoteIds: data.readNoteIds,
       waypoint: data.waypoint ? { x: data.waypoint.x, z: data.waypoint.z } : null,
+      questMarkers: data.questMarkers.slice(),
+      objectiveText: data.objectiveText,
+      ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
     };
 
     this.isOpenState = true;
@@ -211,6 +219,9 @@ export class WorldMapModal {
       discoveredZones: data.discoveredZones,
       readNoteIds: data.readNoteIds,
       waypoint: data.waypoint ? { x: data.waypoint.x, z: data.waypoint.z } : null,
+      questMarkers: data.questMarkers.slice(),
+      objectiveText: data.objectiveText,
+      ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
     };
     this.syncHeaderAndFooter();
     this.redraw();
@@ -254,7 +265,10 @@ export class WorldMapModal {
       this.footerStatusEl.textContent = `📍 Waypoint • ${dist}m (${zone})`;
       this.clearPinBtn.hidden = false;
     } else {
-      this.footerStatusEl.textContent = 'Tap anywhere on the map to pin a compass waypoint.';
+      this.footerStatusEl.textContent =
+        this.latestData.objectiveText.length > 0
+          ? `${this.latestData.objectiveText} • Tap map to pin`
+          : 'Tap anywhere on the map to pin a compass waypoint.';
       this.clearPinBtn.hidden = true;
     }
   }
@@ -755,7 +769,107 @@ export class WorldMapModal {
       ctx.restore();
     }
 
-    // 5. Live Directional Player Arrow (▲) rotated to playerYaw
+    // 5. MV Merlion Rescue Ferry (approaching or docked at Harbor Pier)
+    if (data.ferryPos) {
+      const fx = toX(data.ferryPos.x);
+      const fy = toY(data.ferryPos.z);
+
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(-data.ferryPos.yaw);
+
+      // Soft wake glow on water
+      ctx.fillStyle = data.ferryPos.docked
+        ? 'rgba(126, 242, 212, 0.24)'
+        : 'rgba(130, 232, 255, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(-2, 0, 14, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Navy hull + tapered bow pointing +X
+      ctx.fillStyle = '#183254';
+      ctx.strokeStyle = '#ffd584';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-9, -3.5);
+      ctx.lineTo(6, -3.5);
+      ctx.lineTo(10.5, 0);
+      ctx.lineTo(6, 3.5);
+      ctx.lineTo(-9, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Crisp white upper cabin deck
+      ctx.fillStyle = '#fff5e4';
+      ctx.fillRect(-6.5, -2.1, 10.5, 4.2);
+      ctx.restore();
+
+      const shipTag = data.ferryPos.docked ? '🚢 MV Merlion (Docked)' : '🚢 MV Merlion Inbound';
+      ctx.save();
+      ctx.font = '700 9px Inter, system-ui, sans-serif';
+      const sw = ctx.measureText(shipTag).width + 10;
+      const sx = clamp(fx, sw * 0.5 + 6, cssSize - sw * 0.5 - 6);
+      const sy = clamp(fy + 15, 16, cssSize - 14);
+      ctx.fillStyle = 'rgba(12, 22, 36, 0.9)';
+      ctx.strokeStyle = 'rgba(126, 242, 212, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(sx - sw * 0.5, sy - 7, sw, 14, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#c8fff0';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(shipTag, sx, sy + 0.5);
+      ctx.restore();
+    }
+
+    // 6. Active Mission Quest Markers (⚡ / 🎯)
+    for (let i = 0; i < data.questMarkers.length; i += 1) {
+      const q = data.questMarkers[i];
+      const qx = toX(q.x);
+      const qy = toY(q.z);
+      const isBolt = q.icon === '⚡';
+      const qDist = Math.round(Math.hypot(q.x - data.playerX, q.z - data.playerZ));
+
+      ctx.save();
+      const qHalo = ctx.createRadialGradient(qx, qy, 2, qx, qy, 16);
+      qHalo.addColorStop(0, isBolt ? 'rgba(84, 236, 255, 0.8)' : 'rgba(255, 212, 92, 0.8)');
+      qHalo.addColorStop(1, isBolt ? 'rgba(84, 236, 255, 0)' : 'rgba(255, 212, 92, 0)');
+      ctx.fillStyle = qHalo;
+      ctx.beginPath();
+      ctx.arc(qx, qy, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = isBolt ? '#4ceeff' : '#ffd55a';
+      ctx.strokeStyle = '#0e1824';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(qx, qy, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const qTag = `${q.icon} ${q.label} (${qDist}m)`;
+      ctx.font = '700 9.5px Inter, system-ui, sans-serif';
+      const qw = ctx.measureText(qTag).width + 10;
+      const tagX = clamp(qx, qw * 0.5 + 6, cssSize - qw * 0.5 - 6);
+      const tagY = qy > 30 ? qy - 16 : qy + 15;
+      ctx.fillStyle = isBolt ? 'rgba(10, 26, 36, 0.92)' : 'rgba(32, 22, 10, 0.92)';
+      ctx.strokeStyle = isBolt ? 'rgba(84, 236, 255, 0.85)' : 'rgba(255, 212, 96, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(tagX - qw * 0.5, tagY - 7, qw, 14, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isBolt ? '#d4fbff' : '#ffeaa8';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(qTag, tagX, tagY + 0.5);
+      ctx.restore();
+    }
+
+    // 7. Live Directional Player Arrow (▲) rotated to playerYaw
     ctx.save();
     ctx.translate(playerPx, playerPy);
     ctx.rotate(Math.PI - data.playerYaw);

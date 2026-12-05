@@ -4,6 +4,7 @@ export interface InteractPromptInfo {
   id: string;
   text: string;
   isNote: boolean;
+  isMission?: boolean;
 }
 
 export class TouchControlsOverlay {
@@ -170,13 +171,14 @@ export class TouchControlsOverlay {
 
     if (!prompt) {
       this.interactPointerId = null;
-      this.interactButton.classList.remove('is-visible', 'is-note', 'is-pressed');
+      this.interactButton.classList.remove('is-visible', 'is-note', 'is-mission', 'is-pressed');
       this.interactButton.setAttribute('aria-hidden', 'true');
       return;
     }
 
     this.interactButton.textContent = prompt.text;
     this.interactButton.classList.toggle('is-note', prompt.isNote);
+    this.interactButton.classList.toggle('is-mission', prompt.isMission === true);
     this.interactButton.classList.add('is-visible');
     this.interactButton.setAttribute('aria-hidden', 'false');
     this.interactButton.setAttribute('aria-label', prompt.text);

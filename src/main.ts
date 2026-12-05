@@ -3,6 +3,10 @@ import * as THREE from 'three';
 import { SoundSystem } from './audio/SoundSystem';
 import { Engine, type FxMode, type WorldScene } from './core/Engine';
 import {
+  MissionSystem,
+  type MissionInteractCandidate,
+} from './gameplay/MissionSystem';
+import {
   type GameSettingsData,
   loadGameSettings,
   writeGameSettings,
@@ -16,6 +20,7 @@ import {
   CONSUMABLE_META,
   LORE_NOTES,
   type PickupPlacement,
+  TOTAL_SUPPLY_PICKUPS,
 } from './gameplay/SurvivalTypes';
 import { InputManager } from './input/InputManager';
 import type { InputState } from './input/InputState';
@@ -23,12 +28,19 @@ import { PlayerController } from './player/PlayerController';
 import { ThirdPersonCamera } from './player/ThirdPersonCamera';
 import { CompassOverlay } from './ui/CompassOverlay';
 import { HudOverlay } from './ui/HudOverlay';
+import { RescueModal } from './ui/RescueModal';
 import { SurvivalModalOverlay } from './ui/SurvivalModalOverlay';
 import { TitleScreen } from './ui/TitleScreen';
 import { TouchControlsOverlay } from './ui/TouchControlsOverlay';
 import { type WorldMapData, WorldMapModal } from './ui/WorldMapModal';
 import { IslandWorld } from './world/IslandWorld';
-import { PLAYER_SPAWN, getTerrainHeight, getZoneName } from './world/Terrain';
+import type { FerryMapPose } from './world/RescueFerry';
+import {
+  ISLAND_POIS,
+  PLAYER_SPAWN,
+  getTerrainHeight,
+  getZoneName,
+} from './world/Terrain';
 
 type AppMode = 'title' | 'transition' | 'playing';
 
@@ -56,6 +68,7 @@ const islandWorld = new IslandWorld();
 const player = new PlayerController();
 const survivalState = new SurvivalState();
 const scavengeSystem = new ScavengeSystem();
+const missionSystem = new MissionSystem();
 const soundSystem = new SoundSystem();
 
 survivalState.loadFromStorage();
@@ -81,7 +94,10 @@ let lastTorchVisualState = false;
 let lastZoneCheckSeconds = -1;
 let lastElapsedSeconds = 0;
 let nearestInteractable: PickupPlacement | null = null;
+let nearestMissionInteract: MissionInteractCandidate | null = null;
 let lastPromptIdSent: string | null = null;
+let lastPromptTextSent: string | null = null;
+let wasFerryDocked = false;
 
 // Pre-allocated scratch vectors (zero per-frame allocations)
 const titleFocusPos = new THREE.Vector3(0, 4, 0);
@@ -94,10 +110,18 @@ const transitionEndLook = new THREE.Vector3();
 const transitionCurPos = new THREE.Vector3();
 const transitionCurLook = new THREE.Vector3();
 
+const ferryMapPoseScratch: FerryMapPose = {
+  x: 0,
+  z: 0,
+  yaw: 0,
+  docked: false,
+};
+
 const interactPromptScratch = {
   id: '',
   text: '',
   isNote: false,
+  isMission: false,
 };
 
 const survivalUpdateScratch: SurvivalUpdateOptions = {
@@ -118,15 +142,24 @@ const worldMapDataScratch: WorldMapData = {
   discoveredZones: survivalState.discoveredZones,
   readNoteIds: survivalState.readNoteIds,
   waypoint: survivalState.waypoint,
+  questMarkers: missionSystem.getActiveMarkers(),
+  objectiveText: missionSystem.getObjectiveText(false),
+  ferryPos: null,
 };
 
 const populateWorldMapScratch = (): WorldMapData => {
+  const ferryDocked = islandWorld.isRescueFerryDocked();
   worldMapDataScratch.playerX = player.position.x;
   worldMapDataScratch.playerZ = player.position.z;
   worldMapDataScratch.playerYaw = player.getYaw();
   worldMapDataScratch.discoveredZones = survivalState.discoveredZones;
   worldMapDataScratch.readNoteIds = survivalState.readNoteIds;
   worldMapDataScratch.waypoint = survivalState.waypoint;
+  worldMapDataScratch.questMarkers = missionSystem.getActiveMarkers();
+  worldMapDataScratch.objectiveText = missionSystem.getObjectiveText(ferryDocked);
+  worldMapDataScratch.ferryPos = islandWorld.copyRescueFerryMapPose(ferryMapPoseScratch)
+    ? ferryMapPoseScratch
+    : null;
   return worldMapDataScratch;
 };
 
@@ -184,13 +217,24 @@ const persistSettings = (): void => {
 let titleScreen!: TitleScreen;
 let survivalModal!: SurvivalModalOverlay;
 let worldMapModal!: WorldMapModal;
+let rescueModal!: RescueModal;
+
+const syncMissionUi = (): void => {
+  const ferryDocked = islandWorld.isRescueFerryDocked();
+  const objectiveText = missionSystem.getObjectiveText(ferryDocked);
+  const isComplete = missionSystem.isPostGameFreeRoam();
+  hud?.setObjective(objectiveText, isComplete);
+  compass.setQuestMarkers(missionSystem.getActiveMarkers());
+  worldMapModal.refreshIfOpen(populateWorldMapScratch());
+};
 
 const syncGameplayPaused = (): void => {
   const paused =
     appMode === 'title' ||
     titleScreen.isSettingsOpen ||
     survivalModal.isOpen ||
-    worldMapModal.isOpen;
+    worldMapModal.isOpen ||
+    rescueModal.isOpen;
   inputManager?.setGameplayPaused(paused);
 };
 
@@ -198,6 +242,11 @@ const resetRunState = (): void => {
   survivalState.resetProgress();
   islandWorld.setTimePreset('sunset', true);
   islandWorld.setWeatherMode('clear', true);
+  islandWorld.setPowerRestored(false, true);
+  islandWorld.setLighthouseCalibrated(false, true);
+  islandWorld.setWatchtowerTransmitting(false);
+  islandWorld.resetRescueFerry();
+  wasFerryDocked = false;
   wasStarryNight = false;
   player.setTorchEnabled(false);
   syncTorchUi(false);
@@ -214,7 +263,19 @@ const resetRunState = (): void => {
     islandWorld.collisionWorld,
   );
 
+  nearestInteractable = null;
+  nearestMissionInteract = null;
+  lastPromptIdSent = null;
+  lastPromptTextSent = null;
+  touchControls.setInteractPrompt(null);
+
   scavengeSystem.syncCollectedIds(survivalState.collectedIds);
+  missionSystem.syncFromState(
+    survivalState.missionStage,
+    survivalState.collectedFuseIds,
+    survivalState.rescueCompleted,
+  );
+  rescueModal.close();
   hud?.setDiscoveredZones(survivalState.discoveredZones);
   hud?.setTimePreset('sunset');
   hud?.setWeatherMode('clear');
@@ -223,6 +284,7 @@ const resetRunState = (): void => {
   syncWaypointUi();
   syncBagHud();
   syncHudSurvivalBars(true);
+  syncMissionUi();
 };
 
 const enterGameplay = (isNewVoyage: boolean): void => {
@@ -262,6 +324,7 @@ const enterGameplay = (isNewVoyage: boolean): void => {
   touchControls.setVisible(true);
   hud?.startControlsHint();
   syncWaypointUi();
+  syncMissionUi();
   syncGameplayPaused();
 };
 
@@ -269,9 +332,12 @@ const returnToTitleScreen = (): void => {
   flushSaveNow();
   survivalModal.closeAll();
   worldMapModal.close();
+  rescueModal.close();
   titleScreen.closeSettings();
   nearestInteractable = null;
+  nearestMissionInteract = null;
   lastPromptIdSent = null;
+  lastPromptTextSent = null;
   touchControls.setInteractPrompt(null);
 
   appMode = 'title';
@@ -368,12 +434,38 @@ titleScreen = new TitleScreen(hudRoot, {
   },
 });
 
+rescueModal = new RescueModal(hudRoot, {
+  onContinueFreeRoam: () => {
+    rescueModal.close();
+    survivalState.markRescueCompleted();
+    missionSystem.syncFromState(
+      survivalState.missionStage,
+      survivalState.collectedFuseIds,
+      survivalState.rescueCompleted,
+    );
+    syncMissionUi();
+    syncGameplayPaused();
+    survivalModal.showToast(
+      '🛳️ Free-Roam Mode Active — Enjoy powered Tengah Island!',
+      { celebration: true, durationMs: 3600 },
+    );
+  },
+  onNewVoyage: () => {
+    rescueModal.close();
+    enterGameplay(true);
+  },
+  onPauseChange: () => {
+    syncGameplayPaused();
+  },
+});
+
 inputManager = new InputManager(canvasMount, touchControls, {
   onToggleBackpack: () => {
     if (appMode === 'title') {
       return;
     }
     worldMapModal.close();
+    rescueModal.close();
     titleScreen.closeSettings();
     survivalModal.toggleBackpack(survivalState);
     syncGameplayPaused();
@@ -383,6 +475,7 @@ inputManager = new InputManager(canvasMount, touchControls, {
       return;
     }
     survivalModal.closeAll();
+    rescueModal.close();
     titleScreen.closeSettings();
     worldMapModal.toggle(populateWorldMapScratch());
     syncGameplayPaused();
@@ -394,6 +487,10 @@ inputManager = new InputManager(canvasMount, touchControls, {
       return;
     }
     if (appMode === 'title') {
+      return;
+    }
+    if (rescueModal.close()) {
+      syncGameplayPaused();
       return;
     }
     if (worldMapModal.close()) {
@@ -440,6 +537,7 @@ hud = new HudOverlay(hudRoot, {
       return;
     }
     worldMapModal.close();
+    rescueModal.close();
     titleScreen.closeSettings();
     survivalModal.openBackpack(survivalState);
     syncGameplayPaused();
@@ -449,6 +547,7 @@ hud = new HudOverlay(hudRoot, {
       return;
     }
     survivalModal.closeAll();
+    rescueModal.close();
     titleScreen.closeSettings();
     worldMapModal.open(populateWorldMapScratch());
     syncGameplayPaused();
@@ -456,6 +555,7 @@ hud = new HudOverlay(hudRoot, {
   onOpenSettings: () => {
     survivalModal.closeAll();
     worldMapModal.close();
+    rescueModal.close();
     titleScreen.openSettings(gameSettings, appMode !== 'title');
     syncGameplayPaused();
   },
@@ -536,6 +636,27 @@ const gameWorld: WorldScene = {
 
     scavengeSystem.init(scene, survivalState.collectedIds);
 
+    const textures = islandWorld.getTextures();
+    if (textures) {
+      missionSystem.init(scene, islandWorld.collisionWorld, textures);
+    }
+    const savedStage = survivalState.missionStage;
+    missionSystem.syncFromState(
+      savedStage,
+      survivalState.collectedFuseIds,
+      survivalState.rescueCompleted,
+    );
+    islandWorld.setPowerRestored(savedStage >= 3, true);
+    islandWorld.setLighthouseCalibrated(savedStage >= 4, true);
+    islandWorld.setWatchtowerTransmitting(savedStage >= 5);
+    if (savedStage >= 5) {
+      islandWorld.setRescueFerryDockedInstant();
+      wasFerryDocked = true;
+    } else {
+      islandWorld.resetRescueFerry();
+      wasFerryDocked = false;
+    }
+
     thirdPersonCamera = new ThirdPersonCamera(camera, player.position);
     thirdPersonCamera.setLookSensitivity(gameSettings.lookSensitivity);
     thirdPersonCamera.snapToTarget(
@@ -555,6 +676,7 @@ const gameWorld: WorldScene = {
     hud?.setTimePreset(islandWorld.getTimePreset());
     hud?.setWeatherMode(islandWorld.getWeatherMode());
     hud?.setZone(getZoneName(player.position.x, player.position.z));
+    syncMissionUi();
   },
 
   onResize(aspect: number, pixelRatio: number): void {
@@ -613,6 +735,12 @@ const gameWorld: WorldScene = {
 
         islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
         scavengeSystem.update(elapsedSeconds, player.position);
+        missionSystem.update(
+          deltaSeconds,
+          elapsedSeconds,
+          player.position,
+          islandWorld.isRescueFerryDocked(),
+        );
 
         if (t >= 1) {
           appMode = 'playing';
@@ -626,34 +754,157 @@ const gameWorld: WorldScene = {
     thirdPersonCamera?.applyLookInput(frameInput);
 
     const anyModalOpen =
-      survivalModal.isOpen || worldMapModal.isOpen || titleScreen.isSettingsOpen;
+      survivalModal.isOpen ||
+      worldMapModal.isOpen ||
+      titleScreen.isSettingsOpen ||
+      rescueModal.isOpen;
 
-    if (frameInput.interactQueued && !anyModalOpen && nearestInteractable !== null) {
-      const target = nearestInteractable;
-      const result = survivalState.collectPickup(target);
-      scavengeSystem.markCollected(target.id);
-
-      if (result.loreNote) {
-        soundSystem.playNoteChime();
-        syncBagHud();
-        const readCount = survivalState.getReadNoteCount();
-        survivalModal.openLoreNote(result.loreNote, readCount);
-        if (result.isNew && readCount === LORE_NOTES.length) {
-          survivalModal.showToast(
-            '📡 ALL 6 ISLAND LOGS RECOVERED — MYSTERY SOLVED!',
-            { celebration: true, durationMs: 4800 },
-          );
+    if (frameInput.interactQueued && !anyModalOpen) {
+      if (nearestMissionInteract !== null) {
+        const missionTarget = nearestMissionInteract;
+        switch (missionTarget.action) {
+          case 'collect_fuse': {
+            if (missionTarget.fuseId) {
+              const fuseResult = survivalState.collectRelayFuse(missionTarget.fuseId);
+              if (fuseResult.isNew) {
+                soundSystem.playFusePickupChime(fuseResult.totalCollected);
+                missionSystem.syncFromState(
+                  survivalState.missionStage,
+                  survivalState.collectedFuseIds,
+                  survivalState.rescueCompleted,
+                );
+                syncMissionUi();
+                if (fuseResult.stageAdvanced) {
+                  survivalModal.showToast(
+                    '⚡ ALL 3 RELAY FUSES COLLECTED — HEAD TO TOWN SUBSTATION!',
+                    { celebration: true, durationMs: 4200 },
+                  );
+                } else {
+                  survivalModal.showToast(
+                    `⚡ Relay Fuse Collected (${fuseResult.totalCollected}/3)`,
+                  );
+                }
+              }
+            }
+            break;
+          }
+          case 'restore_power': {
+            if (survivalState.advanceMissionStage(3)) {
+              soundSystem.playSubstationPowerUp();
+              islandWorld.setPowerRestored(true, false);
+              missionSystem.syncFromState(
+                survivalState.missionStage,
+                survivalState.collectedFuseIds,
+                survivalState.rescueCompleted,
+              );
+              syncMissionUi();
+              survivalModal.showToast(
+                '⚡ TOWN SUBSTATION ONLINE — POWER RESTORED TO TENGAH TOWN!',
+                { celebration: true, durationMs: 4500 },
+              );
+            }
+            break;
+          }
+          case 'calibrate_lighthouse': {
+            if (survivalState.advanceMissionStage(4)) {
+              soundSystem.playLighthouseCalibrate();
+              islandWorld.setLighthouseCalibrated(true, false);
+              missionSystem.syncFromState(
+                survivalState.missionStage,
+                survivalState.collectedFuseIds,
+                survivalState.rescueCompleted,
+              );
+              syncMissionUi();
+              survivalModal.showToast(
+                '🗼 LIGHTHOUSE OPTICAL RELAY LOCKED — HEAD TO RADIO WATCHTOWER!',
+                { celebration: true, durationMs: 4500 },
+              );
+            }
+            break;
+          }
+          case 'transmit_rescue': {
+            if (survivalState.advanceMissionStage(5)) {
+              soundSystem.playWatchtowerRescueTransmit();
+              islandWorld.setWatchtowerTransmitting(true);
+              islandWorld.triggerRescueFerryArrival();
+              missionSystem.syncFromState(
+                survivalState.missionStage,
+                survivalState.collectedFuseIds,
+                survivalState.rescueCompleted,
+              );
+              syncMissionUi();
+              survivalModal.showToast(
+                '📡 ALL-CLEAR TRANSMITTED — MV MERLION APPROACHING HARBOR PIER!',
+                { celebration: true, durationMs: 5000 },
+              );
+            }
+            break;
+          }
+          case 'board_ferry': {
+            soundSystem.playRescueCompleteFanfare();
+            survivalState.markRescueCompleted();
+            missionSystem.syncFromState(
+              survivalState.missionStage,
+              survivalState.collectedFuseIds,
+              survivalState.rescueCompleted,
+            );
+            syncMissionUi();
+            rescueModal.open({
+              zonesDiscovered: survivalState.getDiscoveredNamedZoneCount(),
+              zonesTotal: ISLAND_POIS.length,
+              notesRead: survivalState.getReadNoteCount(),
+              notesTotal: LORE_NOTES.length,
+              suppliesScavenged: survivalState.getScavengedSupplyCount(),
+              suppliesTotal: TOTAL_SUPPLY_PICKUPS,
+            });
+            syncGameplayPaused();
+            break;
+          }
+          case 'inspect_locked': {
+            soundSystem.playLockedBuzz();
+            survivalModal.showToast(
+              missionTarget.lockedMessage ??
+                '⚡ Terminal offline — follow the active mission objective.',
+              { durationMs: 3000 },
+            );
+            break;
+          }
         }
-      } else if (target.kind !== 'lore') {
-        const meta = CONSUMABLE_META[target.kind];
-        soundSystem.playPickupChime();
-        syncBagHud();
-        survivalModal.showToast(`${meta.icon} +1 ${meta.name}`);
-      }
 
-      nearestInteractable = null;
-      lastPromptIdSent = null;
-      touchControls.setInteractPrompt(null);
+        if (missionTarget.action !== 'inspect_locked') {
+          nearestMissionInteract = null;
+          lastPromptIdSent = null;
+          lastPromptTextSent = null;
+          touchControls.setInteractPrompt(null);
+        }
+      } else if (nearestInteractable !== null) {
+        const target = nearestInteractable;
+        const result = survivalState.collectPickup(target);
+        scavengeSystem.markCollected(target.id);
+
+        if (result.loreNote) {
+          soundSystem.playNoteChime();
+          syncBagHud();
+          const readCount = survivalState.getReadNoteCount();
+          survivalModal.openLoreNote(result.loreNote, readCount);
+          if (result.isNew && readCount === LORE_NOTES.length) {
+            survivalModal.showToast(
+              '📡 ALL 6 ISLAND LOGS RECOVERED — MYSTERY SOLVED!',
+              { celebration: true, durationMs: 4800 },
+            );
+          }
+        } else if (target.kind !== 'lore') {
+          const meta = CONSUMABLE_META[target.kind];
+          soundSystem.playPickupChime();
+          syncBagHud();
+          survivalModal.showToast(`${meta.icon} +1 ${meta.name}`);
+        }
+
+        nearestInteractable = null;
+        lastPromptIdSent = null;
+        lastPromptTextSent = null;
+        touchControls.setInteractPrompt(null);
+      }
     }
 
     const atmBefore = islandWorld.getAtmosphereState();
@@ -699,14 +950,69 @@ const gameWorld: WorldScene = {
     );
     islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
 
-    const nearby = scavengeSystem.update(elapsedSeconds, player.position);
-    nearestInteractable = anyModalOpen ? null : nearby;
-    const nextPromptId = nearestInteractable ? nearestInteractable.id : null;
-    if (nextPromptId !== lastPromptIdSent) {
+    const ferryDocked = islandWorld.isRescueFerryDocked();
+    if (ferryDocked && !wasFerryDocked) {
+      wasFerryDocked = true;
+      lastPromptIdSent = null;
+      lastPromptTextSent = null;
+      soundSystem.playDistantShipHorn();
+      syncMissionUi();
+      survivalModal.showToast(
+        '🛳️ MV MERLION DOCKED AT HARBOR PIER — READY TO BOARD!',
+        { celebration: true, durationMs: 5000 },
+      );
+    }
+
+    const nearbyScavenge = scavengeSystem.update(elapsedSeconds, player.position);
+    const nearbyMission = missionSystem.update(
+      deltaSeconds,
+      elapsedSeconds,
+      player.position,
+      ferryDocked,
+    );
+
+    if (anyModalOpen) {
+      nearestMissionInteract = null;
+      nearestInteractable = null;
+    } else if (nearbyMission !== null) {
+      if (nearbyMission.action === 'inspect_locked' && nearbyScavenge !== null) {
+        nearestMissionInteract = null;
+        nearestInteractable = nearbyScavenge;
+      } else {
+        nearestMissionInteract = nearbyMission;
+        nearestInteractable = null;
+      }
+    } else {
+      nearestMissionInteract = null;
+      nearestInteractable = nearbyScavenge;
+    }
+
+    const nextPromptId = nearestMissionInteract
+      ? nearestMissionInteract.id
+      : nearestInteractable
+        ? nearestInteractable.id
+        : null;
+    const nextPromptText = nearestMissionInteract
+      ? nearestMissionInteract.promptText
+      : nearestInteractable
+        ? nearestInteractable.label
+        : null;
+
+    if (nextPromptId !== lastPromptIdSent || nextPromptText !== lastPromptTextSent) {
       lastPromptIdSent = nextPromptId;
-      if (nearestInteractable) {
+      lastPromptTextSent = nextPromptText;
+      if (nearestMissionInteract) {
+        interactPromptScratch.id = nearestMissionInteract.id;
+        interactPromptScratch.isNote = false;
+        interactPromptScratch.isMission =
+          nearestMissionInteract.isObjective ||
+          nearestMissionInteract.action === 'board_ferry';
+        interactPromptScratch.text = nearestMissionInteract.promptText;
+        touchControls.setInteractPrompt(interactPromptScratch);
+      } else if (nearestInteractable) {
         interactPromptScratch.id = nearestInteractable.id;
         interactPromptScratch.isNote = nearestInteractable.kind === 'lore';
+        interactPromptScratch.isMission = false;
         interactPromptScratch.text = interactPromptScratch.isNote
           ? `📖 READ: ${nearestInteractable.label}`
           : `✋ PICK UP: ${nearestInteractable.label}`;
@@ -773,6 +1079,7 @@ const gameWorld: WorldScene = {
   dispose(): void {
     player.dispose();
     scavengeSystem.dispose();
+    missionSystem.dispose();
     islandWorld.dispose();
     thirdPersonCamera = null;
     activeCamera = null;
@@ -817,6 +1124,7 @@ if (import.meta.hot) {
     soundSystem.dispose();
     inputManager?.dispose();
     titleScreen.dispose();
+    rescueModal.dispose();
     worldMapModal.dispose();
     survivalModal.dispose();
     compass.dispose();

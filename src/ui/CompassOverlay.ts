@@ -1,3 +1,4 @@
+import type { QuestMarker } from '../gameplay/MissionSystem';
 import type { WaypointCoords } from '../gameplay/SaveSystem';
 import {
   ISLAND_POIS,
@@ -9,6 +10,8 @@ const TWO_PI = Math.PI * 2;
 const COMPASS_HALF_FOV_RAD = (65 * Math.PI) / 180;
 const POI_MIN_SPACING_PX = 52;
 const WAYPOINT_SPACING_PX = 60;
+const QUEST_SPACING_PX = 56;
+const MAX_QUEST_MARKERS = 3;
 
 interface CardinalMarker {
   angleRad: number;
@@ -38,6 +41,21 @@ interface PoiMarkerState {
   currentPx: number;
   currentAbsNorm: number;
   accepted: boolean;
+}
+
+interface QuestMarkerSlot {
+  active: boolean;
+  x: number;
+  z: number;
+  icon: string;
+  el: HTMLDivElement;
+  textEl: HTMLSpanElement;
+  lastX: number;
+  lastText: string;
+  visible: boolean;
+  currentDist: number;
+  currentNorm: number;
+  currentPx: number;
 }
 
 function wrapAngleRad(angle: number): number {
@@ -78,6 +96,8 @@ export class CompassOverlay {
   private readonly waypointScratch: WaypointCoords = { x: 0, z: 0 };
   private lastWaypointX = Number.NaN;
   private lastWaypointText = '';
+
+  private readonly questSlots: QuestMarkerSlot[] = [];
 
   private readonly cardinals: CardinalMarker[] = [];
   private readonly ticks: MinorTickMarker[] = [];
@@ -200,6 +220,34 @@ export class CompassOverlay {
     this.waypointEl.append(this.waypointTextEl);
     this.poiRow.append(this.waypointEl);
 
+    // Fixed 3-slot pool of active mission quest markers (⚡ / 🎯)
+    for (let i = 0; i < MAX_QUEST_MARKERS; i += 1) {
+      const qEl = document.createElement('div');
+      qEl.className = 'hud-compass-quest';
+      qEl.style.display = 'none';
+
+      const qText = document.createElement('span');
+      qText.className = 'hud-compass-quest-text';
+      qText.textContent = '⚡ --m';
+      qEl.append(qText);
+      this.poiRow.append(qEl);
+
+      this.questSlots.push({
+        active: false,
+        x: 0,
+        z: 0,
+        icon: '⚡',
+        el: qEl,
+        textEl: qText,
+        lastX: Number.NaN,
+        lastText: '',
+        visible: false,
+        currentDist: 0,
+        currentNorm: 0,
+        currentPx: 0,
+      });
+    }
+
     this.trackElement.append(this.cardinalRow, this.poiRow);
     this.container.append(caret, this.trackElement);
     root.append(this.container);
@@ -238,6 +286,32 @@ export class CompassOverlay {
     this.waypointScratch.x = waypoint.x;
     this.waypointScratch.z = waypoint.z;
     this.waypointEl.style.display = 'inline-flex';
+    this.lastYawApplied = Number.NaN;
+  }
+
+  public setQuestMarkers(markers: readonly QuestMarker[]): void {
+    const count = Math.min(MAX_QUEST_MARKERS, markers.length);
+    for (let i = 0; i < MAX_QUEST_MARKERS; i += 1) {
+      const slot = this.questSlots[i];
+      if (i < count) {
+        const m = markers[i];
+        slot.active = true;
+        slot.x = m.x;
+        slot.z = m.z;
+        slot.icon = m.icon;
+        slot.lastX = Number.NaN;
+        slot.lastText = '';
+        slot.visible = false;
+        slot.el.style.display = 'none';
+        slot.el.classList.toggle('is-target', m.icon === '🎯');
+      } else {
+        slot.active = false;
+        slot.visible = false;
+        slot.lastX = Number.NaN;
+        slot.lastText = '';
+        slot.el.style.display = 'none';
+      }
+    }
     this.lastYawApplied = Number.NaN;
   }
 
@@ -383,6 +457,81 @@ export class CompassOverlay {
       this.acceptedPxScratch.push(wPx);
     }
 
+    // Pass 0.5: Active Mission Quest Markers (nearest always edge-clamped; extras shown when in-FOV without overlap)
+    let nearestQuestIdx = -1;
+    let nearestQuestDist = Infinity;
+    for (let i = 0; i < this.questSlots.length; i += 1) {
+      const q = this.questSlots[i];
+      if (!q.active) {
+        continue;
+      }
+      const qdx = q.x - playerX;
+      const qdz = q.z - playerZ;
+      const qDist = Math.hypot(qdx, qdz);
+      const qBearing = Math.atan2(qdx, -qdz);
+      const qDelta = wrapAngleRad(qBearing - cameraBearing);
+      const qNorm = qDelta / COMPASS_HALF_FOV_RAD;
+      q.currentDist = qDist;
+      q.currentNorm = qNorm;
+      q.currentPx = Math.round(Math.max(-0.92, Math.min(0.92, qNorm)) * halfW * 2) * 0.5;
+      if (qDist < nearestQuestDist) {
+        nearestQuestDist = qDist;
+        nearestQuestIdx = i;
+      }
+    }
+
+    for (let i = 0; i < this.questSlots.length; i += 1) {
+      const q = this.questSlots[i];
+      if (!q.active) {
+        continue;
+      }
+      const isNearest = i === nearestQuestIdx;
+      const inFov = Math.abs(q.currentNorm) <= 1.0;
+      let show = isNearest || inFov;
+      if (show && !isNearest) {
+        for (let j = 0; j < this.acceptedPxScratch.length; j += 1) {
+          if (Math.abs(q.currentPx - this.acceptedPxScratch[j]) < QUEST_SPACING_PX) {
+            show = false;
+            break;
+          }
+        }
+      }
+
+      if (!show) {
+        if (q.visible) {
+          q.el.style.display = 'none';
+          q.visible = false;
+        }
+        continue;
+      }
+
+      if (!q.visible) {
+        q.el.style.display = 'inline-flex';
+        q.visible = true;
+      }
+
+      if (q.currentPx !== q.lastX) {
+        q.lastX = q.currentPx;
+        q.el.style.transform = `translate3d(calc(-50% + ${q.currentPx.toFixed(1)}px), 0, 0)`;
+      }
+
+      if (updateDistText || q.lastText.length === 0) {
+        const distRounded = Math.round(q.currentDist);
+        let label = `${q.icon} ${distRounded}m`;
+        if (q.currentNorm < -0.96) {
+          label = `◀ ${q.icon} ${distRounded}m`;
+        } else if (q.currentNorm > 0.96) {
+          label = `${q.icon} ${distRounded}m ▶`;
+        }
+        if (label !== q.lastText) {
+          q.lastText = label;
+          q.textEl.textContent = label;
+        }
+      }
+
+      this.acceptedPxScratch.push(q.currentPx);
+    }
+
     // Pass 1: Collect in-FOV Zone POIs (zero allocations)
     for (let i = 0; i < this.pois.length; i += 1) {
       const p = this.pois[i];
@@ -420,7 +569,7 @@ export class CompassOverlay {
       this.visiblePoiScratch[j + 1] = key;
     }
 
-    // Pass 3: Horizontal collision filter (waypoint + nearest POIs win)
+    // Pass 3: Horizontal collision filter (waypoint + quests + nearest POIs win)
     for (let i = 0; i < this.visiblePoiScratch.length; i += 1) {
       const p = this.visiblePoiScratch[i];
       let overlaps = false;
@@ -482,6 +631,7 @@ export class CompassOverlay {
     this.cardinals.length = 0;
     this.ticks.length = 0;
     this.pois.length = 0;
+    this.questSlots.length = 0;
     this.visiblePoiScratch.length = 0;
     this.acceptedPxScratch.length = 0;
     this.lastCompassUpdateSec = -1;

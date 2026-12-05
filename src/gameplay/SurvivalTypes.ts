@@ -173,6 +173,12 @@ const LORE_BY_ID = new Map<string, LoreNoteDef>(
   LORE_NOTES.map((note) => [note.id, note]),
 );
 
+export const TOTAL_SUPPLY_PICKUPS = 18;
+
+export function isLorePickupId(id: string): boolean {
+  return LORE_BY_ID.has(id);
+}
+
 export function getLoreNoteById(id: string | undefined): LoreNoteDef | undefined {
   if (!id) {
     return undefined;

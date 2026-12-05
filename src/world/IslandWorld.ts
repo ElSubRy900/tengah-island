@@ -9,6 +9,7 @@ import { CollisionWorld } from './CollisionWorld';
 import { FoliageSystem } from './FoliageSystem';
 import { OceanSurface } from './Ocean';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
+import { type FerryMapPose, RescueFerry } from './RescueFerry';
 import {
   BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
@@ -86,11 +87,22 @@ export class IslandWorld {
   private particles: AmbientParticles | null = null;
   private weather: WeatherSystem | null = null;
   private wildlife: WildlifeSystem | null = null;
+  private rescueFerry: RescueFerry | null = null;
 
   private beaconPivot: THREE.Group | null = null;
   private beaconLight: THREE.PointLight | null = null;
   private beaconCoreMaterial: THREE.MeshStandardMaterial | null = null;
   private beaconBeamMaterial: THREE.MeshBasicMaterial | null = null;
+  private beaconCoreBeamMat: THREE.MeshBasicMaterial | null = null;
+  private readonly beaconCoreBeams: THREE.Mesh[] = [];
+  private beaconCoronaSprite: THREE.Sprite | null = null;
+  private beaconCoronaMat: THREE.SpriteMaterial | null = null;
+  private readonly beaconBaseCoreColor = new THREE.Color(0xffb84d);
+  private readonly beaconUpgradedCoreColor = new THREE.Color(0xfff3c8);
+  private readonly beaconBaseBeamColor = new THREE.Color(0xffd584);
+  private readonly beaconUpgradedBeamColor = new THREE.Color(0xfff4cf);
+  private lighthouseCalibratedTarget = 0;
+  private lighthouseCalibratedLevel = 0;
 
   private readonly seabirds: SeabirdRig[] = [];
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
@@ -99,6 +111,8 @@ export class IslandWorld {
 
   public init(scene: THREE.Scene): void {
     this.collisionWorld.clear();
+    this.lighthouseCalibratedTarget = 0;
+    this.lighthouseCalibratedLevel = 0;
 
     this.rootGroup = new THREE.Group();
     this.rootGroup.name = 'TengahOpenWorld';
@@ -127,7 +141,7 @@ export class IslandWorld {
     this.rootGroup.add(terrainBuild.group);
 
     this.townProps = new TownProps(this.collisionWorld, this.textures);
-    this.townProps.updateNightLighting(atmState.lampFactor, atmState.windowFactor, 0);
+    this.townProps.updateNightLighting(atmState.lampFactor, atmState.windowFactor, 0, 0, 0);
     this.rootGroup.add(this.townProps.group);
 
     this.landmarks = new ZoneLandmarks(this.collisionWorld, this.textures);
@@ -162,9 +176,51 @@ export class IslandWorld {
     this.wildlife = new WildlifeSystem();
     this.rootGroup.add(this.wildlife.group);
 
+    this.rescueFerry = new RescueFerry(this.textures);
+    this.rootGroup.add(this.rescueFerry.group);
+
     this.buildLighthouse(this.rootGroup, this.textures);
     this.buildShorelineBoulders(this.rootGroup, this.textures);
     this.buildSeabirds(this.rootGroup);
+  }
+
+  public getTextures(): ProceduralTextureLibrary | null {
+    return this.textures;
+  }
+
+  public setPowerRestored(restored: boolean, instant = false): void {
+    this.townProps?.setPowerRestored(restored, instant);
+  }
+
+  public setLighthouseCalibrated(calibrated: boolean, instant = false): void {
+    this.lighthouseCalibratedTarget = calibrated ? 1 : 0;
+    if (instant) {
+      this.lighthouseCalibratedLevel = this.lighthouseCalibratedTarget;
+    }
+  }
+
+  public setWatchtowerTransmitting(active: boolean): void {
+    this.landmarks?.setWatchtowerTransmitting(active);
+  }
+
+  public triggerRescueFerryArrival(): void {
+    this.rescueFerry?.triggerArrival();
+  }
+
+  public setRescueFerryDockedInstant(): void {
+    this.rescueFerry?.setDockedInstant();
+  }
+
+  public resetRescueFerry(): void {
+    this.rescueFerry?.reset();
+  }
+
+  public isRescueFerryDocked(): boolean {
+    return this.rescueFerry ? this.rescueFerry.isDocked() : false;
+  }
+
+  public copyRescueFerryMapPose(out: FerryMapPose): boolean {
+    return this.rescueFerry ? this.rescueFerry.copyMapPose(out) : false;
   }
 
   public cycleTimePreset(): TimePreset {
@@ -195,6 +251,7 @@ export class IslandWorld {
         atm.windowFactor,
         0,
         wState ? wState.wetness : 0,
+        0,
       );
       this.landmarks?.update(0, atm);
       this.weather?.syncRainTint(atm);
@@ -231,6 +288,7 @@ export class IslandWorld {
         atm.windowFactor,
         0,
         wState.wetness,
+        0,
       );
       this.landmarks?.update(0, atm);
       this.weather.syncRainTint(atm);
@@ -258,6 +316,15 @@ export class IslandWorld {
     elapsedSeconds: number,
     focusPos?: THREE.Vector3,
   ): void {
+    const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
+    this.lighthouseCalibratedLevel = THREE.MathUtils.damp(
+      this.lighthouseCalibratedLevel,
+      this.lighthouseCalibratedTarget,
+      2.2,
+      dt,
+    );
+    const cal = this.lighthouseCalibratedLevel;
+
     this.weather?.update(deltaSeconds, elapsedSeconds, focusPos);
     const weatherState = this.weather ? this.weather.state : null;
     const wetness = weatherState ? weatherState.wetness : 0;
@@ -278,9 +345,11 @@ export class IslandWorld {
         atm.windowFactor,
         elapsedSeconds,
         wetness,
+        deltaSeconds,
       );
       this.landmarks?.update(elapsedSeconds, atm);
       this.weather?.syncRainTint(atm);
+      this.rescueFerry?.update(deltaSeconds, elapsedSeconds, atm);
 
       if (this.particles) {
         const showParticles = rainIntensity < 0.25;
@@ -293,18 +362,46 @@ export class IslandWorld {
       const beaconPulse = 0.88 + 0.12 * Math.sin(elapsedSeconds * 2.4);
       const lhFactor = atm.lighthouseFactor;
       if (this.beaconLight) {
-        this.beaconLight.intensity = THREE.MathUtils.lerp(2.2, 15.5, lhFactor) * beaconPulse;
+        this.beaconLight.intensity =
+          THREE.MathUtils.lerp(2.2, 15.5, lhFactor) * beaconPulse * (1 + 0.55 * cal);
       }
       if (this.beaconCoreMaterial) {
+        this.beaconCoreMaterial.emissive
+          .copy(this.beaconBaseCoreColor)
+          .lerp(this.beaconUpgradedCoreColor, cal);
         this.beaconCoreMaterial.emissiveIntensity =
-          THREE.MathUtils.lerp(1.2, 4.4, lhFactor) * beaconPulse;
+          THREE.MathUtils.lerp(1.2, 4.4, lhFactor) * beaconPulse * (1 + 0.75 * cal);
       }
       if (this.beaconBeamMaterial) {
+        this.beaconBeamMaterial.color
+          .copy(this.beaconBaseBeamColor)
+          .lerp(this.beaconUpgradedBeamColor, cal);
+        const baseBeamOp = THREE.MathUtils.lerp(0.02, 0.25, lhFactor);
+        const calBeamOp = THREE.MathUtils.lerp(0.14, 0.36, lhFactor);
         this.beaconBeamMaterial.opacity =
-          THREE.MathUtils.lerp(0.02, 0.25, lhFactor) * beaconPulse;
+          THREE.MathUtils.lerp(baseBeamOp, calBeamOp, cal) * beaconPulse;
+      }
+
+      const showUpgradedOptical = cal > 0.01;
+      if (this.beaconCoreBeamMat) {
+        this.beaconCoreBeamMat.opacity =
+          cal * THREE.MathUtils.lerp(0.18, 0.42, lhFactor) * beaconPulse;
+      }
+      for (let i = 0; i < this.beaconCoreBeams.length; i += 1) {
+        this.beaconCoreBeams[i].visible = showUpgradedOptical;
+      }
+      if (this.beaconCoronaSprite && this.beaconCoronaMat) {
+        this.beaconCoronaSprite.visible = showUpgradedOptical;
+        if (showUpgradedOptical) {
+          this.beaconCoronaMat.opacity =
+            cal * THREE.MathUtils.lerp(0.45, 0.92, lhFactor) * beaconPulse;
+          const cScale = (4.2 + cal * 2.4) * (0.94 + 0.06 * beaconPulse);
+          this.beaconCoronaSprite.scale.set(cScale, cScale, 1);
+        }
       }
     } else {
       this.landmarks?.update(elapsedSeconds, null);
+      this.rescueFerry?.update(deltaSeconds, elapsedSeconds, null);
     }
 
     this.ocean?.update(elapsedSeconds);
@@ -314,7 +411,8 @@ export class IslandWorld {
     this.wildlife?.update(deltaSeconds, elapsedSeconds, focusPos, rainIntensity);
 
     if (this.beaconPivot) {
-      this.beaconPivot.rotation.y += deltaSeconds * 0.85;
+      this.beaconPivot.rotation.y += deltaSeconds * (0.85 + 0.37 * cal);
+      this.beaconPivot.scale.set(1 + 0.32 * cal, 1 + 0.32 * cal, 1 + 0.55 * cal);
     }
 
     for (let i = 0; i < this.seabirds.length; i += 1) {
@@ -342,6 +440,9 @@ export class IslandWorld {
 
     this.wildlife?.dispose();
     this.wildlife = null;
+
+    this.rescueFerry?.dispose();
+    this.rescueFerry = null;
 
     this.ocean?.dispose();
     this.ocean = null;
@@ -378,6 +479,7 @@ export class IslandWorld {
     this.geometriesToDispose.length = 0;
     this.materialsToDispose.length = 0;
     this.seabirds.length = 0;
+    this.beaconCoreBeams.length = 0;
     this.collisionWorld.clear();
 
     if (this.rootGroup) {
@@ -389,6 +491,9 @@ export class IslandWorld {
     this.beaconLight = null;
     this.beaconCoreMaterial = null;
     this.beaconBeamMaterial = null;
+    this.beaconCoreBeamMat = null;
+    this.beaconCoronaSprite = null;
+    this.beaconCoronaMat = null;
   }
 
   private trackGeometry<T extends THREE.BufferGeometry>(geometry: T): T {
@@ -594,6 +699,56 @@ export class IslandWorld {
     beamBackward.rotation.x = -0.07;
     beamBackward.renderOrder = 11;
     this.beaconPivot.add(beamBackward);
+
+    const beamCoreGeo = this.trackGeometry(new THREE.ConeGeometry(1.45, 32.0, 12, 1, true));
+    beamCoreGeo.translate(0, -16.0, 0);
+    beamCoreGeo.rotateX(Math.PI / 2);
+
+    this.beaconCoreBeamMat = this.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: 0x9cf7ff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    const coreForward = new THREE.Mesh(beamCoreGeo, this.beaconCoreBeamMat);
+    coreForward.position.z = 0.55;
+    coreForward.rotation.x = 0.07;
+    coreForward.renderOrder = 11;
+    coreForward.visible = false;
+    this.beaconPivot.add(coreForward);
+
+    const coreBackward = new THREE.Mesh(beamCoreGeo, this.beaconCoreBeamMat);
+    coreBackward.rotation.y = Math.PI;
+    coreBackward.position.z = -0.55;
+    coreBackward.rotation.x = -0.07;
+    coreBackward.renderOrder = 11;
+    coreBackward.visible = false;
+    this.beaconPivot.add(coreBackward);
+
+    this.beaconCoreBeams.push(coreForward, coreBackward);
+
+    this.beaconCoronaMat = this.trackMaterial(
+      new THREE.SpriteMaterial({
+        map: textures.radialGlow,
+        color: 0xd8fbff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.beaconCoronaSprite = new THREE.Sprite(this.beaconCoronaMat);
+    this.beaconCoronaSprite.position.set(0, lanternY, 0);
+    this.beaconCoronaSprite.scale.set(4.5, 4.5, 1);
+    this.beaconCoronaSprite.renderOrder = 12;
+    this.beaconCoronaSprite.frustumCulled = false;
+    this.beaconCoronaSprite.visible = false;
+    lighthouse.add(this.beaconCoronaSprite);
 
     lighthouse.add(this.beaconPivot);
     parent.add(lighthouse);
