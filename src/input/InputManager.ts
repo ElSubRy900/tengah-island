@@ -1,0 +1,209 @@
+import type { TouchControlsOverlay } from '../ui/TouchControlsOverlay';
+import type { InputState } from './InputState';
+
+export class InputManager {
+  private readonly lookSurface: HTMLElement;
+  private readonly touchControls: TouchControlsOverlay;
+
+  private readonly keysDown = new Set<string>();
+  private kbJumpQueued = false;
+
+  private lookPointerId: number | null = null;
+  private lastLookX = 0;
+  private lastLookY = 0;
+  private pendingLookDeltaX = 0;
+  private pendingLookDeltaY = 0;
+  private pendingZoomDelta = 0;
+
+  constructor(lookSurface: HTMLElement, touchControls: TouchControlsOverlay) {
+    this.lookSurface = lookSurface;
+    this.touchControls = touchControls;
+
+    this.lookSurface.addEventListener('pointerdown', this.onLookPointerDown);
+    this.lookSurface.addEventListener('pointermove', this.onLookPointerMove);
+    this.lookSurface.addEventListener('pointerup', this.onLookPointerUp);
+    this.lookSurface.addEventListener('pointercancel', this.onLookPointerUp);
+    this.lookSurface.addEventListener('lostpointercapture', this.onLookPointerUp);
+    this.lookSurface.addEventListener('wheel', this.onWheel, { passive: true });
+    this.lookSurface.addEventListener('contextmenu', this.onContextMenu);
+
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+  }
+
+  public updateAndRead(out: InputState): void {
+    let kbX = 0;
+    let kbY = 0;
+    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) kbX -= 1;
+    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) kbX += 1;
+    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) kbY += 1;
+    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) kbY -= 1;
+
+    const kbLen = Math.hypot(kbX, kbY);
+    if (kbLen > 1e-4) {
+      kbX /= kbLen;
+      kbY /= kbLen;
+    }
+    const kbMag = kbLen > 1e-4 ? 1 : 0;
+
+    const touchMag = this.touchControls.moveMagnitude;
+    const touchX = this.touchControls.moveX * touchMag;
+    const touchY = this.touchControls.moveY * touchMag;
+
+    let combinedX = kbX * kbMag + touchX;
+    let combinedY = kbY * kbMag + touchY;
+    const combinedMag = Math.hypot(combinedX, combinedY);
+
+    if (combinedMag > 1e-4) {
+      combinedX /= combinedMag;
+      combinedY /= combinedMag;
+    } else {
+      combinedX = 0;
+      combinedY = 0;
+    }
+
+    const kbSprint =
+      this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+
+    out.moveX = combinedX;
+    out.moveY = combinedY;
+    out.moveMagnitude = Math.min(1, combinedMag);
+    out.sprint =
+      kbSprint ||
+      this.touchControls.isSprintActive ||
+      this.touchControls.isFullTiltSprint;
+
+    const touchJumpQueued = this.touchControls.consumeJumpQueued();
+    out.jumpQueued = this.kbJumpQueued || touchJumpQueued;
+    this.kbJumpQueued = false;
+    out.jumpHeld =
+      this.keysDown.has('Space') || this.touchControls.isJumpHeld;
+
+    out.lookDeltaX = this.pendingLookDeltaX;
+    out.lookDeltaY = this.pendingLookDeltaY;
+    out.zoomDelta = this.pendingZoomDelta;
+
+    this.pendingLookDeltaX = 0;
+    this.pendingLookDeltaY = 0;
+    this.pendingZoomDelta = 0;
+  }
+
+  public dispose(): void {
+    this.lookSurface.removeEventListener('pointerdown', this.onLookPointerDown);
+    this.lookSurface.removeEventListener('pointermove', this.onLookPointerMove);
+    this.lookSurface.removeEventListener('pointerup', this.onLookPointerUp);
+    this.lookSurface.removeEventListener('pointercancel', this.onLookPointerUp);
+    this.lookSurface.removeEventListener('lostpointercapture', this.onLookPointerUp);
+    this.lookSurface.removeEventListener('wheel', this.onWheel);
+    this.lookSurface.removeEventListener('contextmenu', this.onContextMenu);
+
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+
+    this.keysDown.clear();
+  }
+
+  private readonly onLookPointerDown = (e: PointerEvent): void => {
+    if (this.lookPointerId !== null) {
+      return;
+    }
+
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) {
+      return;
+    }
+
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('.touch-control-interactive')) {
+      return;
+    }
+
+    // Reserve the lower-left thumb corner on touch screens so missed stick edges never jerk camera look
+    if (e.pointerType !== 'mouse') {
+      const vw = window.innerWidth || 1;
+      const vh = window.innerHeight || 1;
+      if (e.clientX < vw * 0.34 && e.clientY > vh * 0.58) {
+        return;
+      }
+    }
+
+    this.lookPointerId = e.pointerId;
+    this.lastLookX = e.clientX;
+    this.lastLookY = e.clientY;
+
+    try {
+      this.lookSurface.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointers
+    }
+  };
+
+  private readonly onLookPointerMove = (e: PointerEvent): void => {
+    if (e.pointerId !== this.lookPointerId) {
+      return;
+    }
+    this.pendingLookDeltaX += e.clientX - this.lastLookX;
+    this.pendingLookDeltaY += e.clientY - this.lastLookY;
+    this.lastLookX = e.clientX;
+    this.lastLookY = e.clientY;
+  };
+
+  private readonly onLookPointerUp = (e: PointerEvent): void => {
+    if (e.pointerId !== this.lookPointerId) {
+      return;
+    }
+    this.lookPointerId = null;
+  };
+
+  private readonly onWheel = (e: WheelEvent): void => {
+    this.pendingZoomDelta += e.deltaY;
+  };
+
+  private readonly onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (
+      e.code === 'Space' ||
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight'
+    ) {
+      e.preventDefault();
+    }
+
+    if (e.code === 'Space' && !e.repeat) {
+      this.kbJumpQueued = true;
+    }
+    this.keysDown.add(e.code);
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.keysDown.delete(e.code);
+  };
+
+  private readonly onWindowBlur = (): void => {
+    this.clearAllInputs();
+  };
+
+  private readonly onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.clearAllInputs();
+    }
+  };
+
+  private clearAllInputs(): void {
+    this.keysDown.clear();
+    this.kbJumpQueued = false;
+    this.lookPointerId = null;
+    this.pendingLookDeltaX = 0;
+    this.pendingLookDeltaY = 0;
+    this.pendingZoomDelta = 0;
+    this.touchControls.reset();
+  }
+}
