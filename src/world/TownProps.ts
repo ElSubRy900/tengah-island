@@ -274,6 +274,12 @@ export class TownProps {
   private readonly litWindowMatWarm: THREE.MeshStandardMaterial;
   private readonly litWindowMatAmber: THREE.MeshStandardMaterial;
   private readonly indoorLampMat: THREE.MeshStandardMaterial;
+  private readonly signboardMats: THREE.MeshStandardMaterial[] = [];
+  private coolerGlowMat: THREE.MeshStandardMaterial | null = null;
+  private martCeilingMat: THREE.MeshStandardMaterial | null = null;
+  private cafeCeilingMat: THREE.MeshStandardMaterial | null = null;
+  private powerRestoredTarget = 0;
+  private powerRestoredLevel = 0;
 
   private readonly haloSprites: THREE.Sprite[] = [];
   private readonly amberHalos: THREE.Sprite[] = [];
@@ -468,39 +474,66 @@ export class TownProps {
     }
   }
 
+  public setPowerRestored(restored: boolean, instant = false): void {
+    this.powerRestoredTarget = restored ? 1 : 0;
+    if (instant) {
+      this.powerRestoredLevel = this.powerRestoredTarget;
+    }
+  }
+
   public updateNightLighting(
     lampFactor: number,
     windowFactor: number,
     elapsedSeconds: number,
     wetness = 0,
+    deltaSeconds = 0.016,
   ): void {
+    const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
+    if (dt > 0) {
+      this.powerRestoredLevel = THREE.MathUtils.damp(
+        this.powerRestoredLevel,
+        this.powerRestoredTarget,
+        1.8,
+        dt,
+      );
+    }
+
+    const pwr = this.powerRestoredLevel;
     const lf = THREE.MathUtils.clamp(lampFactor, 0, 1);
     const wf = THREE.MathUtils.clamp(windowFactor, 0, 1);
+    const effectiveLf = Math.min(1, lf + pwr * 0.42);
+    const effectiveWf = Math.min(1, wf + pwr * 0.62);
+    const lampPowerScale = 1 + pwr * 0.55;
+    const windowPowerScale = 1 + pwr * 0.85;
     const wet = THREE.MathUtils.clamp(wetness, 0, 1);
     const flicker = 0.96 + 0.04 * Math.sin(elapsedSeconds * 3.7);
 
-    this.harborBulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.08, 3.3, lf) * flicker;
-    this.streetBulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.08, 3.45, lf) * flicker;
+    this.harborBulbMat.emissiveIntensity =
+      THREE.MathUtils.lerp(0.08, 3.3, effectiveLf) * flicker * lampPowerScale;
+    this.streetBulbMat.emissiveIntensity =
+      THREE.MathUtils.lerp(0.08, 3.45, effectiveLf) * flicker * lampPowerScale;
 
     // Caution amber signal blink (~0.9 Hz calm flash)
     const blinkWave = 0.5 + 0.5 * Math.sin(elapsedSeconds * 5.6);
     const amberPulse = THREE.MathUtils.smoothstep(blinkWave, 0.25, 0.72);
-    this.amberSignalBulbMat.emissiveIntensity = 0.14 + amberPulse * (2.6 + 1.4 * lf);
-    const amberHaloOpacity = amberPulse * THREE.MathUtils.lerp(0.45, 0.9, lf);
+    this.amberSignalBulbMat.emissiveIntensity = 0.14 + amberPulse * (2.6 + 1.4 * effectiveLf);
+    const amberHaloOpacity = amberPulse * THREE.MathUtils.lerp(0.45, 0.9, effectiveLf);
     this.amberSignalHaloMat.opacity = amberHaloOpacity;
     const showAmberHalo = amberHaloOpacity > 0.02;
     for (let i = 0; i < this.amberHalos.length; i += 1) {
       this.amberHalos[i].visible = showAmberHalo;
     }
 
-    const haloOpacity = THREE.MathUtils.lerp(0.0, 0.85, lf);
+    const haloOpacity = THREE.MathUtils.lerp(0.0, 0.85, effectiveLf) * (1 + pwr * 0.18);
     const poolStart = THREE.MathUtils.lerp(0.56, 0.34, wet);
-    const poolFactor = THREE.MathUtils.smoothstep(lf, poolStart, 0.94);
+    const poolFactor = THREE.MathUtils.smoothstep(effectiveLf, poolStart, 0.94);
     const wetBoost = 1 + wet * 0.55;
-    const roadPoolOpacity = THREE.MathUtils.lerp(0.0, 0.46 * wetBoost, poolFactor);
-    const sidewalkPoolOpacity = THREE.MathUtils.lerp(0.0, 0.34 * wetBoost, poolFactor);
+    const roadPoolOpacity =
+      THREE.MathUtils.lerp(0.0, 0.46 * wetBoost, poolFactor) * (1 + pwr * 0.28);
+    const sidewalkPoolOpacity =
+      THREE.MathUtils.lerp(0.0, 0.34 * wetBoost, poolFactor) * (1 + pwr * 0.28);
 
-    this.haloSpriteMat.opacity = haloOpacity;
+    this.haloSpriteMat.opacity = Math.min(1, haloOpacity);
     this.roadPoolMat.opacity = roadPoolOpacity;
     this.sidewalkPoolMat.opacity = sidewalkPoolOpacity;
 
@@ -514,13 +547,39 @@ export class TownProps {
     }
 
     const warmPulse = 0.97 + 0.03 * Math.sin(elapsedSeconds * 1.9 + 0.7);
-    this.litWindowMatWarm.emissiveIntensity = THREE.MathUtils.lerp(0.0, 2.35, wf) * warmPulse;
-    this.litWindowMatAmber.emissiveIntensity = THREE.MathUtils.lerp(0.0, 2.05, wf);
-    this.indoorLampMat.emissiveIntensity = THREE.MathUtils.lerp(1.4, 2.8, lf) * flicker;
-    this.interiorGlowMat.opacity = THREE.MathUtils.lerp(0.14, 0.34, lf);
+    this.litWindowMatWarm.emissiveIntensity =
+      THREE.MathUtils.lerp(0.0, 2.35, effectiveWf) * warmPulse * windowPowerScale;
+    this.litWindowMatAmber.emissiveIntensity =
+      THREE.MathUtils.lerp(0.0, 2.05, effectiveWf) * windowPowerScale;
+    this.indoorLampMat.emissiveIntensity =
+      THREE.MathUtils.lerp(1.4, 2.8, effectiveLf) * flicker * (1 + pwr * 0.8);
+    this.interiorGlowMat.opacity =
+      THREE.MathUtils.lerp(0.14, 0.34, effectiveLf) * (1 + pwr * 0.65);
 
-    const spillFactor = THREE.MathUtils.smoothstep(wf, THREE.MathUtils.lerp(0.48, 0.3, wet), 0.92);
-    const spillOpacity = THREE.MathUtils.lerp(0.0, 0.2 * (1 + wet * 0.45), spillFactor);
+    const signEmissive = pwr * THREE.MathUtils.lerp(0.55, 1.35, Math.max(effectiveLf, effectiveWf));
+    for (let i = 0; i < this.signboardMats.length; i += 1) {
+      this.signboardMats[i].emissiveIntensity = signEmissive;
+    }
+    if (this.coolerGlowMat) {
+      this.coolerGlowMat.emissiveIntensity = 0.65 + pwr * 1.15;
+    }
+    if (this.martCeilingMat) {
+      this.martCeilingMat.emissiveIntensity = 0.3 + pwr * 0.48;
+    }
+    if (this.cafeCeilingMat) {
+      this.cafeCeilingMat.emissiveIntensity = 0.34 + pwr * 0.5;
+    }
+
+    const spillFactor = THREE.MathUtils.smoothstep(
+      effectiveWf,
+      THREE.MathUtils.lerp(0.48, 0.25, wet),
+      0.92,
+    );
+    const spillOpacity = THREE.MathUtils.lerp(
+      0.0,
+      0.2 * (1 + wet * 0.45) * (1 + pwr * 0.85),
+      spillFactor,
+    );
     this.windowSpillMat.opacity = spillOpacity;
     const showSpills = spillOpacity > 0.01;
     for (let i = 0; i < this.windowSpills.length; i += 1) {
@@ -549,6 +608,10 @@ export class TownProps {
     this.instancedMeshes.length = 0;
     this.geometries.length = 0;
     this.materials.length = 0;
+    this.signboardMats.length = 0;
+    this.coolerGlowMat = null;
+    this.martCeilingMat = null;
+    this.cafeCeilingMat = null;
     this.haloSprites.length = 0;
     this.amberHalos.length = 0;
     this.groundPools.length = 0;
@@ -1901,6 +1964,7 @@ export class TownProps {
         roughness: 0.3,
       }),
     );
+    this.coolerGlowMat = coolerGlowMat;
 
     const dummy = new THREE.Object3D();
 
@@ -1930,6 +1994,7 @@ export class TownProps {
         side: THREE.DoubleSide,
       }),
     );
+    this.martCeilingMat = martCeilingMat;
     const martCeilingGeo = this.trackGeo(new THREE.PlaneGeometry(11.6, 9.6));
     martCeilingGeo.rotateX(Math.PI / 2);
     const martCeilingMesh = new THREE.Mesh(martCeilingGeo, martCeilingMat);
@@ -2125,10 +2190,14 @@ export class TownProps {
     const martFaceMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.signTengahMart,
+        emissive: 0xffdfa6,
+        emissiveMap: textures.signTengahMart,
+        emissiveIntensity: 0,
         roughness: 0.78,
         metalness: 0.08,
       }),
     );
+    this.signboardMats.push(martFaceMat);
     const martFaceGeo = this.trackGeo(new THREE.PlaneGeometry(5.44, 0.76));
     const martFace = new THREE.Mesh(martFaceGeo, martFaceMat);
     martFace.position.set(-18, doorTopY + 0.58, maxZ + 0.215);
@@ -2605,6 +2674,7 @@ export class TownProps {
         side: THREE.DoubleSide,
       }),
     );
+    this.cafeCeilingMat = cafeCeilingMat;
     const cafeCeilingGeo = this.trackGeo(new THREE.PlaneGeometry(12.12, 9.92));
     cafeCeilingGeo.rotateX(Math.PI / 2);
     const cafeCeilingMesh = new THREE.Mesh(cafeCeilingGeo, cafeCeilingMat);
@@ -2617,10 +2687,14 @@ export class TownProps {
     const cafeFaceMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.signKopiCafe,
+        emissive: 0xffdfa6,
+        emissiveMap: textures.signKopiCafe,
+        emissiveIntensity: 0,
         roughness: 0.8,
         metalness: 0.06,
       }),
     );
+    this.signboardMats.push(cafeFaceMat);
     const cafeFaceGeo = this.trackGeo(new THREE.PlaneGeometry(5.04, 0.66));
     const cafeFace = new THREE.Mesh(cafeFaceGeo, cafeFaceMat);
     cafeFace.position.set(cx, doorTopY + 0.56, maxZ + 0.235);
@@ -3161,10 +3235,14 @@ export class TownProps {
       const signFaceMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           map: signTex,
+          emissive: 0xffdfa6,
+          emissiveMap: signTex,
+          emissiveIntensity: 0,
           roughness: 0.8,
           metalness: 0.05,
         }),
       );
+      this.signboardMats.push(signFaceMat);
       const signFace = new THREE.Mesh(signFaceGeo, signFaceMat);
       signFace.position.set(
         toWorldX(frontX + 0.185, 0),

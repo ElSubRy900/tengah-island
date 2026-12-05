@@ -126,6 +126,10 @@ export class ZoneLandmarks {
   private readonly beaconRedHaloMat: THREE.SpriteMaterial;
   private readonly beaconRedHalos: THREE.Sprite[] = [];
 
+  private watchtowerTransmitting = false;
+  private transmitPulseSprite: THREE.Sprite | null = null;
+  private transmitPulseMat: THREE.SpriteMaterial | null = null;
+
   constructor(collisionWorld: CollisionWorld, textures: ProceduralTextureLibrary) {
     this.group.name = 'OpenWorldZoneLandmarks';
 
@@ -176,6 +180,13 @@ export class ZoneLandmarks {
     this.buildShipwreckCove(collisionWorld, textures);
   }
 
+  public setWatchtowerTransmitting(active: boolean): void {
+    this.watchtowerTransmitting = active;
+    if (this.transmitPulseSprite) {
+      this.transmitPulseSprite.visible = active;
+    }
+  }
+
   public update(elapsedSeconds: number, atm: AtmosphereState | null): void {
     this.streamTimeUniform.value = elapsedSeconds;
 
@@ -216,6 +227,14 @@ export class ZoneLandmarks {
       const baseScale = i === 0 ? haloScale : haloScale * 0.55;
       h.scale.set(baseScale, baseScale, 1);
     }
+
+    if (this.watchtowerTransmitting && this.transmitPulseSprite && this.transmitPulseMat) {
+      const txWave = 0.5 + 0.5 * Math.sin(elapsedSeconds * 5.2);
+      const txScale = 4.4 + txWave * 5.2;
+      this.transmitPulseSprite.visible = true;
+      this.transmitPulseSprite.scale.set(txScale, txScale, 1);
+      this.transmitPulseMat.opacity = 0.25 + (1 - txWave * 0.5) * 0.62;
+    }
   }
 
   public dispose(): void {
@@ -236,6 +255,8 @@ export class ZoneLandmarks {
     this.beaconRedHalos.length = 0;
     this.roofShelters.length = 0;
     this.wetSurfaces.length = 0;
+    this.transmitPulseSprite = null;
+    this.transmitPulseMat = null;
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -807,6 +828,24 @@ export class ZoneLandmarks {
     topHalo.frustumCulled = false;
     ridgeGroup.add(topHalo);
     this.beaconRedHalos.push(topHalo);
+
+    this.transmitPulseMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: textures.radialGlow,
+        color: 0x62f5d8,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.transmitPulseSprite = new THREE.Sprite(this.transmitPulseMat);
+    this.transmitPulseSprite.position.set(tx, topDeckY + 4.45, tz);
+    this.transmitPulseSprite.scale.set(5.2, 5.2, 1);
+    this.transmitPulseSprite.renderOrder = 12;
+    this.transmitPulseSprite.frustumCulled = false;
+    this.transmitPulseSprite.visible = this.watchtowerTransmitting;
+    ridgeGroup.add(this.transmitPulseSprite);
 
     const sideBulbGeo = this.trackGeo(new THREE.SphereGeometry(0.13, 8, 6));
     for (const dx of [-0.95, 0.95]) {

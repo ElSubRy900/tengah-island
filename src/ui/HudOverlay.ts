@@ -60,6 +60,8 @@ interface FullscreenElement extends HTMLElement {
 export class HudOverlay {
   private readonly topLeftContainer: HTMLDivElement;
   private readonly badgeElement: HTMLElement;
+  private readonly objectiveBar: HTMLDivElement;
+  private readonly objectiveTextEl: HTMLSpanElement;
   private readonly zoneElement: HTMLSpanElement;
   private readonly fpsElement: HTMLSpanElement;
   private readonly survivalPanel: HTMLDivElement;
@@ -93,6 +95,8 @@ export class HudOverlay {
 
   private lastRenderedFps: number | null = null;
   private lastRenderedZone: ZoneName | null = null;
+  private lastObjectiveText = '';
+  private lastObjectiveComplete = false;
   private lastTimePreset: TimePreset = 'sunset';
   private lastWeatherMode: WeatherMode = 'clear';
   private lastShelteredVisible = false;
@@ -121,7 +125,7 @@ export class HudOverlay {
 
     const titleElement = document.createElement('h1');
     titleElement.className = 'hud-title';
-    titleElement.textContent = 'TENGAH ISLAND • v0.8.0';
+    titleElement.textContent = 'TENGAH ISLAND • v0.9.0 RESCUE MISSION';
 
     const metaRow = document.createElement('div');
     metaRow.className = 'hud-meta-row';
@@ -153,6 +157,18 @@ export class HudOverlay {
 
     metaRow.append(zoneWrapper, dividerElement, this.fpsElement);
     this.badgeElement.append(titleElement, metaRow);
+
+    this.objectiveBar = document.createElement('div');
+    this.objectiveBar.id = 'hud-objective-bar';
+    this.objectiveBar.className = 'hud-objective-bar';
+    this.objectiveBar.setAttribute('aria-live', 'polite');
+
+    this.objectiveTextEl = document.createElement('span');
+    this.objectiveTextEl.className = 'hud-objective-text';
+    this.objectiveTextEl.textContent = '⚡ Collect 3 Relay Fuses (0/3)';
+    this.lastObjectiveText = '⚡ Collect 3 Relay Fuses (0/3)';
+
+    this.objectiveBar.append(this.objectiveTextEl);
 
     // Compact GPU-composited (transform: scaleX) survival micro-bars
     this.survivalPanel = document.createElement('div');
@@ -221,7 +237,12 @@ export class HudOverlay {
 
     bagRow.append(this.bagButton, this.mapButton, this.shelterTagElement);
 
-    this.topLeftContainer.append(this.badgeElement, this.survivalPanel, bagRow);
+    this.topLeftContainer.append(
+      this.badgeElement,
+      this.objectiveBar,
+      this.survivalPanel,
+      bagRow,
+    );
 
     // Top-right Atmosphere, Weather, Graphics & Icon Quick Pill
     this.quickControlsElement = document.createElement('nav');
@@ -391,6 +412,17 @@ export class HudOverlay {
     this.lastHasWaypoint = active;
     this.mapPinDot.hidden = !active;
     this.mapButton.classList.toggle('has-waypoint', active);
+  }
+
+  public setObjective(text: string, isComplete = false): void {
+    if (text !== this.lastObjectiveText) {
+      this.lastObjectiveText = text;
+      this.objectiveTextEl.textContent = text;
+    }
+    if (isComplete !== this.lastObjectiveComplete) {
+      this.lastObjectiveComplete = isComplete;
+      this.objectiveBar.classList.toggle('is-complete', isComplete);
+    }
   }
 
   public setFps(fps: number): void {

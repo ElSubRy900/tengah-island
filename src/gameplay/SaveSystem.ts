@@ -11,6 +11,14 @@ export interface WaypointCoords {
   z: number;
 }
 
+export type MissionStage = 1 | 2 | 3 | 4 | 5;
+
+export interface SavedMissionData {
+  stage: MissionStage;
+  collectedFuseIds: string[];
+  rescueCompleted: boolean;
+}
+
 export interface GameSettingsData {
   lookSensitivity: number;
   audioMuted: boolean;
@@ -36,6 +44,7 @@ export interface SavedGameData {
   timeOfDay?: number;
   weatherMode?: WeatherMode;
   waypoint?: WaypointCoords | null;
+  mission?: SavedMissionData;
 }
 
 const VALID_TIME_PRESETS: ReadonlySet<string> = new Set<TimePreset>([
@@ -58,6 +67,12 @@ const VALID_FX_MODES: ReadonlySet<string> = new Set<FxMode>([
   '120hz',
   'ultra',
   'bloom',
+]);
+
+const VALID_FUSE_IDS: ReadonlySet<string> = new Set<string>([
+  'fuse_shipwreck',
+  'fuse_valley',
+  'fuse_town',
 ]);
 
 function clampPercent(value: unknown, fallback: number): number {
@@ -174,6 +189,38 @@ export function loadSavedGame(): SavedGameData | null {
       }
     } else {
       data.waypoint = null;
+    }
+
+    if (typeof record.mission === 'object' && record.mission !== null) {
+      const rawMission = record.mission as Record<string, unknown>;
+      const rawFuses = sanitizeStringArray(rawMission.collectedFuseIds);
+      const uniqueFuses: string[] = [];
+      for (let i = 0; i < rawFuses.length; i += 1) {
+        const fuseId = rawFuses[i];
+        if (VALID_FUSE_IDS.has(fuseId) && !uniqueFuses.includes(fuseId)) {
+          uniqueFuses.push(fuseId);
+        }
+      }
+
+      let stageNum =
+        typeof rawMission.stage === 'number' && Number.isFinite(rawMission.stage)
+          ? Math.max(1, Math.min(5, Math.floor(rawMission.stage)))
+          : 1;
+
+      if (uniqueFuses.length >= 3 && stageNum < 2) {
+        stageNum = 2;
+      } else if (stageNum === 2 && uniqueFuses.length < 3) {
+        stageNum = 1;
+      }
+
+      const stage = stageNum as MissionStage;
+      const rescueCompleted = rawMission.rescueCompleted === true && stage >= 5;
+
+      data.mission = {
+        stage,
+        collectedFuseIds: uniqueFuses,
+        rescueCompleted,
+      };
     }
 
     return data;

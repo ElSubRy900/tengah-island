@@ -4,6 +4,7 @@ import type { WeatherMode } from '../world/WeatherSystem';
 import {
   clearSavedGame,
   loadSavedGame,
+  type MissionStage,
   type SavedGameData,
   type WaypointCoords,
   writeSavedGame,
@@ -12,6 +13,7 @@ import {
   CONSUMABLE_META,
   type ConsumableType,
   getLoreNoteById,
+  isLorePickupId,
   type LoreNoteDef,
   type PickupPlacement,
 } from './SurvivalTypes';
@@ -87,6 +89,9 @@ export class SurvivalState {
   public readonly collectedIds = new Set<string>();
   public readonly readNoteIds = new Set<string>();
   public readonly discoveredZones = new Set<ZoneName>(['Harbor Pier']);
+  public missionStage: MissionStage = 1;
+  public readonly collectedFuseIds = new Set<string>();
+  public rescueCompleted = false;
 
   private dirty = false;
   private autoSaveTimer = 0;
@@ -99,6 +104,9 @@ export class SurvivalState {
     if (!saved) {
       this.hasLoadedSave = false;
       this.waypoint = null;
+      this.missionStage = 1;
+      this.collectedFuseIds.clear();
+      this.rescueCompleted = false;
       return;
     }
 
@@ -155,6 +163,18 @@ export class SurvivalState {
       }
     }
 
+    this.collectedFuseIds.clear();
+    if (saved.mission) {
+      this.missionStage = saved.mission.stage;
+      this.rescueCompleted = saved.mission.rescueCompleted;
+      for (let i = 0; i < saved.mission.collectedFuseIds.length; i += 1) {
+        this.collectedFuseIds.add(saved.mission.collectedFuseIds[i]);
+      }
+    } else {
+      this.missionStage = 1;
+      this.rescueCompleted = false;
+    }
+
     this.dirty = false;
     this.autoSaveTimer = 0;
     this.positionSaveTimer = 0;
@@ -190,6 +210,11 @@ export class SurvivalState {
             z: Math.round(this.waypoint.z * 10) / 10,
           }
         : null,
+      mission: {
+        stage: this.missionStage,
+        collectedFuseIds: Array.from(this.collectedFuseIds),
+        rescueCompleted: this.rescueCompleted,
+      },
     };
 
     writeSavedGame(payload);
@@ -361,6 +386,74 @@ export class SurvivalState {
     return this.readNoteIds.size;
   }
 
+  public getScavengedSupplyCount(): number {
+    let count = 0;
+    for (const id of this.collectedIds) {
+      if (!isLorePickupId(id)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  public getDiscoveredNamedZoneCount(): number {
+    let count = 0;
+    for (const zone of this.discoveredZones) {
+      if (zone !== 'Coastal Shoreline') {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  public collectRelayFuse(fuseId: string): {
+    isNew: boolean;
+    totalCollected: number;
+    stageAdvanced: boolean;
+  } {
+    if (this.collectedFuseIds.has(fuseId)) {
+      return {
+        isNew: false,
+        totalCollected: this.collectedFuseIds.size,
+        stageAdvanced: false,
+      };
+    }
+
+    this.collectedFuseIds.add(fuseId);
+    const totalCollected = this.collectedFuseIds.size;
+    let stageAdvanced = false;
+    if (totalCollected >= 3 && this.missionStage < 2) {
+      this.missionStage = 2;
+      stageAdvanced = true;
+    }
+    this.saveNow();
+    return {
+      isNew: true,
+      totalCollected,
+      stageAdvanced,
+    };
+  }
+
+  public advanceMissionStage(targetStage: MissionStage): boolean {
+    if (targetStage <= this.missionStage) {
+      return false;
+    }
+    this.missionStage = targetStage;
+    this.saveNow();
+    return true;
+  }
+
+  public markRescueCompleted(): void {
+    const changed = !this.rescueCompleted || this.missionStage < 5;
+    if (this.missionStage < 5) {
+      this.missionStage = 5;
+    }
+    this.rescueCompleted = true;
+    if (changed) {
+      this.saveNow();
+    }
+  }
+
   public markZoneDiscovered(zone: ZoneName): void {
     if (zone === 'Coastal Shoreline' || this.discoveredZones.has(zone)) {
       return;
@@ -453,6 +546,9 @@ export class SurvivalState {
     this.readNoteIds.clear();
     this.discoveredZones.clear();
     this.discoveredZones.add('Harbor Pier');
+    this.missionStage = 1;
+    this.collectedFuseIds.clear();
+    this.rescueCompleted = false;
 
     this.dirty = false;
     this.autoSaveTimer = 0;

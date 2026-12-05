@@ -139,8 +139,8 @@
 
 ---
 
-### 🚧 Current — `v0.8.0`: Installable Fullscreen Game PWA, Cinematic 3D Title Menu & Interactive Island Map with Waypoints
-*In progress on branch `feat/v0.8-pwa-menu-worldmap`*
+### ✅ Completed — `v0.8.0`: Installable Fullscreen Game PWA, Cinematic 3D Title Menu & Interactive Island Map with Waypoints
+*Merged via [PR #8](https://github.com/ElSubRy900/tengah-island/pull/8)*
 - **Installable Fullscreen Mobile Game PWA & Fullscreen Toggle (`public/`, `index.html`, `src/ui/HudOverlay.ts`)**:
   - `public/manifest.webmanifest` configured with `display: "fullscreen"`, `orientation: "any"`, dark sunset colors (`#17131d`), and custom multi-size island-lighthouse PNG & SVG icons (`192×192` and `512×512`) plus Apple touch icon meta tags.
   - Lightweight **Network-First** `public/sw.js` (`skipWaiting` + `clients.claim`, `no-cache` navigation fetches with offline cache fallback only when network fails so Vercel/GitHub deployments never serve stale builds).
@@ -156,8 +156,22 @@
 
 ---
 
+### 🚧 Current — `v0.9.0`: Island Power Restoration & MV Merlion Rescue Mission
+*In progress on branch `feat/v0.9-power-rescue-mission`*
+- **4-Stage Guided Survival Mission (`src/gameplay/MissionSystem.ts`, `src/gameplay/SaveSystem.ts`, `src/gameplay/SurvivalState.ts`)**:
+  - Persistent mission stage (`1..5`), collected fuse IDs, and rescue completion state saved cleanly in `localStorage` (resetting on `New Voyage` / `Reset Progress`), paired with a compact non-blocking **Active Objective** HUD bar (`pointer-events: none`) and live `⚡` / `🎯` quest markers on `WorldMapModal` and `CompassOverlay`.
+  - **Stage 1 (`Collect 3 Relay Fuses — 0/3`)**: 3 glowing cyan-amber 3D `Relay Fuse` pickups placed at `Shipwreck Cove`, `Rainforest Valley & Bridge`, and `Town Crossroads` (`East Avenue Hardware` utility porch).
+  - **Stage 2 (`Restore Power at Town Substation`)**: Interactive 3D electrical Transformer/Breaker Kiosk near `Town Crossroads & Plaza` (red blinking status LED while offline) switching to emerald green with a synthesized power-up hum and surging warm emissive window, signboard, and Void-Deck lighting across town with zero new `PointLight` shaders.
+  - **Stage 3 (`Calibrate Lighthouse Optical Relay`)**: Interactive coastal relay console at `Lighthouse Headland` playing a harmonic optical lock tone and upgrading the lighthouse beacon sweep & corona glow.
+  - **Stage 4 (`Transmit All-Clear at Radio Watchtower`)**: Interactive transmitter console at the `Radio Watchtower Ridge` bunker playing radio telemetry followed by a distant echoing **deep ship horn** and triggering the arrival of **`MV Merlion`**.
+- **Animated 3D `MV Merlion` Rescue Ferry & Free-Roam Post-Game (`src/world/RescueFerry.ts`, `src/ui/RescueModal.ts`)**:
+  - Stylized-realistic 3D coastal ferry vessel (`MV Merlion` — navy/white hull, upper bridge deck, warm glowing cabin windows, port/starboard navigation lights & halos, `MV MERLION` nameplate, deployed gangway, and `polygonOffset` water wake decal) sailing smoothly from offshore to dock alongside `Harbor Pier` (persisting docked across reloads once Stage 4+ is reached).
+  - Walking to the end of `Harbor Pier` beside the docked ferry reveals `✋ BOARD MV MERLION`, opening a glassmorphism **Rescue Complete Summary Modal** (Zones Discovered, Lore Notes `X/6`, Supplies Scavenged) with `▶ CONTINUE FREE-ROAM` and `↻ NEW VOYAGE` for indefinite post-game exploration across the powered-up island.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v0.9.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
+#### `v0.10.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.
-- Interactive coastal campfire checkpoints, simple survival crafting, and dynamic radio beacon rescue climax.
+- Interactive coastal campfire checkpoints and simple survival crafting.
