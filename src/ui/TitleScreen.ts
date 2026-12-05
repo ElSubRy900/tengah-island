@@ -1,5 +1,7 @@
 import type { FxMode } from '../core/Engine';
+import type { TimePreset } from '../world/AtmosphereSystem';
 import type { ZoneName } from '../world/Terrain';
+import type { WeatherMode } from '../world/WeatherSystem';
 
 export interface TitleSaveSummary {
   hasSave: boolean;
@@ -14,6 +16,9 @@ export interface SettingsSnapshot {
   musicVolume: number;
   sfxVolume: number;
   fxMode: FxMode;
+  timePreset: TimePreset;
+  weatherMode: WeatherMode;
+  showFps: boolean;
 }
 
 export interface TitleScreenCallbacks {
@@ -25,6 +30,10 @@ export interface TitleScreenCallbacks {
   onMusicVolumeChange: (value: number) => void;
   onSfxVolumeChange: (value: number) => void;
   onSelectFxMode: (mode: FxMode) => void;
+  onSelectTimePreset: (preset: TimePreset) => void;
+  onSelectWeatherMode: (mode: WeatherMode) => void;
+  onToggleShowFps: () => void;
+  onEnterPhotoMode: () => void;
   onReturnToTitle: () => void;
   onSettingsPauseChange: (open: boolean) => void;
 }
@@ -34,6 +43,31 @@ const FX_OPTIONS: ReadonlyArray<{ mode: FxMode; label: string }> = [
   { mode: 'ultra', label: '✨ Ultra' },
   { mode: 'bloom', label: '🌟 Bloom' },
 ];
+
+const TIME_OPTIONS: ReadonlyArray<{ preset: TimePreset; label: string }> = [
+  { preset: 'day', label: '☀️ Day' },
+  { preset: 'sunset', label: '🌅 Sunset' },
+  { preset: 'dusk', label: '🌆 Dusk' },
+  { preset: 'night', label: '🌌 Night' },
+  { preset: 'auto', label: '⏱ Auto' },
+];
+
+const WEATHER_OPTIONS: ReadonlyArray<{ mode: WeatherMode; label: string }> = [
+  { mode: 'clear', label: '☀️ Clear' },
+  { mode: 'overcast', label: '☁️ Cloudy' },
+  { mode: 'rain', label: '🌧️ Rain' },
+  { mode: 'storm', label: '⛈️ Storm' },
+  { mode: 'auto', label: '🌦️ Auto' },
+];
+
+interface FullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+}
+
+interface FullscreenElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
 
 export class TitleScreen {
   private readonly callbacks: TitleScreenCallbacks;
@@ -48,6 +82,15 @@ export class TitleScreen {
   private readonly settingsBackdrop: HTMLDivElement;
   private readonly settingsModal: HTMLElement;
   private readonly closeSettingsBtn: HTMLButtonElement;
+  private readonly photoModeBtn: HTMLButtonElement;
+  private readonly fullscreenBtn: HTMLButtonElement;
+  private readonly timeSegmentedRef: HTMLDivElement;
+  private readonly weatherSegmentedRef: HTMLDivElement;
+  private readonly fxSegmentedRef: HTMLDivElement;
+  private readonly timeButtons = new Map<TimePreset, HTMLButtonElement>();
+  private readonly weatherButtons = new Map<WeatherMode, HTMLButtonElement>();
+  private readonly fxButtons = new Map<FxMode, HTMLButtonElement>();
+  private readonly showFpsBtn: HTMLButtonElement;
   private readonly sensitivitySlider: HTMLInputElement;
   private readonly sensitivityValueEl: HTMLSpanElement;
   private readonly settingsMuteBtn: HTMLButtonElement;
@@ -55,7 +98,6 @@ export class TitleScreen {
   private readonly musicValueEl: HTMLSpanElement;
   private readonly sfxSlider: HTMLInputElement;
   private readonly sfxValueEl: HTMLSpanElement;
-  private readonly fxButtons = new Map<FxMode, HTMLButtonElement>();
   private readonly returnToTitleBtn: HTMLButtonElement;
 
   private titleVisibleState = true;
@@ -125,7 +167,7 @@ export class TitleScreen {
     panel.append(kicker, title, versionPill, actions);
     this.titleOverlay.append(panel);
 
-    // 2. Unified Settings Modal (Title Screen + In-Game)
+    // 2. Unified Quick-Settings Modal (Title Screen + In-Game)
     this.settingsBackdrop = document.createElement('div');
     this.settingsBackdrop.id = 'settings-modal-backdrop';
     this.settingsBackdrop.className = 'modal-backdrop settings-backdrop';
@@ -137,14 +179,23 @@ export class TitleScreen {
     this.settingsModal.className = 'settings-modal touch-control-interactive';
     this.settingsModal.setAttribute('role', 'dialog');
     this.settingsModal.setAttribute('aria-modal', 'true');
-    this.settingsModal.setAttribute('aria-label', 'Game Settings');
+    this.settingsModal.setAttribute('aria-label', 'Quick Settings');
 
     const header = document.createElement('header');
     header.className = 'modal-header';
 
+    const headerTitleWrap = document.createElement('div');
+    headerTitleWrap.className = 'settings-header-title-wrap';
+
     const headerTitle = document.createElement('h2');
     headerTitle.className = 'modal-title';
-    headerTitle.textContent = '⚙️ SETTINGS';
+    headerTitle.textContent = '⚙️ QUICK SETTINGS';
+
+    const versionTag = document.createElement('span');
+    versionTag.className = 'settings-version-tag';
+    versionTag.textContent = 'TENGAH ISLAND • v1.0.0';
+
+    headerTitleWrap.append(headerTitle, versionTag);
 
     this.closeSettingsBtn = document.createElement('button');
     this.closeSettingsBtn.type = 'button';
@@ -152,10 +203,119 @@ export class TitleScreen {
     this.closeSettingsBtn.setAttribute('aria-label', 'Close settings');
     this.closeSettingsBtn.textContent = '✕';
 
-    header.append(headerTitle, this.closeSettingsBtn);
+    header.append(headerTitleWrap, this.closeSettingsBtn);
 
     const body = document.createElement('div');
     body.className = 'settings-body';
+
+    // Quick Action Row: Photo Mode & Fullscreen
+    const quickActionRow = document.createElement('div');
+    quickActionRow.className = 'settings-quick-actions';
+
+    this.photoModeBtn = document.createElement('button');
+    this.photoModeBtn.id = 'settings-photo-btn';
+    this.photoModeBtn.type = 'button';
+    this.photoModeBtn.className = 'settings-action-btn touch-control-interactive';
+    this.photoModeBtn.textContent = '📷 Photo Mode';
+    this.photoModeBtn.hidden = true;
+
+    this.fullscreenBtn = document.createElement('button');
+    this.fullscreenBtn.id = 'settings-fullscreen-btn';
+    this.fullscreenBtn.type = 'button';
+    this.fullscreenBtn.className = 'settings-action-btn touch-control-interactive';
+    this.fullscreenBtn.textContent = '⛶ Fullscreen';
+    this.fullscreenBtn.setAttribute('aria-pressed', 'false');
+
+    quickActionRow.append(this.photoModeBtn, this.fullscreenBtn);
+
+    // Time of Day Selector
+    const timeGroup = document.createElement('div');
+    timeGroup.className = 'settings-group';
+
+    const timeLabel = document.createElement('span');
+    timeLabel.className = 'settings-label';
+    timeLabel.textContent = 'Time of Day';
+
+    const timeSegmented = document.createElement('div');
+    timeSegmented.className = 'settings-segmented is-5col';
+
+    for (let i = 0; i < TIME_OPTIONS.length; i += 1) {
+      const opt = TIME_OPTIONS[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'settings-seg-btn touch-control-interactive';
+      btn.dataset.timePreset = opt.preset;
+      btn.textContent = opt.label;
+      this.timeButtons.set(opt.preset, btn);
+      timeSegmented.append(btn);
+    }
+    timeGroup.append(timeLabel, timeSegmented);
+    this.timeSegmentedRef = timeSegmented;
+
+    // Weather Selector
+    const weatherGroup = document.createElement('div');
+    weatherGroup.className = 'settings-group';
+
+    const weatherLabel = document.createElement('span');
+    weatherLabel.className = 'settings-label';
+    weatherLabel.textContent = 'Tropical Weather';
+
+    const weatherSegmented = document.createElement('div');
+    weatherSegmented.className = 'settings-segmented is-5col';
+
+    for (let i = 0; i < WEATHER_OPTIONS.length; i += 1) {
+      const opt = WEATHER_OPTIONS[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'settings-seg-btn touch-control-interactive';
+      btn.dataset.weatherMode = opt.mode;
+      btn.textContent = opt.label;
+      this.weatherButtons.set(opt.mode, btn);
+      weatherSegmented.append(btn);
+    }
+    weatherGroup.append(weatherLabel, weatherSegmented);
+    this.weatherSegmentedRef = weatherSegmented;
+
+    // Graphics Mode Selector (120Hz / Ultra / Bloom)
+    const fxGroup = document.createElement('div');
+    fxGroup.className = 'settings-group';
+
+    const fxLabel = document.createElement('span');
+    fxLabel.className = 'settings-label';
+    fxLabel.textContent = 'Graphics & Frame Target';
+
+    const fxSegmented = document.createElement('div');
+    fxSegmented.className = 'settings-segmented';
+
+    for (let i = 0; i < FX_OPTIONS.length; i += 1) {
+      const opt = FX_OPTIONS[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'settings-seg-btn touch-control-interactive';
+      btn.dataset.fxMode = opt.mode;
+      btn.textContent = opt.label;
+      this.fxButtons.set(opt.mode, btn);
+      fxSegmented.append(btn);
+    }
+    fxGroup.append(fxLabel, fxSegmented);
+    this.fxSegmentedRef = fxSegmented;
+
+    // Show FPS Telemetry Toggle
+    const fpsGroup = document.createElement('div');
+    fpsGroup.className = 'settings-group settings-row-between';
+
+    const fpsLabel = document.createElement('span');
+    fpsLabel.className = 'settings-label';
+    fpsLabel.textContent = 'Show FPS Counter';
+
+    this.showFpsBtn = document.createElement('button');
+    this.showFpsBtn.id = 'settings-fps-btn';
+    this.showFpsBtn.type = 'button';
+    this.showFpsBtn.className = 'settings-toggle-btn is-muted touch-control-interactive';
+    this.showFpsBtn.textContent = 'Off';
+    this.showFpsBtn.setAttribute('aria-pressed', 'false');
+
+    fpsGroup.append(fpsLabel, this.showFpsBtn);
 
     // Touch Look Sensitivity Slider (0.5x – 2.0x)
     const sensGroup = document.createElement('div');
@@ -167,7 +327,7 @@ export class TitleScreen {
     const sensLabel = document.createElement('label');
     sensLabel.className = 'settings-label';
     sensLabel.htmlFor = 'settings-sensitivity-slider';
-    sensLabel.textContent = 'Touch Look Sensitivity';
+    sensLabel.textContent = 'Camera Look Sensitivity';
 
     this.sensitivityValueEl = document.createElement('span');
     this.sensitivityValueEl.className = 'settings-value-badge';
@@ -264,30 +424,6 @@ export class TitleScreen {
 
     sfxGroup.append(sfxLabelRow, this.sfxSlider);
 
-    // Graphics Mode Selector (120Hz / Ultra / Bloom)
-    const fxGroup = document.createElement('div');
-    fxGroup.className = 'settings-group';
-
-    const fxLabel = document.createElement('span');
-    fxLabel.className = 'settings-label';
-    fxLabel.textContent = 'Graphics Mode';
-
-    const fxSegmented = document.createElement('div');
-    fxSegmented.className = 'settings-segmented';
-
-    for (let i = 0; i < FX_OPTIONS.length; i += 1) {
-      const opt = FX_OPTIONS[i];
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'settings-seg-btn touch-control-interactive';
-      btn.dataset.fxMode = opt.mode;
-      btn.textContent = opt.label;
-      this.fxButtons.set(opt.mode, btn);
-      fxSegmented.append(btn);
-    }
-
-    fxGroup.append(fxLabel, fxSegmented);
-
     // Return to Title (visible only when opened in-game)
     this.returnToTitleBtn = document.createElement('button');
     this.returnToTitleBtn.id = 'settings-return-title-btn';
@@ -297,11 +433,15 @@ export class TitleScreen {
     this.returnToTitleBtn.hidden = true;
 
     body.append(
+      quickActionRow,
+      timeGroup,
+      weatherGroup,
+      fxGroup,
+      fpsGroup,
       sensGroup,
       audioGroup,
       musicGroup,
       sfxGroup,
-      fxGroup,
       this.returnToTitleBtn,
     );
     this.settingsModal.append(header, body);
@@ -318,16 +458,22 @@ export class TitleScreen {
     this.settingsBackdrop.addEventListener('pointerdown', this.onSettingsBackdropPointerDown);
     this.settingsModal.addEventListener('pointerdown', this.stopPointerPropagation);
     this.closeSettingsBtn.addEventListener('click', this.onCloseSettingsClick);
+    this.photoModeBtn.addEventListener('click', this.onPhotoModeClick);
+    this.fullscreenBtn.addEventListener('click', this.onFullscreenClick);
+    timeSegmented.addEventListener('click', this.onTimeSegmentClick);
+    weatherSegmented.addEventListener('click', this.onWeatherSegmentClick);
+    fxSegmented.addEventListener('click', this.onFxSegmentClick);
+    this.showFpsBtn.addEventListener('click', this.onShowFpsClick);
     this.sensitivitySlider.addEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.addEventListener('click', this.onSettingsMuteClick);
     this.musicSlider.addEventListener('input', this.onMusicInput);
     this.sfxSlider.addEventListener('input', this.onSfxInput);
-    fxSegmented.addEventListener('click', this.onFxSegmentClick);
     this.returnToTitleBtn.addEventListener('click', this.onReturnToTitleClick);
-    this.fxSegmentedRef = fxSegmented;
-  }
 
-  private readonly fxSegmentedRef: HTMLDivElement;
+    document.addEventListener('fullscreenchange', this.onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.onFullscreenChange);
+    this.onFullscreenChange();
+  }
 
   public get isTitleVisible(): boolean {
     return this.titleVisibleState;
@@ -384,6 +530,7 @@ export class TitleScreen {
   public openSettings(snapshot: SettingsSnapshot, fromGameplay: boolean): void {
     this.openedFromGameplay = fromGameplay;
     this.syncSettings(snapshot);
+    this.photoModeBtn.hidden = !fromGameplay;
     this.returnToTitleBtn.hidden = !fromGameplay;
     this.settingsOpenState = true;
     this.settingsBackdrop.hidden = false;
@@ -421,12 +568,29 @@ export class TitleScreen {
     this.sfxSlider.value = String(sfxPct);
     this.sfxValueEl.textContent = `${sfxPct}%`;
 
+    this.showFpsBtn.textContent = snapshot.showFps ? '📊 On' : 'Off';
+    this.showFpsBtn.classList.toggle('is-muted', !snapshot.showFps);
+    this.showFpsBtn.setAttribute('aria-pressed', snapshot.showFps ? 'true' : 'false');
+
+    for (const [preset, btn] of this.timeButtons.entries()) {
+      const active = preset === snapshot.timePreset;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+
+    for (const [mode, btn] of this.weatherButtons.entries()) {
+      const active = mode === snapshot.weatherMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+
     for (const [mode, btn] of this.fxButtons.entries()) {
       const active = mode === snapshot.fxMode;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
 
+    this.photoModeBtn.hidden = !this.openedFromGameplay;
     this.returnToTitleBtn.hidden = !this.openedFromGameplay;
   }
 
@@ -445,17 +609,57 @@ export class TitleScreen {
     this.settingsBackdrop.removeEventListener('pointerdown', this.onSettingsBackdropPointerDown);
     this.settingsModal.removeEventListener('pointerdown', this.stopPointerPropagation);
     this.closeSettingsBtn.removeEventListener('click', this.onCloseSettingsClick);
+    this.photoModeBtn.removeEventListener('click', this.onPhotoModeClick);
+    this.fullscreenBtn.removeEventListener('click', this.onFullscreenClick);
+    this.timeSegmentedRef.removeEventListener('click', this.onTimeSegmentClick);
+    this.weatherSegmentedRef.removeEventListener('click', this.onWeatherSegmentClick);
+    this.fxSegmentedRef.removeEventListener('click', this.onFxSegmentClick);
+    this.showFpsBtn.removeEventListener('click', this.onShowFpsClick);
     this.sensitivitySlider.removeEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.removeEventListener('click', this.onSettingsMuteClick);
     this.musicSlider.removeEventListener('input', this.onMusicInput);
     this.sfxSlider.removeEventListener('input', this.onSfxInput);
-    this.fxSegmentedRef.removeEventListener('click', this.onFxSegmentClick);
     this.returnToTitleBtn.removeEventListener('click', this.onReturnToTitleClick);
+
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.onFullscreenChange);
 
     this.titleOverlay.remove();
     this.settingsBackdrop.remove();
+    this.timeButtons.clear();
+    this.weatherButtons.clear();
     this.fxButtons.clear();
   }
+
+  private toggleFullscreen(): void {
+    const doc = document as FullscreenDocument;
+    const rootEl = document.documentElement as FullscreenElement;
+    const isFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+
+    try {
+      if (isFullscreen) {
+        if (typeof doc.exitFullscreen === 'function') {
+          void Promise.resolve(doc.exitFullscreen()).catch(() => {});
+        } else if (typeof doc.webkitExitFullscreen === 'function') {
+          void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+        }
+      } else if (typeof rootEl.requestFullscreen === 'function') {
+        void Promise.resolve(rootEl.requestFullscreen({ navigationUI: 'hide' })).catch(() => {});
+      } else if (typeof rootEl.webkitRequestFullscreen === 'function') {
+        void Promise.resolve(rootEl.webkitRequestFullscreen()).catch(() => {});
+      }
+    } catch {
+      // Ignore fullscreen rejection on unsupported browsers
+    }
+  }
+
+  private readonly onFullscreenChange = (): void => {
+    const doc = document as FullscreenDocument;
+    const isFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+    this.fullscreenBtn.classList.toggle('is-active', isFullscreen);
+    this.fullscreenBtn.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
+    this.fullscreenBtn.textContent = isFullscreen ? '⛶ Exit Fullscreen' : '⛶ Fullscreen';
+  };
 
   private disarmNewVoyage(): void {
     if (this.newVoyageArmTimerId !== null) {
@@ -499,6 +703,7 @@ export class TitleScreen {
   private readonly onTitleSettingsClick = (e: MouseEvent): void => {
     e.stopPropagation();
     this.openedFromGameplay = false;
+    this.photoModeBtn.hidden = true;
     this.returnToTitleBtn.hidden = true;
     this.settingsOpenState = true;
     this.settingsBackdrop.hidden = false;
@@ -519,6 +724,48 @@ export class TitleScreen {
   private readonly onCloseSettingsClick = (e: MouseEvent): void => {
     e.stopPropagation();
     this.closeSettings();
+  };
+
+  private readonly onPhotoModeClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.closeSettings();
+    this.callbacks.onEnterPhotoMode();
+  };
+
+  private readonly onFullscreenClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.toggleFullscreen();
+  };
+
+  private readonly onTimeSegmentClick = (e: MouseEvent): void => {
+    const target = e.target as HTMLElement | null;
+    const btn = target?.closest<HTMLButtonElement>('button[data-time-preset]');
+    if (!btn) {
+      return;
+    }
+    e.stopPropagation();
+    const preset = btn.dataset.timePreset as TimePreset | undefined;
+    if (preset) {
+      this.callbacks.onSelectTimePreset(preset);
+    }
+  };
+
+  private readonly onWeatherSegmentClick = (e: MouseEvent): void => {
+    const target = e.target as HTMLElement | null;
+    const btn = target?.closest<HTMLButtonElement>('button[data-weather-mode]');
+    if (!btn) {
+      return;
+    }
+    e.stopPropagation();
+    const mode = btn.dataset.weatherMode as WeatherMode | undefined;
+    if (mode) {
+      this.callbacks.onSelectWeatherMode(mode);
+    }
+  };
+
+  private readonly onShowFpsClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.callbacks.onToggleShowFps();
   };
 
   private readonly onSensitivityInput = (): void => {

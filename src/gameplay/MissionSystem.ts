@@ -465,7 +465,7 @@ export class MissionSystem {
         hasCandidate = true;
         this.candidateScratch.id = entry.spec.id;
         this.candidateScratch.action = 'collect_fuse';
-        this.candidateScratch.promptText = `⚡ PICK UP: ${entry.spec.label}`;
+        this.candidateScratch.promptText = entry.spec.label;
         this.candidateScratch.isObjective = true;
         this.candidateScratch.fuseId = entry.spec.id;
         this.candidateScratch.lockedMessage = undefined;
@@ -486,12 +486,12 @@ export class MissionSystem {
         this.candidateScratch.distSq = dSq;
         if (this.stage === 2) {
           this.candidateScratch.action = 'restore_power';
-          this.candidateScratch.promptText = '✋ RESTORE TOWN POWER';
+          this.candidateScratch.promptText = 'Restore Power';
           this.candidateScratch.isObjective = true;
           this.candidateScratch.lockedMessage = undefined;
         } else {
           this.candidateScratch.action = 'inspect_locked';
-          this.candidateScratch.promptText = `⚡ SUBSTATION (${this.collectedFuseCount}/3 FUSES)`;
+          this.candidateScratch.promptText = `Substation (${this.collectedFuseCount}/3)`;
           this.candidateScratch.isObjective = false;
           this.candidateScratch.lockedMessage = `⚡ Collect all 3 Relay Fuses (${this.collectedFuseCount}/3) to restore Town Substation power.`;
         }
@@ -511,12 +511,12 @@ export class MissionSystem {
         this.candidateScratch.distSq = dSq;
         if (this.stage === 3) {
           this.candidateScratch.action = 'calibrate_lighthouse';
-          this.candidateScratch.promptText = '✋ CALIBRATE LIGHTHOUSE';
+          this.candidateScratch.promptText = 'Calibrate Relay';
           this.candidateScratch.isObjective = true;
           this.candidateScratch.lockedMessage = undefined;
         } else {
           this.candidateScratch.action = 'inspect_locked';
-          this.candidateScratch.promptText = '🔦 LIGHTHOUSE RELAY (OFFLINE)';
+          this.candidateScratch.promptText = 'Relay Offline';
           this.candidateScratch.isObjective = false;
           this.candidateScratch.lockedMessage =
             '⚡ Restore Town Substation power first before calibrating the Lighthouse Optical Relay.';
@@ -537,12 +537,12 @@ export class MissionSystem {
         this.candidateScratch.distSq = dSq;
         if (this.stage === 4) {
           this.candidateScratch.action = 'transmit_rescue';
-          this.candidateScratch.promptText = '✋ TRANSMIT RESCUE SIGNAL';
+          this.candidateScratch.promptText = 'Transmit SOS';
           this.candidateScratch.isObjective = true;
           this.candidateScratch.lockedMessage = undefined;
         } else {
           this.candidateScratch.action = 'inspect_locked';
-          this.candidateScratch.promptText = '📡 RADIO CONSOLE (OFFLINE)';
+          this.candidateScratch.promptText = 'Radio Offline';
           this.candidateScratch.isObjective = false;
           this.candidateScratch.lockedMessage =
             '🔦 Restore Town Power and calibrate the Lighthouse Optical Relay before transmitting.';
@@ -560,7 +560,7 @@ export class MissionSystem {
         hasCandidate = true;
         this.candidateScratch.id = 'board_mv_merlion';
         this.candidateScratch.action = 'board_ferry';
-        this.candidateScratch.promptText = '✋ BOARD MV MERLION';
+        this.candidateScratch.promptText = 'Board MV Merlion';
         this.candidateScratch.isObjective = !this.rescueCompleted;
         this.candidateScratch.fuseId = undefined;
         this.candidateScratch.lockedMessage = undefined;

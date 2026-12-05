@@ -196,6 +196,7 @@ export class SurvivalModalOverlay {
 
     // Event wiring (pointerdown & click isolation so touches never bleed to canvas)
     this.backdropElement.addEventListener('pointerdown', this.onBackdropPointerDown);
+    this.backdropElement.addEventListener('click', this.onBackdropClick);
     this.bagModal.addEventListener('pointerdown', this.stopPointerPropagation);
     this.loreCard.addEventListener('pointerdown', this.stopPointerPropagation);
 
@@ -325,6 +326,7 @@ export class SurvivalModalOverlay {
     this.disarmReset();
 
     this.backdropElement.removeEventListener('pointerdown', this.onBackdropPointerDown);
+    this.backdropElement.removeEventListener('click', this.onBackdropClick);
     this.bagModal.removeEventListener('pointerdown', this.stopPointerPropagation);
     this.loreCard.removeEventListener('pointerdown', this.stopPointerPropagation);
 
@@ -508,11 +510,19 @@ export class SurvivalModalOverlay {
     }
     e.preventDefault();
     e.stopPropagation();
+    // Lore notes must NEVER close on outside tap—only explicit ✕, CLOSE, or Escape
     if (this.loreOpen) {
-      this.closeLoreCard();
-    } else {
-      this.closeAll();
+      return;
     }
+    this.closeAll();
+  };
+
+  private readonly onBackdropClick = (e: MouseEvent): void => {
+    if (e.target !== this.backdropElement) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
   };
 
   private readonly onCloseBagClick = (e: MouseEvent): void => {

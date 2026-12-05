@@ -144,6 +144,10 @@ export class PlayerController {
     this.torch.setEnabled(enabled);
   }
 
+  public triggerInteractAnimation(): void {
+    this.mesh.triggerInteractReach();
+  }
+
   public update(
     deltaSeconds: number,
     elapsedSeconds: number,
