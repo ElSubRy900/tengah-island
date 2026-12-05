@@ -1,0 +1,173 @@
+import * as THREE from 'three';
+import type { InputState } from '../input/InputState';
+import type { CollisionWorld } from '../world/CollisionWorld';
+import {
+  PLAYER_SPAWN,
+  getWalkableHeight,
+} from '../world/Terrain';
+import {
+  type SurvivorAnimState,
+  SurvivorMesh,
+} from './SurvivorMesh';
+
+const WALK_SPEED = 4.2;
+const SPRINT_SPEED = 7.8;
+const GROUND_ACCEL = 16.0;
+const GROUND_DECEL = 14.0;
+const AIR_ACCEL = 6.5;
+const GRAVITY = 22.0;
+const JUMP_VELOCITY = 8.2;
+const PLAYER_RADIUS = 0.38;
+const COYOTE_TIME = 0.12;
+const JUMP_BUFFER_TIME = 0.12;
+const STEP_SNAP_DOWN = 0.36;
+
+export class PlayerController {
+  public readonly mesh: SurvivorMesh;
+  public readonly position = new THREE.Vector3();
+  public readonly velocity = new THREE.Vector3();
+
+  private yaw: number = PLAYER_SPAWN.yaw;
+  private isGrounded = true;
+  private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
+
+  constructor() {
+    this.mesh = new SurvivorMesh();
+    const spawnY = getWalkableHeight(PLAYER_SPAWN.x, PLAYER_SPAWN.z);
+    this.position.set(PLAYER_SPAWN.x, spawnY, PLAYER_SPAWN.z);
+    this.mesh.root.position.copy(this.position);
+    this.mesh.root.rotation.y = this.yaw;
+  }
+
+  public update(
+    deltaSeconds: number,
+    elapsedSeconds: number,
+    input: InputState,
+    cameraYaw: number,
+    collisionWorld: CollisionWorld,
+  ): void {
+    const dt = Math.min(deltaSeconds, 0.05);
+    const prevX = this.position.x;
+    const prevZ = this.position.z;
+    const wasGrounded = this.isGrounded;
+    const prevVelY = this.velocity.y;
+
+    // Camera-relative horizontal wish direction (cameraYaw = 0 looks along -Z)
+    const sinCam = Math.sin(cameraYaw);
+    const cosCam = Math.cos(cameraYaw);
+    const camForwardX = -sinCam;
+    const camForwardZ = -cosCam;
+    const camRightX = cosCam;
+    const camRightZ = -sinCam;
+
+    let wishX = camForwardX * input.moveY + camRightX * input.moveX;
+    let wishZ = camForwardZ * input.moveY + camRightZ * input.moveX;
+    const wishLen = Math.hypot(wishX, wishZ);
+    if (wishLen > 1e-4) {
+      wishX /= wishLen;
+      wishZ /= wishLen;
+    }
+
+    const clampedMag = THREE.MathUtils.clamp(input.moveMagnitude, 0, 1);
+    const maxSpeed = input.sprint ? SPRINT_SPEED : WALK_SPEED;
+    const targetSpeed = wishLen > 1e-4 ? maxSpeed * clampedMag : 0;
+
+    const targetVx = wishX * targetSpeed;
+    const targetVz = wishZ * targetSpeed;
+
+    const accelRate = this.isGrounded
+      ? targetSpeed > 0.05
+        ? GROUND_ACCEL
+        : GROUND_DECEL
+      : AIR_ACCEL;
+    const horizBlend = 1 - Math.exp(-accelRate * dt);
+
+    this.velocity.x += (targetVx - this.velocity.x) * horizBlend;
+    this.velocity.z += (targetVz - this.velocity.z) * horizBlend;
+
+    // Smooth shortest-angle yaw interpolation toward movement vector
+    if (wishLen > 1e-4 && clampedMag > 0.06) {
+      const targetYaw = Math.atan2(wishX, wishZ);
+      let diff = targetYaw - this.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const yawBlend = 1 - Math.exp(-12.5 * dt);
+      this.yaw += diff * yawBlend;
+    }
+
+    // Coyote time & jump buffer
+    if (this.isGrounded) {
+      this.coyoteTimer = COYOTE_TIME;
+    } else if (this.coyoteTimer > 0) {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
+
+    if (input.jumpQueued) {
+      this.jumpBufferTimer = JUMP_BUFFER_TIME;
+    } else if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+    }
+
+    if (this.jumpBufferTimer > 0 && (this.isGrounded || this.coyoteTimer > 0)) {
+      this.velocity.y = JUMP_VELOCITY;
+      this.isGrounded = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
+    }
+
+    // Horizontal motion + obstacle/shoreline collision resolution
+    this.position.x += this.velocity.x * dt;
+    this.position.z += this.velocity.z * dt;
+    collisionWorld.resolvePlayerPosition(prevX, prevZ, this.position, PLAYER_RADIUS);
+
+    // Gravity & terrain/pier grounding
+    this.velocity.y -= GRAVITY * dt;
+    this.position.y += this.velocity.y * dt;
+
+    const groundY = getWalkableHeight(this.position.x, this.position.z);
+    if (this.position.y <= groundY) {
+      this.position.y = groundY;
+      this.velocity.y = 0;
+      this.isGrounded = true;
+    } else if (
+      wasGrounded &&
+      this.velocity.y <= 0 &&
+      this.position.y - groundY <= STEP_SNAP_DOWN
+    ) {
+      // Smoothly hug downward slopes without micro-bouncing
+      this.position.y = groundY;
+      this.velocity.y = 0;
+      this.isGrounded = true;
+    } else {
+      this.isGrounded = false;
+    }
+
+    this.mesh.root.position.copy(this.position);
+    this.mesh.root.rotation.y = this.yaw;
+
+    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    let animState: SurvivorAnimState = 'idle';
+    if (!this.isGrounded) {
+      animState = 'jump';
+    } else if (input.sprint && horizSpeed > 1.2) {
+      animState = 'sprint';
+    } else if (horizSpeed > 0.35) {
+      animState = 'walk';
+    }
+
+    const justLanded = !wasGrounded && this.isGrounded && prevVelY < -2.4;
+    this.mesh.updateAnimation(
+      dt,
+      elapsedSeconds,
+      animState,
+      horizSpeed,
+      this.velocity.y,
+      justLanded,
+    );
+  }
+
+  public dispose(): void {
+    this.mesh.dispose();
+  }
+}

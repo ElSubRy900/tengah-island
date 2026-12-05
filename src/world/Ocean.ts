@@ -1,0 +1,274 @@
+import * as THREE from 'three';
+import {
+  ISLAND_WORLD_SIZE,
+  createTerrainHeightTexture,
+} from './Terrain';
+
+export interface OceanOptions {
+  sunDir: THREE.Vector3;
+  fogColor: number;
+  fogDensity: number;
+}
+
+const OCEAN_VERTEX_SHADER = /* glsl */ `
+uniform float uTime;
+uniform sampler2D uHeightMap;
+uniform float uWorldSize;
+
+varying vec3 vWorldPos;
+varying vec3 vWaveNormal;
+
+float sampleTerrainHeight(vec2 xz) {
+  float halfWorld = uWorldSize * 0.5;
+  if (abs(xz.x) >= halfWorld || abs(xz.y) >= halfWorld) {
+    return -5.0;
+  }
+  vec2 uv = (xz + halfWorld) / uWorldSize;
+  return texture2D(uHeightMap, uv).r * 10.0 - 5.0;
+}
+
+void gerstnerWave(
+  vec2 xz,
+  float angle,
+  float wavelength,
+  float amplitude,
+  float steepness,
+  float speed,
+  float depthAtten,
+  inout vec3 offset,
+  inout vec3 normalAccum
+) {
+  vec2 dir = vec2(cos(angle), sin(angle));
+  float k = 6.2831853 / wavelength;
+  float a = amplitude * depthAtten;
+  float phase = k * dot(dir, xz) + speed * uTime;
+  float c = cos(phase);
+  float s = sin(phase);
+  float q = steepness;
+
+  offset.x += q * a * dir.x * c;
+  offset.z += q * a * dir.y * c;
+  offset.y += a * s;
+
+  float wa = k * a;
+  normalAccum.x -= dir.x * wa * c;
+  normalAccum.z -= dir.y * wa * c;
+  normalAccum.y -= q * wa * s;
+}
+
+void main() {
+  vec4 worldBase = modelMatrix * vec4(position, 1.0);
+  vec2 xz = worldBase.xz;
+
+  float terrainY = sampleTerrainHeight(xz);
+  float depthAtten = mix(0.18, 1.0, smoothstep(-0.25, 2.2, -terrainY));
+
+  vec3 offset = vec3(0.0);
+  vec3 normalAccum = vec3(0.0, 1.0, 0.0);
+
+  // 6 non-orthogonal layered Gerstner swells with incommensurate wavelengths
+  gerstnerWave(xz, 0.21, 29.0, 0.160, 0.22, 1.05, depthAtten, offset, normalAccum);
+  gerstnerWave(xz, 1.38, 19.3, 0.115, 0.20, 1.32, depthAtten, offset, normalAccum);
+  gerstnerWave(xz, 2.29, 12.7, 0.075, 0.18, 1.62, depthAtten, offset, normalAccum);
+  gerstnerWave(xz, 3.67,  8.9, 0.050, 0.16, 1.98, depthAtten, offset, normalAccum);
+  gerstnerWave(xz, 4.53,  5.7, 0.032, 0.14, 2.38, depthAtten, offset, normalAccum);
+  gerstnerWave(xz, 5.71,  3.8, 0.020, 0.12, 2.85, depthAtten, offset, normalAccum);
+
+  worldBase.xyz += offset;
+  vWorldPos = worldBase.xyz;
+  vWaveNormal = normalize(vec3(normalAccum.x, max(normalAccum.y, 0.2), normalAccum.z));
+
+  gl_Position = projectionMatrix * viewMatrix * worldBase;
+}
+`;
+
+const OCEAN_FRAGMENT_SHADER = /* glsl */ `
+uniform float uTime;
+uniform sampler2D uHeightMap;
+uniform float uWorldSize;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uDeepColor;
+uniform vec3 uShallowColor;
+uniform vec3 uSkyHorizonColor;
+uniform vec3 uSkyZenithColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+
+varying vec3 vWorldPos;
+varying vec3 vWaveNormal;
+
+const mat2 OCTAVE_ROT = mat2(0.80, -0.60, 0.60, 0.80);
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm3(vec2 p) {
+  float value = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 3; i++) {
+    value += amp * valueNoise(p);
+    p = OCTAVE_ROT * p * 2.03 + vec2(17.1, 31.7);
+    amp *= 0.5;
+  }
+  return value;
+}
+
+float sampleWaterSurfaceDetail(vec2 xz, float time) {
+  vec2 warp = vec2(
+    fbm3(xz * 0.14 + vec2(time * 0.08, -time * 0.06)),
+    fbm3(xz * 0.14 + vec2(-time * 0.07, time * 0.09) + 11.4)
+  );
+  float layerA = fbm3(xz * 0.42 + warp * 0.85 + vec2(time * 0.24, time * 0.17));
+  float layerB = fbm3(xz * 0.68 - warp * 0.65 + vec2(-time * 0.21, time * 0.27));
+  return layerA * 0.6 + layerB * 0.4;
+}
+
+float sampleTerrainHeight(vec2 xz) {
+  float halfWorld = uWorldSize * 0.5;
+  if (abs(xz.x) >= halfWorld || abs(xz.y) >= halfWorld) {
+    return -5.0;
+  }
+  vec2 uv = (xz + halfWorld) / uWorldSize;
+  return texture2D(uHeightMap, uv).r * 10.0 - 5.0;
+}
+
+void main() {
+  vec2 xz = vWorldPos.xz;
+  float distToCam = length(cameraPosition - vWorldPos);
+
+  float detailAtten = 1.0 - smoothstep(18.0, 150.0, distToCam);
+  float eps = 0.22;
+  float hC = sampleWaterSurfaceDetail(xz, uTime);
+  float hX = sampleWaterSurfaceDetail(xz + vec2(eps, 0.0), uTime);
+  float hZ = sampleWaterSurfaceDetail(xz + vec2(0.0, eps), uTime);
+
+  vec3 rippleOffset = vec3(
+    ((hC - hX) / eps) * 0.14 * detailAtten,
+    0.0,
+    ((hC - hZ) / eps) * 0.14 * detailAtten
+  );
+
+  vec3 N = normalize(vWaveNormal + rippleOffset);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  vec3 L = normalize(uSunDir);
+
+  float terrainY = sampleTerrainHeight(xz);
+  float waterDepth = max(0.0, vWorldPos.y - terrainY);
+
+  float shallowMask = 1.0 - smoothstep(0.1, 3.6, waterDepth);
+  vec3 waterBase = mix(uDeepColor, uShallowColor, shallowMask * 0.9);
+
+  // Organic lacy shoreline foam driven by terrain depth + rotated FBM
+  float foamNoise = fbm3(xz * 0.95 + vec2(uTime * 0.18, -uTime * 0.14));
+  float shorePulse = 0.5 + 0.5 * sin(waterDepth * 9.5 - uTime * 2.1 + foamNoise * 4.5);
+  float innerFoam = (1.0 - smoothstep(0.02, 0.42, waterDepth)) * smoothstep(0.32, 0.68, foamNoise + 0.16);
+  float outerSurfLine =
+    smoothstep(0.22, 0.52, waterDepth) *
+    (1.0 - smoothstep(0.52, 1.05, waterDepth)) *
+    shorePulse *
+    smoothstep(0.38, 0.72, foamNoise);
+  float foamAmount = clamp(innerFoam * 0.78 + outerSurfLine * 0.52, 0.0, 1.0);
+  vec3 foamColor = vec3(0.95, 0.91, 0.84);
+  waterBase = mix(waterBase, foamColor, foamAmount * 0.75);
+
+  float nDotV = max(dot(N, V), 0.0);
+  float fresnel = mix(0.04, 0.92, pow(1.0 - nDotV, 4.0));
+  fresnel *= (1.0 - foamAmount * 0.65);
+
+  vec3 R = reflect(-V, N);
+  float skyBlend = clamp(R.y * 2.4, 0.0, 1.0);
+  vec3 skyReflection = mix(uSkyHorizonColor, uSkyZenithColor, skyBlend);
+
+  vec3 H = normalize(L + V);
+  float nDotH = max(dot(N, H), 0.0);
+  float specTight = pow(nDotH, 210.0) * 2.5;
+  float specBroad = pow(nDotH, 30.0) * 0.40;
+  vec3 specular = uSunColor * (specTight + specBroad) * (1.0 - foamAmount * 0.7);
+
+  float nDotL = max(dot(N, L), 0.0);
+  vec3 subsurface =
+    uShallowColor *
+    pow(max(dot(V, -L), 0.0), 3.0) *
+    0.26 *
+    (0.35 + 0.65 * shallowMask);
+
+  vec3 color =
+    mix(waterBase * (0.68 + 0.32 * nDotL) + subsurface, skyReflection, fresnel) +
+    specular;
+
+  float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * distToCam * distToCam);
+  color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+  gl_FragColor = vec4(color, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+export class OceanSurface {
+  public readonly mesh: THREE.Mesh;
+
+  private readonly geometry: THREE.BufferGeometry;
+  private readonly material: THREE.ShaderMaterial;
+  private readonly heightTexture: THREE.DataTexture;
+  private readonly timeUniform: { value: number };
+
+  constructor(options: OceanOptions) {
+    this.geometry = new THREE.PlaneGeometry(720, 720, 140, 140);
+    this.geometry.rotateX(-Math.PI / 2);
+
+    this.heightTexture = createTerrainHeightTexture(128);
+    this.timeUniform = { value: 0 };
+
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: OCEAN_VERTEX_SHADER,
+      fragmentShader: OCEAN_FRAGMENT_SHADER,
+      uniforms: {
+        uTime: this.timeUniform,
+        uHeightMap: { value: this.heightTexture },
+        uWorldSize: { value: ISLAND_WORLD_SIZE },
+        uSunDir: { value: options.sunDir.clone() },
+        uSunColor: { value: new THREE.Color(0xffca7a) },
+        uDeepColor: { value: new THREE.Color(0x0a2336) },
+        uShallowColor: { value: new THREE.Color(0x1c6670) },
+        uSkyHorizonColor: { value: new THREE.Color(0xffbc6e) },
+        uSkyZenithColor: { value: new THREE.Color(0x243354) },
+        uFogColor: { value: new THREE.Color(options.fogColor) },
+        uFogDensity: { value: options.fogDensity },
+      },
+      fog: false,
+    });
+
+    this.mesh = new THREE.Mesh(this.geometry, this.material);
+    this.mesh.name = 'TropicalOcean';
+    this.mesh.position.y = 0;
+  }
+
+  public update(elapsedSeconds: number): void {
+    this.timeUniform.value = elapsedSeconds;
+  }
+
+  public dispose(): void {
+    this.mesh.removeFromParent();
+    this.geometry.dispose();
+    this.material.dispose();
+    this.heightTexture.dispose();
+  }
+}
