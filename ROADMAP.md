@@ -65,8 +65,8 @@
 
 ---
 
-### 🚧 Current — `v0.4.0`: Open-World Multi-Zone Island Expansion (~600m × 600m), Enterable Buildings & AAA Compass
-*In progress on branch `feat/v0.4-open-world-expansion`*
+### ✅ Completed — `v0.4.0`: Open-World Multi-Zone Island Expansion (~600m × 600m), Enterable Buildings & AAA Compass
+*Merged via [PR #4](https://github.com/ElSubRy900/tengah-island/pull/4)*
 - **600m × 600m Open-World Island & 2400m Ocean Horizon (`src/world/Terrain.ts`, `src/world/Ocean.ts`, `src/world/AtmosphereSystem.ts`)**:
   - Deterministic `getTerrainHeight(x, z)` expanded to a 600m × 600m multi-zone island (`240 × 240` terrain mesh) surrounded by a 2400m vertex-warped ocean horizon, flat graded road/plaza/building corridors, carved freshwater stream riverbed, and zero Z-fighting.
   - Player-centered `95m × 95m` directional sun shadow frustum with world-space shadow-texel snapping across all elevations (`y = 0..26m+`).
@@ -87,13 +87,30 @@
 
 ---
 
+### 🚧 Current — `v0.5.0`: Sculpted Jointed Survivor, Tropical Flora, Urban Detail & GLB Asset Pipeline
+*In progress on branch `feat/v0.5-premium-models-flora`*
+- **Anatomical Multi-Joint Survivor Rig (`src/player/SurvivorMesh.ts`, `src/player/SurvivorTorch.ts`)**:
+  - Sculpted stylized-realistic 3D explorer built from smooth `CapsuleGeometry`, `SphereGeometry`, and tapered `CylinderGeometry` (head with explorer cap/hair, neck, layered field vest with collar & pockets, tactical backpack with top bedroll cylinder & side canteen, cargo trousers, and rugged boots).
+  - True 2-bone hierarchical limb rig (`Upper Arm -> Elbow Pivot -> Forearm + Hand` and `Thigh -> Knee Pivot -> Shin + Boot`) with enhanced procedural `Idle`, `Walk`, `Sprint`, and `Jump` animations featuring natural knee/elbow flexion and subtle torso lean/bob.
+  - 3D handheld flashlight attached to the right hand that raises smoothly forward to aim the `SpotLight` whenever `TORCH: ON` is active.
+- **GLTF/GLB Asset Loader Pipeline (`src/core/AssetLoader.ts`, `public/models/manifest.json`, `public/models/README.md`)**:
+  - Clean `GLTFLoader` + `AnimationMixer` pipeline driven by `public/models/manifest.json` (defaulting to `{ "survivorGlb": null }` for zero 404 requests today, automatically swapping in a rigged `.glb` survivor and embedded animations when configured).
+- **Instanced Coconut Palms, Tropical Rain Trees & Broadleaf Bushes (`src/world/TropicalFlora.ts`, `src/world/GeometryUtils.ts`, `src/world/IslandWorld.ts`)**:
+  - Per-material `mergeGeometries` botanical archetypes rendered via `THREE.InstancedMesh` with GPU vertex wind-sway and smooth GPU camera-sightline / lens-proximity dither fade so foliage never blocks the player:
+    - **Coastal Coconut Palms** (curved ringed trunk + arching multi-segment palm fronds + coconuts) along beaches, Harbor Pier, and Shipwreck Cove.
+    - **Tropical Rain Trees** (flared buttressed trunk + branching limbs + multi-cluster organic canopy) along Town Crossroads, streets, hills, and Rainforest Valley, plus lush tropical broadleaf bushes along building edges and stream banks.
+- **Weathered Southeast Asian Architectural & Prop Details (`src/world/TownProps.ts`, `src/world/ZoneLandmarks.ts`, `src/world/ProceduralTextures.ts`)**:
+  - Merged architectural trim (recessed window frames, louvered tropical shutters, exterior wall-mounted AC condenser boxes, awning valances/corbels), weathered canvas-textured signboards (`TENGAH MART`, `KOPI CAFE`, and shophouse fascia signs), instanced park benches, enriched streetlights, and framed coastal wooden crates & ribbed steel drums with clean colliders and zero Z-fighting.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v0.5.0` — Dynamic Equatorial Weather & Survival Mechanics
+#### `v0.6.0` — Dynamic Equatorial Weather & Survival Mechanics
 - Dynamic tropical weather states (coastal sea breeze, passing clouds, rain squalls with wet surface sheen and ripple splashes).
 - Core survival loop: stamina management for sprinting/climbing, hydration & foraging coconuts/supplies, lightweight inventory bar, and context-sensitive mobile interaction button.
 
-#### `v0.6.0` — 3D GLB Asset Pipeline, LOD Streaming & Spatial Audio
-- Draco/KTX2-compressed modular `.glb` survivor, shophouse, botanical, and clutter assets replacing/augmenting procedural meshes.
-- GPU instancing, distance LODs, and frustum culling budgets tuned for sustained 60 FPS on mobile GPUs.
+#### `v0.7.0` — Spatial Audio, LOD Streaming & Expanded GLB Asset Pack
+- Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes.
+- GPU instancing, distance LODs, and frustum culling budgets tuned for sustained 60–120 FPS on mobile GPUs.
 - Web Audio API spatial soundscape: breaking surf along the shoreline, flowing rainforest stream, rustling palm fronds, surface-aware footsteps (sand, wood pier/bridge, asphalt, grass, tile), and distant seabirds.

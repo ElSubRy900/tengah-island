@@ -51,7 +51,7 @@ export class HudOverlay {
 
     const titleElement = document.createElement('h1');
     titleElement.className = 'hud-title';
-    titleElement.textContent = 'TENGAH ISLAND • v0.4.0 OPEN WORLD';
+    titleElement.textContent = 'TENGAH ISLAND • v0.5.0 VISUAL UPGRADE';
 
     const metaRow = document.createElement('div');
     metaRow.className = 'hud-meta-row';

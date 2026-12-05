@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import type { AtmosphereState } from './AtmosphereSystem';
 import type { CollisionWorld } from './CollisionWorld';
+import {
+  createFramedCrateGeometry,
+  createSteelDrumGeometry,
+} from './GeometryUtils';
 import type { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
   BRIDGE_BOUNDS,
@@ -951,30 +955,73 @@ export class ZoneLandmarks {
     collisionWorld.addBox(sx, sz, 17.6, 5.4, shipYaw);
     collisionWorld.addCameraBox(sx - 8.5, 0, sz - 7.5, sx + 8.5, 6.8, sz + 7.5);
 
-    // Scattered Cargo Crates & Driftwood Logs along Shipwreck Cove sand
-    const crateGeo = this.trackGeo(new THREE.BoxGeometry(0.95, 0.85, 0.95));
+    // Scattered Framed Cargo Crates, Coastal Steel Drums & Driftwood Logs along Shipwreck Cove sand
+    const crateGeo = this.trackGeo(createFramedCrateGeometry());
     const crateCoords: Array<[number, number, number, number]> = [
-      [-117.5, 92.8, 0.3, 1.0],
-      [-118.6, 93.7, 1.1, 0.85],
-      [-114.2, 87.5, 0.6, 1.15],
-      [-121.0, 86.2, 2.1, 0.92],
-      [-124.5, 83.4, 0.9, 1.05],
-      [-115.8, 97.6, 1.6, 0.88],
-      [-111.5, 91.2, 0.2, 0.95],
-      [-119.5, 102.0, 2.6, 0.9],
+      [-117.5, 92.8, 0.3, 1.08],
+      [-118.6, 93.7, 1.1, 0.92],
+      [-114.2, 87.5, 0.6, 1.2],
+      [-121.0, 86.2, 2.1, 0.98],
+      [-124.5, 83.4, 0.9, 1.1],
+      [-115.8, 97.6, 1.6, 0.94],
+      [-111.5, 91.2, 0.2, 1.02],
+      [-119.5, 102.0, 2.6, 0.96],
     ];
     for (let i = 0; i < crateCoords.length; i += 1) {
       const [cx, cz, rot, sc] = crateCoords[i];
       const cy = getTerrainHeight(cx, cz);
       const crate = new THREE.Mesh(crateGeo, deckWoodMat);
-      crate.position.set(cx, cy + 0.34 * sc, cz);
-      crate.rotation.set(0.08 * (i % 3 - 1), rot, 0.1 * ((i + 1) % 3 - 1));
+      crate.position.set(cx, cy + 0.32 * sc, cz);
+      crate.rotation.set(0.08 * ((i % 3) - 1), rot, 0.1 * (((i + 1) % 3) - 1));
       crate.scale.setScalar(sc);
       crate.castShadow = true;
       crate.receiveShadow = true;
       coveGroup.add(crate);
-      collisionWorld.addBox(cx, cz, 0.98 * sc, 0.98 * sc, rot);
+      collisionWorld.addBox(cx, cz, 0.94 * sc, 0.94 * sc, rot);
     }
+
+    const drumGeo = this.trackGeo(createSteelDrumGeometry());
+    const drumMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.68,
+        metalness: 0.38,
+      }),
+    );
+    const coveDrumSpecs: Array<[number, number, number, number, number, number]> = [
+      [-116.4, 92.4, 0.4, 0.12, -0.08, 0x8a422d],
+      [-120.2, 88.0, 1.2, -0.15, 0.18, 0x385e60],
+      [-113.2, 89.2, 2.1, 0.08, 0.1, 0x997332],
+      [-122.8, 84.8, 0.7, 1.48, 0.25, 0x7d3b29],
+      [-117.2, 99.1, 1.8, -0.1, -0.12, 0x3c5d56],
+      [-112.0, 94.8, 2.6, 0.14, -0.14, 0x8f6b36],
+    ];
+    const coveDrums = new THREE.InstancedMesh(drumGeo, drumMat, coveDrumSpecs.length);
+    coveDrums.name = 'ShipwreckCoveSteelDrums';
+    coveDrums.castShadow = true;
+    coveDrums.receiveShadow = true;
+
+    const drumDummy = new THREE.Object3D();
+    const drumColor = new THREE.Color();
+    for (let i = 0; i < coveDrumSpecs.length; i += 1) {
+      const [dx, dz, rotY, tiltX, tiltZ, hex] = coveDrumSpecs[i];
+      const dy = getTerrainHeight(dx, dz);
+      const isToppled = Math.abs(tiltX) > 1.0;
+      drumDummy.position.set(dx, dy + (isToppled ? 0.24 : 0.38), dz);
+      drumDummy.rotation.set(tiltX, rotY, tiltZ);
+      drumDummy.scale.setScalar(1);
+      drumDummy.updateMatrix();
+      coveDrums.setMatrixAt(i, drumDummy.matrix);
+      drumColor.setHex(hex);
+      coveDrums.setColorAt(i, drumColor);
+      collisionWorld.addCircle(dx, dz, isToppled ? 0.44 : 0.34);
+    }
+    coveDrums.instanceMatrix.needsUpdate = true;
+    if (coveDrums.instanceColor) {
+      coveDrums.instanceColor.needsUpdate = true;
+    }
+    this.instancedMeshes.push(coveDrums);
+    coveGroup.add(coveDrums);
 
     const logGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.25, 3.4, 7));
     logGeo.rotateZ(Math.PI / 2);

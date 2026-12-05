@@ -110,6 +110,9 @@ export class ProceduralTextureLibrary {
   public readonly terrainSand: PbrTextureSet;
   public readonly terrainGrass: PbrTextureSet;
   public readonly radialGlow: THREE.CanvasTexture;
+  public readonly signTengahMart: THREE.CanvasTexture;
+  public readonly signKopiCafe: THREE.CanvasTexture;
+  public readonly shophouseSigns: readonly THREE.CanvasTexture[];
 
   private readonly anisotropy: number;
   private readonly textures: THREE.CanvasTexture[] = [];
@@ -126,6 +129,16 @@ export class ProceduralTextureLibrary {
     this.terrainSand = this.createTerrainSandSet();
     this.terrainGrass = this.createTerrainGrassSet();
     this.radialGlow = this.createRadialGlowTexture();
+    this.signTengahMart = this.createTengahMartSign();
+    this.signKopiCafe = this.createKopiCafeSign();
+    this.shophouseSigns = [
+      this.createShophouseSign('HARBOR PROVISIONS', '#25434f', '#eadbc0', '#c8734b'),
+      this.createShophouseSign('MARINE SUPPLY', '#6e3a2d', '#efe2ca', '#39605e'),
+      this.createShophouseSign('MERCHANT HOUSE', '#3f5440', '#eee0c6', '#c56e49'),
+      this.createShophouseSign('COASTAL POST', '#284554', '#efe5d2', '#d2894b'),
+      this.createShophouseSign('WEST GUESTHOUSE', '#584030', '#efe2cc', '#446d68'),
+      this.createShophouseSign('EAST HARDWARE', '#314942', '#ede0c8', '#c66d42'),
+    ];
   }
 
   public dispose(): void {
@@ -815,5 +828,169 @@ export class ProceduralTextureLibrary {
     texture.needsUpdate = true;
     this.textures.push(texture);
     return texture;
+  }
+
+  private applySignWeathering(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    seed: number,
+  ): void {
+    // Sun-bleached top fade & damp moss bottom grime
+    const topFade = ctx.createLinearGradient(0, 0, 0, height);
+    topFade.addColorStop(0.0, 'rgba(255, 246, 224, 0.14)');
+    topFade.addColorStop(0.55, 'rgba(0, 0, 0, 0.0)');
+    topFade.addColorStop(1.0, 'rgba(24, 30, 20, 0.24)');
+    ctx.fillStyle = topFade;
+    ctx.fillRect(0, 0, width, height);
+
+    // Rain rust streaks & corner wear
+    for (let i = 0; i < 24; i += 1) {
+      const rx = hash2D(i, 1, seed) * width;
+      const rw = 2 + hash2D(i, 2, seed) * 6;
+      const rh = 10 + hash2D(i, 3, seed) * (height * 0.45);
+      const ry = hash2D(i, 4, seed) * (height * 0.4);
+      ctx.fillStyle =
+        i % 3 === 0 ? 'rgba(116, 62, 32, 0.22)' : 'rgba(232, 224, 204, 0.12)';
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+
+    // Fine paint speckles & scuffs
+    for (let s = 0; s < 55; s += 1) {
+      const sx = hash2D(s, 9, seed) * width;
+      const sy = hash2D(s, 11, seed) * height;
+      const sw = 1.5 + hash2D(s, 13, seed) * 5;
+      const sh = 1.5 + hash2D(s, 17, seed) * 2.5;
+      ctx.fillStyle =
+        s % 2 === 0 ? 'rgba(32, 26, 20, 0.18)' : 'rgba(240, 232, 214, 0.16)';
+      ctx.fillRect(sx, sy, sw, sh);
+    }
+  }
+
+  private createTengahMartSign(): THREE.CanvasTexture {
+    const width = 512;
+    const height = 128;
+    const { canvas, ctx } = createCanvas(width, height);
+
+    ctx.fillStyle = '#214d40';
+    ctx.fillRect(0, 0, width, height);
+
+    // Classic convenience store orange & cream band
+    ctx.fillStyle = '#d9763b';
+    ctx.fillRect(0, height - 22, width, 16);
+    ctx.fillStyle = '#efe2c7';
+    ctx.fillRect(0, height - 26, width, 4);
+
+    // Outer painted frame
+    ctx.strokeStyle = 'rgba(242, 229, 198, 0.72)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(8, 8, width - 16, height - 16);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f8f0dc';
+    ctx.font = '800 46px "Inter", "Roboto", system-ui, sans-serif';
+    ctx.fillText('TENGAH MART', width * 0.5, 48);
+
+    ctx.fillStyle = '#ffd99e';
+    ctx.font = '700 16px "Inter", "Roboto", system-ui, sans-serif';
+    ctx.fillText('PROVISIONS  •  COLD DRINKS  •  SUNDRIES', width * 0.5, 86);
+
+    this.applySignWeathering(ctx, width, height, 31.7);
+
+    return this.finalizeTexture(canvas, {
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      repeatX: 1,
+      repeatY: 1,
+      isColorMap: true,
+    });
+  }
+
+  private createKopiCafeSign(): THREE.CanvasTexture {
+    const width = 512;
+    const height = 128;
+    const { canvas, ctx } = createCanvas(width, height);
+
+    ctx.fillStyle = '#245250';
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.strokeStyle = '#e6c993';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.strokeStyle = 'rgba(214, 128, 72, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, width - 32, height - 32);
+
+    // Vintage coffee cup emblem on left
+    ctx.fillStyle = '#f5e7cb';
+    ctx.fillRect(42, 50, 34, 28);
+    ctx.beginPath();
+    ctx.arc(59, 78, 17, 0, Math.PI);
+    ctx.fill();
+    ctx.fillRect(36, 94, 46, 5);
+    ctx.strokeStyle = '#f5e7cb';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(78, 63, 9, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f7ebd2';
+    ctx.font = '800 46px Georgia, "Times New Roman", serif';
+    ctx.fillText('KOPI CAFE', width * 0.54, 48);
+
+    ctx.fillStyle = '#e7c17a';
+    ctx.font = '600 16px "Inter", "Roboto", system-ui, sans-serif';
+    ctx.fillText('TRADITIONAL KOPI  •  KAYA TOAST  •  TEH', width * 0.54, 88);
+
+    this.applySignWeathering(ctx, width, height, 68.4);
+
+    return this.finalizeTexture(canvas, {
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      repeatX: 1,
+      repeatY: 1,
+      isColorMap: true,
+    });
+  }
+
+  private createShophouseSign(
+    title: string,
+    bgHex: string,
+    textHex: string,
+    accentHex: string,
+  ): THREE.CanvasTexture {
+    const width = 384;
+    const height = 96;
+    const { canvas, ctx } = createCanvas(width, height);
+
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(10, 10, width - 20, 6);
+    ctx.fillRect(10, height - 16, width - 20, 6);
+
+    ctx.strokeStyle = 'rgba(244, 232, 206, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(8, 8, width - 16, height - 16);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = textHex;
+    ctx.font = '700 28px Georgia, "Times New Roman", serif';
+    ctx.fillText(title, width * 0.5, height * 0.52);
+
+    this.applySignWeathering(ctx, width, height, title.length * 13.7);
+
+    return this.finalizeTexture(canvas, {
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      repeatX: 1,
+      repeatY: 1,
+      isColorMap: true,
+    });
   }
 }

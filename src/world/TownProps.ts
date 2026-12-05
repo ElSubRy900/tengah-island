@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import type { CollisionWorld } from './CollisionWorld';
+import {
+  createFramedCrateGeometry,
+  createSteelDrumGeometry,
+  safeMergeGeometries,
+} from './GeometryUtils';
 import type { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
   PIER_BOUNDS,
@@ -12,6 +17,13 @@ export interface ExclusionBox {
   maxX: number;
   minZ: number;
   maxZ: number;
+}
+
+interface AcMountPlacement {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
 }
 
 interface ShophouseSpec {
@@ -192,6 +204,7 @@ export class TownProps {
   private readonly amberHalos: THREE.Sprite[] = [];
   private readonly groundPools: THREE.Mesh[] = [];
   private readonly windowSpills: THREE.Mesh[] = [];
+  private readonly acMounts: AcMountPlacement[] = [];
 
   constructor(collisionWorld: CollisionWorld, textures: ProceduralTextureLibrary) {
     this.group.name = 'OvergrownCoastalTown';
@@ -349,6 +362,7 @@ export class TownProps {
     this.buildAbandonedConvenienceStore(collisionWorld, textures, poolGeo);
     this.buildCoastalCafe(collisionWorld, textures, poolGeo);
     this.buildShophouses(collisionWorld, textures, poolGeo);
+    this.buildTownUrbanDetails(collisionWorld, textures);
   }
 
   public updateNightLighting(
@@ -425,6 +439,7 @@ export class TownProps {
     this.amberHalos.length = 0;
     this.groundPools.length = 0;
     this.windowSpills.length = 0;
+    this.acMounts.length = 0;
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -940,15 +955,56 @@ export class TownProps {
     const ironMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x25282e,
-        roughness: 0.62,
-        metalness: 0.45,
+        roughness: 0.58,
+        metalness: 0.52,
       }),
     );
 
-    const baseGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.2, 0.45, 7));
-    const poleGeo = this.trackGeo(new THREE.CylinderGeometry(0.055, 0.085, 4.1, 7));
-    const armGeo = this.trackGeo(new THREE.BoxGeometry(1.05, 0.07, 0.07));
-    const hoodGeo = this.trackGeo(new THREE.ConeGeometry(0.28, 0.18, 6));
+    const ironParts: THREE.BufferGeometry[] = [];
+    const basePlinth = new THREE.CylinderGeometry(0.15, 0.22, 0.44, 8);
+    basePlinth.translate(0, 0.22, 0);
+    ironParts.push(basePlinth);
+
+    const baseCollar = new THREE.CylinderGeometry(0.115, 0.145, 0.16, 8);
+    baseCollar.translate(0, 0.52, 0);
+    ironParts.push(baseCollar);
+
+    const polePart = new THREE.CylinderGeometry(0.052, 0.088, 3.68, 8);
+    polePart.translate(0, 2.38, 0);
+    ironParts.push(polePart);
+
+    const midRing = new THREE.TorusGeometry(0.082, 0.018, 6, 10);
+    midRing.rotateX(Math.PI / 2);
+    midRing.translate(0, 3.45, 0);
+    ironParts.push(midRing);
+
+    const finial = new THREE.SphereGeometry(0.072, 8, 6);
+    finial.translate(0, 4.24, 0);
+    ironParts.push(finial);
+
+    const armPart = new THREE.BoxGeometry(1.06, 0.068, 0.068);
+    armPart.rotateZ(0.14);
+    armPart.translate(0.49, 4.06, 0);
+    ironParts.push(armPart);
+
+    const bracePart = new THREE.BoxGeometry(0.66, 0.044, 0.044);
+    bracePart.rotateZ(0.68);
+    bracePart.translate(0.24, 3.74, 0);
+    ironParts.push(bracePart);
+
+    const hoodCap = new THREE.ConeGeometry(0.3, 0.2, 8);
+    hoodCap.translate(0.95, 4.13, 0);
+    ironParts.push(hoodCap);
+
+    const hoodRim = new THREE.CylinderGeometry(0.3, 0.28, 0.04, 8);
+    hoodRim.translate(0.95, 4.03, 0);
+    ironParts.push(hoodRim);
+
+    const lampPostGeo = this.trackGeo(safeMergeGeometries(ironParts, { keepUv: false }));
+    for (let p = 0; p < ironParts.length; p += 1) {
+      ironParts[p].dispose();
+    }
+
     const bulbGeo = this.trackGeo(new THREE.SphereGeometry(0.14, 8, 6));
 
     const lampPlacements: Array<{ x: number; z: number; rotY: number }> = [
@@ -982,35 +1038,20 @@ export class TownProps {
       lamp.position.set(x, baseY, z);
       lamp.rotation.y = rotY;
 
-      const base = new THREE.Mesh(baseGeo, ironMat);
-      base.position.y = 0.22;
-      base.castShadow = true;
-      lamp.add(base);
+      const postMesh = new THREE.Mesh(lampPostGeo, ironMat);
+      postMesh.castShadow = true;
+      postMesh.receiveShadow = true;
+      lamp.add(postMesh);
 
-      const pole = new THREE.Mesh(poleGeo, ironMat);
-      pole.position.y = 2.05;
-      pole.castShadow = true;
-      lamp.add(pole);
-
-      const arm = new THREE.Mesh(armGeo, ironMat);
-      arm.position.set(0.48, 4.05, 0);
-      arm.rotation.z = 0.12;
-      arm.castShadow = true;
-      lamp.add(arm);
-
-      const tipX = 0.94;
-      const tipY = 4.04;
-
-      const hood = new THREE.Mesh(hoodGeo, ironMat);
-      hood.position.set(tipX, tipY + 0.08, 0);
-      lamp.add(hood);
+      const tipX = 0.95;
+      const tipY = 3.96;
 
       const bulb = new THREE.Mesh(bulbGeo, this.streetBulbMat);
-      bulb.position.set(tipX, tipY - 0.06, 0);
+      bulb.position.set(tipX, tipY, 0);
       lamp.add(bulb);
 
       const halo = new THREE.Sprite(glowResources.haloSpriteMat);
-      halo.position.set(tipX, tipY - 0.06, 0);
+      halo.position.set(tipX, tipY, 0);
       halo.scale.set(2.35, 2.35, 1);
       halo.renderOrder = 10;
       halo.frustumCulled = false;
@@ -1029,7 +1070,7 @@ export class TownProps {
       const swWorldZ = z + sinR * 0.4;
 
       collisionWorld.addFadeableCylinder(
-        [base, pole, arm, hood, bulb],
+        [postMesh, bulb],
         x + cosR * 0.25,
         z - sinR * 0.25,
         0.65,
@@ -1627,13 +1668,57 @@ export class TownProps {
       ceilingY,
     ); // Doorway lintel (y = 4.94..6.00)
 
-    // Storefront dusty glass windows flanking the open doorway
+    // Storefront dusty glass windows with merged frames, mullions & sills flanking doorway
     const frontWinGeo = this.trackGeo(new THREE.BoxGeometry(2.6, 1.85, 0.08));
+    const storeWinTrimParts: THREE.BufferGeometry[] = [];
+    const topLintel = new THREE.BoxGeometry(2.86, 0.14, 0.16);
+    topLintel.translate(0, 0.96, 0);
+    storeWinTrimParts.push(topLintel);
+    const botSill = new THREE.BoxGeometry(2.94, 0.16, 0.22);
+    botSill.translate(0, -0.96, 0.03);
+    storeWinTrimParts.push(botSill);
+    for (const sx of [-1.34, 0, 1.34]) {
+      const bar = new THREE.BoxGeometry(sx === 0 ? 0.08 : 0.14, 1.88, 0.14);
+      bar.translate(sx, 0, 0);
+      storeWinTrimParts.push(bar);
+    }
+    const storeWinTrimGeo = this.trackGeo(safeMergeGeometries(storeWinTrimParts, { keepUv: false }));
+    for (let p = 0; p < storeWinTrimParts.length; p += 1) {
+      storeWinTrimParts[p].dispose();
+    }
+
     for (const wx of [-21.7, -14.3]) {
       const win = new THREE.Mesh(frontWinGeo, glassMat);
       win.position.set(wx, floorY + 1.55, maxZ + 0.02);
       store.add(win);
+
+      const frame = new THREE.Mesh(storeWinTrimGeo, metalMat);
+      frame.position.set(wx, floorY + 1.55, maxZ + 0.05);
+      frame.castShadow = true;
+      store.add(frame);
     }
+
+    // Side-wall louvered transom vents (zero Z-fighting)
+    const ventParts: THREE.BufferGeometry[] = [];
+    const ventFrame = new THREE.BoxGeometry(0.08, 0.48, 1.35);
+    ventParts.push(ventFrame);
+    for (let l = -1; l <= 1; l += 1) {
+      const slat = new THREE.BoxGeometry(0.11, 0.05, 1.24);
+      slat.rotateZ(0.42);
+      slat.translate(0.02, l * 0.12, 0);
+      ventParts.push(slat);
+    }
+    const sideVentGeo = this.trackGeo(safeMergeGeometries(ventParts, { keepUv: false }));
+    for (let p = 0; p < ventParts.length; p += 1) {
+      ventParts[p].dispose();
+    }
+    const westVent = new THREE.Mesh(sideVentGeo, metalMat);
+    westVent.position.set(minX - 0.02, floorY + 2.95, -14.6);
+    westVent.rotation.y = Math.PI;
+    store.add(westVent);
+    const eastVent = new THREE.Mesh(sideVentGeo, metalMat);
+    eastVent.position.set(maxX + 0.02, floorY + 2.95, -16.8);
+    store.add(eastVent);
 
     // Open aluminum-framed glass doors swung outward beside doorway
     const doorLeafGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 2.55, 0.95));
@@ -1647,7 +1732,7 @@ export class TownProps {
     rightDoor.rotation.y = 0.25;
     store.add(rightDoor);
 
-    // Roof Slab + Parapet Trim + Signboard + Rooftop AC Condenser
+    // Roof Slab + Parapet Trim + Awning + Weathered TENGAH MART Signboard + AC Condenser
     const roofSlabGeo = this.trackGeo(new THREE.BoxGeometry(12.6, 0.32, 10.6));
     const roofSlab = new THREE.Mesh(roofSlabGeo, tileFloorMat);
     roofSlab.position.set(-18, ceilingY + 0.16, -16);
@@ -1665,16 +1750,55 @@ export class TownProps {
     stripeBand.position.set(-18, ceilingY + 0.25, maxZ + 0.19);
     store.add(stripeBand);
 
-    const signGeo = this.trackGeo(new THREE.BoxGeometry(5.6, 0.82, 0.16));
+    // Storefront protective awning + orange valance trim + brackets (keeps doorway clear)
+    const storeAwningGeo = this.trackGeo(new THREE.BoxGeometry(11.6, 0.11, 1.45));
+    const storeAwning = new THREE.Mesh(storeAwningGeo, stripeGreenMat);
+    storeAwning.position.set(-18, doorTopY + 0.04, maxZ + 0.72);
+    storeAwning.rotation.x = 0.16;
+    storeAwning.castShadow = true;
+    store.add(storeAwning);
+
+    const storeValanceGeo = this.trackGeo(new THREE.BoxGeometry(11.62, 0.16, 0.07));
+    const storeValance = new THREE.Mesh(storeValanceGeo, accentOrangeMat);
+    storeValance.position.set(-18, doorTopY - 0.12, maxZ + 1.44);
+    store.add(storeValance);
+
+    const strutGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 0.07, 1.15));
+    for (const bx of [-22.4, -19.8, -16.2, -13.6]) {
+      const strut = new THREE.Mesh(strutGeo, metalMat);
+      strut.position.set(bx, doorTopY - 0.24, maxZ + 0.55);
+      strut.rotation.x = -0.35;
+      store.add(strut);
+    }
+
+    const signGeo = this.trackGeo(new THREE.BoxGeometry(5.6, 0.86, 0.16));
     const sign = new THREE.Mesh(signGeo, stripeGreenMat);
-    sign.position.set(-18, doorTopY + 0.52, maxZ + 0.12);
+    sign.position.set(-18, doorTopY + 0.58, maxZ + 0.12);
     store.add(sign);
+
+    const martFaceMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.signTengahMart,
+        roughness: 0.78,
+        metalness: 0.08,
+      }),
+    );
+    const martFaceGeo = this.trackGeo(new THREE.PlaneGeometry(5.44, 0.76));
+    const martFace = new THREE.Mesh(martFaceGeo, martFaceMat);
+    martFace.position.set(-18, doorTopY + 0.58, maxZ + 0.215);
+    store.add(martFace);
 
     const acGeo = this.trackGeo(new THREE.BoxGeometry(1.1, 0.72, 0.75));
     const acUnit = new THREE.Mesh(acGeo, metalMat);
     acUnit.position.set(-21.5, ceilingY + 0.68, -18.5);
     acUnit.castShadow = true;
     store.add(acUnit);
+
+    // Wall-mounted exterior AC condensers
+    this.acMounts.push(
+      { x: minX - 0.02, y: floorY + 2.45, z: -17.8, yaw: -Math.PI / 2 },
+      { x: -14.4, y: floorY + 2.45, z: minZ - 0.02, yaw: Math.PI },
+    );
 
     collisionWorld.addCameraBox(
       minX - 0.35,
@@ -1683,6 +1807,14 @@ export class TownProps {
       maxX + 0.35,
       ceilingY + 1.0,
       maxZ + 0.35,
+    );
+    collisionWorld.addCameraBox(
+      minX + 0.2,
+      doorTopY - 0.22,
+      maxZ,
+      maxX - 0.2,
+      doorTopY + 0.3,
+      maxZ + 1.5,
     );
 
     // Interior Props: 2 Stocked Gondola Shelf Aisles (leaving wide central walkway!)
@@ -1906,7 +2038,70 @@ export class TownProps {
       cafe.add(shutter);
     }
 
-    // Café Ceiling Slab, Pitched Roof, Front Awning & Signboard
+    // Merged recessed louvered tropical shuttered windows (front flanking & side walls)
+    const cafeWinFrameParts: THREE.BufferGeometry[] = [];
+    const cTop = new THREE.BoxGeometry(1.75, 0.11, 0.15);
+    cTop.translate(0, 0.68, 0);
+    cafeWinFrameParts.push(cTop);
+    const cBot = new THREE.BoxGeometry(1.86, 0.13, 0.22);
+    cBot.translate(0, -0.68, 0.035);
+    cafeWinFrameParts.push(cBot);
+    for (const sx of [-0.82, 0.82]) {
+      const jamb = new THREE.BoxGeometry(0.11, 1.32, 0.14);
+      jamb.translate(sx, 0, 0);
+      cafeWinFrameParts.push(jamb);
+    }
+    const cafeWinFrameGeo = this.trackGeo(safeMergeGeometries(cafeWinFrameParts, { keepUv: false }));
+    for (let p = 0; p < cafeWinFrameParts.length; p += 1) {
+      cafeWinFrameParts[p].dispose();
+    }
+
+    const cafeShutterParts: THREE.BufferGeometry[] = [];
+    for (const leafX of [-0.38, 0.38]) {
+      for (const stileOff of [-0.31, 0.31]) {
+        const stile = new THREE.BoxGeometry(0.06, 1.2, 0.05);
+        stile.translate(leafX + stileOff, 0, 0.04);
+        cafeShutterParts.push(stile);
+      }
+      for (const railY of [-0.56, 0.56]) {
+        const rail = new THREE.BoxGeometry(0.68, 0.07, 0.05);
+        rail.translate(leafX, railY, 0.04);
+        cafeShutterParts.push(rail);
+      }
+      for (let s = -2; s <= 2; s += 1) {
+        const slat = new THREE.BoxGeometry(0.58, 0.045, 0.085);
+        slat.rotateX(-0.5);
+        slat.translate(leafX, s * 0.19, 0.05);
+        cafeShutterParts.push(slat);
+      }
+    }
+    const cafeShutterGeo = this.trackGeo(safeMergeGeometries(cafeShutterParts, { keepUv: false }));
+    for (let p = 0; p < cafeShutterParts.length; p += 1) {
+      cafeShutterParts[p].dispose();
+    }
+
+    const cafeWinPlacements: Array<{ x: number; z: number; rotY: number }> = [
+      { x: 14.3, z: maxZ + 0.03, rotY: 0 },
+      { x: 22.7, z: maxZ + 0.03, rotY: 0 },
+      { x: minX - 0.03, z: -15.6, rotY: -Math.PI / 2 },
+      { x: maxX + 0.03, z: -15.6, rotY: Math.PI / 2 },
+    ];
+    for (let w = 0; w < cafeWinPlacements.length; w += 1) {
+      const wp = cafeWinPlacements[w];
+      const frame = new THREE.Mesh(cafeWinFrameGeo, darkWoodMat);
+      frame.position.set(wp.x, floorY + 1.65, wp.z);
+      frame.rotation.y = wp.rotY;
+      frame.castShadow = true;
+      cafe.add(frame);
+
+      const louvers = new THREE.Mesh(cafeShutterGeo, tealTrimMat);
+      louvers.position.set(wp.x, floorY + 1.65, wp.z);
+      louvers.rotation.y = wp.rotY;
+      louvers.castShadow = true;
+      cafe.add(louvers);
+    }
+
+    // Café Ceiling Slab, Pitched Roof, Enriched Front Awning & Weathered KOPI CAFE Signboard
     const ceilingSlabGeo = this.trackGeo(new THREE.BoxGeometry(13.2, 0.24, 11.0));
     const ceilingSlab = new THREE.Mesh(ceilingSlabGeo, darkWoodMat);
     ceilingSlab.position.set(cx, ceilingY + 0.12, cz);
@@ -1930,10 +2125,42 @@ export class TownProps {
     awning.castShadow = true;
     cafe.add(awning);
 
-    const signGeo = this.trackGeo(new THREE.BoxGeometry(5.2, 0.72, 0.16));
+    const cafeValanceGeo = this.trackGeo(new THREE.BoxGeometry(12.24, 0.18, 0.08));
+    const cafeValance = new THREE.Mesh(cafeValanceGeo, tealTrimMat);
+    cafeValance.position.set(cx, doorTopY - 0.14, maxZ + 1.84);
+    cafe.add(cafeValance);
+
+    const braceGeo = this.trackGeo(new THREE.BoxGeometry(0.1, 0.09, 1.4));
+    for (const bx of [13.2, 16.2, 20.8, 23.8]) {
+      const brace = new THREE.Mesh(braceGeo, darkWoodMat);
+      brace.position.set(bx, doorTopY - 0.28, maxZ + 0.65);
+      brace.rotation.x = -0.42;
+      cafe.add(brace);
+    }
+
+    const signGeo = this.trackGeo(new THREE.BoxGeometry(5.2, 0.76, 0.16));
     const sign = new THREE.Mesh(signGeo, tealTrimMat);
     sign.position.set(cx, doorTopY + 0.56, maxZ + 0.14);
     cafe.add(sign);
+
+    const cafeFaceMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.signKopiCafe,
+        roughness: 0.8,
+        metalness: 0.06,
+      }),
+    );
+    const cafeFaceGeo = this.trackGeo(new THREE.PlaneGeometry(5.04, 0.66));
+    const cafeFace = new THREE.Mesh(cafeFaceGeo, cafeFaceMat);
+    cafeFace.position.set(cx, doorTopY + 0.56, maxZ + 0.235);
+    cafe.add(cafeFace);
+
+    this.acMounts.push({
+      x: minX - 0.02,
+      y: floorY + 2.5,
+      z: -19.0,
+      yaw: -Math.PI / 2,
+    });
 
     collisionWorld.addCameraBox(
       minX - 0.35,
@@ -2075,15 +2302,49 @@ export class TownProps {
       }),
     );
 
-    const crateMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x7a5b3e,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.025,
-        roughnessMap: textures.pierTimber.roughnessMap,
-        roughness: 1.0,
-      }),
-    );
+    // Reusable merged recessed window frame (+X facing)
+    const winFrameParts: THREE.BufferGeometry[] = [];
+    const lintelPart = new THREE.BoxGeometry(0.16, 0.11, 1.18);
+    lintelPart.translate(0, 0.58, 0);
+    winFrameParts.push(lintelPart);
+    const sillPart = new THREE.BoxGeometry(0.22, 0.11, 1.26);
+    sillPart.translate(0.03, -0.58, 0);
+    winFrameParts.push(sillPart);
+    for (const sz of [-0.54, 0.54]) {
+      const jamb = new THREE.BoxGeometry(0.14, 1.12, 0.1);
+      jamb.translate(0, 0, sz);
+      winFrameParts.push(jamb);
+    }
+    const shophouseWinFrameGeo = this.trackGeo(safeMergeGeometries(winFrameParts, { keepUv: false }));
+    for (let p = 0; p < winFrameParts.length; p += 1) {
+      winFrameParts[p].dispose();
+    }
+
+    // Reusable merged louvered tropical shutter leaf (+X facing, centered around local origin)
+    const shutterLeafParts: THREE.BufferGeometry[] = [];
+    for (const stileZ of [-0.205, 0.205]) {
+      const stile = new THREE.BoxGeometry(0.045, 1.04, 0.055);
+      stile.translate(0, 0, stileZ);
+      shutterLeafParts.push(stile);
+    }
+    for (const railY of [-0.48, 0.48]) {
+      const rail = new THREE.BoxGeometry(0.045, 0.065, 0.45);
+      rail.translate(0, railY, 0);
+      shutterLeafParts.push(rail);
+    }
+    for (let s = -2; s <= 2; s += 1) {
+      const slat = new THREE.BoxGeometry(0.078, 0.042, 0.36);
+      slat.rotateZ(0.45);
+      slat.translate(0.01, s * 0.17, 0);
+      shutterLeafParts.push(slat);
+    }
+    const shutterLeafGeo = this.trackGeo(safeMergeGeometries(shutterLeafParts, { keepUv: false }));
+    for (let p = 0; p < shutterLeafParts.length; p += 1) {
+      shutterLeafParts[p].dispose();
+    }
+
+    const corbelGeo = this.trackGeo(new THREE.BoxGeometry(0.56, 0.08, 0.09));
+    const litPaneGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 0.94, 0.88));
 
     for (let i = 0; i < SHOPHOUSE_SPECS.length; i += 1) {
       const s = SHOPHOUSE_SPECS[i];
@@ -2182,6 +2443,14 @@ export class TownProps {
       awning.receiveShadow = true;
       house.add(awning);
 
+      // Decorative front awning valance trim along drip edge
+      const valanceGeo = this.trackGeo(
+        new THREE.BoxGeometry(0.08, 0.17, s.frontSpan + 0.24),
+      );
+      const valance = new THREE.Mesh(valanceGeo, trimMat);
+      valance.position.set(frontX + awningDepth - 0.02, 2.57, 0);
+      house.add(valance);
+
       const postGeo = this.trackGeo(new THREE.BoxGeometry(0.18, 2.68, 0.18));
       const postLocalX = frontX + (awningDepth - 0.18);
       for (const pz of [-s.frontSpan * 0.42, 0, s.frontSpan * 0.42]) {
@@ -2189,6 +2458,12 @@ export class TownProps {
         post.position.set(postLocalX, 1.45, pz);
         post.castShadow = true;
         house.add(post);
+
+        const corbel = new THREE.Mesh(corbelGeo, trimMat);
+        corbel.position.set(postLocalX - 0.2, 2.42, pz);
+        corbel.rotation.z = 0.65;
+        house.add(corbel);
+
         collisionWorld.addCircle(toWorldX(postLocalX, pz), toWorldZ(postLocalX, pz), 0.16);
       }
 
@@ -2197,22 +2472,46 @@ export class TownProps {
       door.position.set(frontX + 0.02, 1.32, 0);
       house.add(door);
 
-      const winGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 1.15, 1.05));
-      const litPaneGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 0.94, 0.84));
+      const addDetailedWindow = (wy: number, wz: number, isLit: boolean, paneSeed: number): void => {
+        const frame = new THREE.Mesh(shophouseWinFrameGeo, trimMat);
+        frame.position.set(frontX + 0.055, wy, wz);
+        frame.castShadow = true;
+        house.add(frame);
+
+        if (isLit) {
+          const paneMat = paneSeed % 2 === 0 ? this.litWindowMatWarm : this.litWindowMatAmber;
+          const pane = new THREE.Mesh(litPaneGeo, paneMat);
+          pane.position.set(frontX + 0.045, wy, wz);
+          house.add(pane);
+
+          for (const dir of [-1, 1] as const) {
+            const openLeaf = new THREE.Mesh(shutterLeafGeo, shutterMat);
+            openLeaf.position.set(frontX + 0.1, wy, wz + dir * 0.76);
+            openLeaf.rotation.y = dir * -0.25;
+            openLeaf.castShadow = true;
+            house.add(openLeaf);
+          }
+        } else {
+          const darkBacking = new THREE.Mesh(litPaneGeo, darkInteriorMat);
+          darkBacking.position.set(frontX + 0.02, wy, wz);
+          house.add(darkBacking);
+
+          for (const dir of [-1, 1] as const) {
+            const closedLeaf = new THREE.Mesh(shutterLeafGeo, shutterMat);
+            closedLeaf.position.set(frontX + 0.065, wy, wz + dir * 0.235);
+            closedLeaf.castShadow = true;
+            house.add(closedLeaf);
+          }
+        }
+      };
+
       const groundOffsets = [-s.frontSpan * 0.27, s.frontSpan * 0.27];
       for (let wIdx = 0; wIdx < groundOffsets.length; wIdx += 1) {
         const wz = groundOffsets[wIdx];
         const isLit = s.litGroundWindowIndex === wIdx;
-        const winFrame = new THREE.Mesh(winGeo, isLit ? trimMat : shutterMat);
-        winFrame.position.set(frontX + 0.03, 1.65, wz);
-        house.add(winFrame);
+        addDetailedWindow(1.65, wz, isLit, i);
 
         if (isLit) {
-          const paneMat = i % 2 === 0 ? this.litWindowMatWarm : this.litWindowMatAmber;
-          const pane = new THREE.Mesh(litPaneGeo, paneMat);
-          pane.position.set(frontX + 0.095, 1.65, wz);
-          house.add(pane);
-
           const spill = new THREE.Mesh(poolGeo, this.windowSpillMat);
           spill.position.set(
             toWorldX(frontX + 0.85, wz),
@@ -2227,33 +2526,55 @@ export class TownProps {
         }
       }
 
+      // Signboard backing + weathered canvas faceplate
       const signGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.58, 3.6));
       const sign = new THREE.Mesh(signGeo, signMat);
       sign.position.set(frontX + 0.1, 2.98, 0);
       house.add(sign);
+
+      const signTex = textures.shophouseSigns[i % textures.shophouseSigns.length];
+      const signFaceMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          map: signTex,
+          roughness: 0.8,
+          metalness: 0.05,
+        }),
+      );
+      const signFaceGeo = this.trackGeo(new THREE.PlaneGeometry(3.44, 0.48));
+      signFaceGeo.rotateY(Math.PI / 2);
+      const signFace = new THREE.Mesh(signFaceGeo, signFaceMat);
+      signFace.position.set(frontX + 0.185, 2.98, 0);
+      house.add(signFace);
 
       if (s.stories === 2) {
         const upperOffsets = [-s.frontSpan * 0.28, 0, s.frontSpan * 0.28];
         for (let wIdx = 0; wIdx < upperOffsets.length; wIdx += 1) {
           const wz = upperOffsets[wIdx];
           const isLit = s.litUpperWindowIndex === wIdx;
-          const upperWin = new THREE.Mesh(winGeo, isLit ? trimMat : shutterMat);
-          upperWin.position.set(frontX + 0.03, 4.45, wz);
-          house.add(upperWin);
-
-          if (isLit) {
-            const paneMat =
-              (i + wIdx) % 2 === 0 ? this.litWindowMatWarm : this.litWindowMatAmber;
-            const pane = new THREE.Mesh(litPaneGeo, paneMat);
-            pane.position.set(frontX + 0.095, 4.45, wz);
-            house.add(pane);
-          }
+          addDetailedWindow(4.45, wz, isLit, i + wIdx);
         }
 
         if (s.hasBalcony) {
-          const railGeo = this.trackGeo(
-            new THREE.BoxGeometry(0.12, 0.72, s.frontSpan * 0.85),
-          );
+          const railSpan = s.frontSpan * 0.85;
+          const railParts: THREE.BufferGeometry[] = [];
+          const topBar = new THREE.BoxGeometry(0.12, 0.08, railSpan);
+          topBar.translate(0, 0.34, 0);
+          railParts.push(topBar);
+          const botBar = new THREE.BoxGeometry(0.12, 0.08, railSpan);
+          botBar.translate(0, -0.32, 0);
+          railParts.push(botBar);
+          const balusterCount = 9;
+          for (let b = 0; b < balusterCount; b += 1) {
+            const bz = THREE.MathUtils.lerp(-railSpan * 0.48, railSpan * 0.48, b / (balusterCount - 1));
+            const post = new THREE.BoxGeometry(0.07, 0.62, 0.07);
+            post.translate(0, 0.01, bz);
+            railParts.push(post);
+          }
+          const railGeo = this.trackGeo(safeMergeGeometries(railParts, { keepUv: false }));
+          for (let p = 0; p < railParts.length; p += 1) {
+            railParts[p].dispose();
+          }
+
           const rail = new THREE.Mesh(railGeo, trimMat);
           rail.position.set(frontX + (awningDepth - 0.16), 3.35, 0);
           rail.castShadow = true;
@@ -2267,26 +2588,25 @@ export class TownProps {
       vine.castShadow = true;
       house.add(vine);
 
-      const crateLocalX = frontX + 0.65;
-      const crateLocalZ = -s.frontSpan * 0.24;
-      const crateGeo = this.trackGeo(new THREE.BoxGeometry(0.75, 0.68, 0.75));
-      const crate = new THREE.Mesh(crateGeo, crateMat);
-      crate.position.set(crateLocalX, 0.58, crateLocalZ);
-      crate.rotation.y = 0.25 + i * 0.3;
-      crate.castShadow = true;
-      crate.receiveShadow = true;
-      house.add(crate);
+      // Exterior wall-mounted AC condenser locations (side walls, clear of front windows)
+      this.acMounts.push({
+        x: toWorldX(0.6, s.frontSpan * 0.5 + 0.02),
+        y: baseY + 2.35,
+        z: toWorldZ(0.6, s.frontSpan * 0.5 + 0.02),
+        yaw: s.yaw,
+      });
+      if (s.stories === 2) {
+        this.acMounts.push({
+          x: toWorldX(-0.8, -s.frontSpan * 0.5 - 0.02),
+          y: baseY + 4.15,
+          z: toWorldZ(-0.8, -s.frontSpan * 0.5 - 0.02),
+          yaw: s.yaw + Math.PI,
+        });
+      }
 
       this.group.add(house);
 
       collisionWorld.addBox(s.cx, s.cz, s.widthDepth, s.frontSpan, s.yaw);
-      collisionWorld.addBox(
-        toWorldX(crateLocalX, crateLocalZ),
-        toWorldZ(crateLocalX, crateLocalZ),
-        0.82,
-        0.82,
-        s.yaw + 0.25 + i * 0.3,
-      );
 
       // Axis-aligned world bounds for camera spring-arm occlusion
       const isZRotated = Math.abs(sinR) > 0.5;
@@ -2315,5 +2635,293 @@ export class TownProps {
         awningCenterWorldZ + awningHalfZ,
       );
     }
+  }
+
+  private buildTownUrbanDetails(
+    collisionWorld: CollisionWorld,
+    textures: ProceduralTextureLibrary,
+  ): void {
+    const dummy = new THREE.Object3D();
+
+    // 1. Instanced Exterior Wall-Mounted AC Condenser Boxes
+    if (this.acMounts.length > 0) {
+      const acMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xd0cec4,
+          roughness: 0.62,
+          metalness: 0.28,
+        }),
+      );
+      const acGrilleMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x202428,
+          roughness: 0.72,
+          metalness: 0.35,
+        }),
+      );
+
+      const casingParts: THREE.BufferGeometry[] = [];
+      const body = new THREE.BoxGeometry(0.78, 0.54, 0.34);
+      body.translate(0, 0, 0.17);
+      casingParts.push(body);
+      for (const bx of [-0.26, 0.26]) {
+        const arm = new THREE.BoxGeometry(0.055, 0.06, 0.3);
+        arm.translate(bx, -0.3, 0.15);
+        casingParts.push(arm);
+        const wallPlate = new THREE.BoxGeometry(0.055, 0.24, 0.035);
+        wallPlate.translate(bx, -0.39, 0.018);
+        casingParts.push(wallPlate);
+      }
+      const pipe = new THREE.CylinderGeometry(0.024, 0.024, 0.62, 6);
+      pipe.translate(0.41, -0.22, 0.05);
+      casingParts.push(pipe);
+
+      const acCasingGeo = this.trackGeo(safeMergeGeometries(casingParts, { keepUv: false }));
+      for (let i = 0; i < casingParts.length; i += 1) {
+        casingParts[i].dispose();
+      }
+
+      const grilleParts: THREE.BufferGeometry[] = [];
+      const fanDisc = new THREE.CylinderGeometry(0.185, 0.185, 0.025, 12);
+      fanDisc.rotateX(Math.PI / 2);
+      fanDisc.translate(-0.11, 0, 0.348);
+      grilleParts.push(fanDisc);
+      for (let s = -1; s <= 1; s += 1) {
+        const louver = new THREE.BoxGeometry(0.22, 0.035, 0.022);
+        louver.translate(0.22, s * 0.1, 0.348);
+        grilleParts.push(louver);
+      }
+      const acGrilleGeo = this.trackGeo(safeMergeGeometries(grilleParts, { keepUv: false }));
+      for (let i = 0; i < grilleParts.length; i += 1) {
+        grilleParts[i].dispose();
+      }
+
+      const acCasings = new THREE.InstancedMesh(acCasingGeo, acMat, this.acMounts.length);
+      acCasings.name = 'InstancedAcCondensers';
+      acCasings.castShadow = true;
+      acCasings.receiveShadow = true;
+
+      const acGrilles = new THREE.InstancedMesh(acGrilleGeo, acGrilleMat, this.acMounts.length);
+      acGrilles.name = 'InstancedAcGrilles';
+
+      for (let i = 0; i < this.acMounts.length; i += 1) {
+        const m = this.acMounts[i];
+        dummy.position.set(m.x, m.y, m.z);
+        dummy.rotation.set(0, m.yaw, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        acCasings.setMatrixAt(i, dummy.matrix);
+        acGrilles.setMatrixAt(i, dummy.matrix);
+      }
+      acCasings.instanceMatrix.needsUpdate = true;
+      acGrilles.instanceMatrix.needsUpdate = true;
+      this.instancedMeshes.push(acCasings, acGrilles);
+      this.group.add(acCasings, acGrilles);
+    }
+
+    // 2. Instanced Tropical Park Benches (slatted wood + cast iron legs/arms)
+    const benchWoodMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x875f3d,
+        map: textures.pierTimber.map,
+        bumpMap: textures.pierTimber.bumpMap,
+        bumpScale: 0.025,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 1.0,
+      }),
+    );
+    const benchIronMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x24292e,
+        roughness: 0.56,
+        metalness: 0.52,
+      }),
+    );
+
+    const benchWoodParts: THREE.BufferGeometry[] = [];
+    for (const sz of [-0.14, 0.0, 0.14]) {
+      const plank = new THREE.BoxGeometry(1.74, 0.045, 0.11);
+      plank.translate(0, 0.44, sz);
+      benchWoodParts.push(plank);
+    }
+    for (const [by, bz] of [
+      [0.64, -0.25],
+      [0.78, -0.29],
+    ] as const) {
+      const slat = new THREE.BoxGeometry(1.74, 0.11, 0.045);
+      slat.rotateX(-0.22);
+      slat.translate(0, by, bz);
+      benchWoodParts.push(slat);
+    }
+    const benchWoodGeo = this.trackGeo(safeMergeGeometries(benchWoodParts, { keepUv: true }));
+    for (let i = 0; i < benchWoodParts.length; i += 1) {
+      benchWoodParts[i].dispose();
+    }
+
+    const benchIronParts: THREE.BufferGeometry[] = [];
+    for (const lx of [-0.74, 0.74]) {
+      const frontLeg = new THREE.BoxGeometry(0.06, 0.44, 0.06);
+      frontLeg.translate(lx, 0.22, 0.18);
+      benchIronParts.push(frontLeg);
+      const backLeg = new THREE.BoxGeometry(0.06, 0.82, 0.06);
+      backLeg.rotateX(-0.14);
+      backLeg.translate(lx, 0.4, -0.22);
+      benchIronParts.push(backLeg);
+      const seatBar = new THREE.BoxGeometry(0.06, 0.05, 0.44);
+      seatBar.translate(lx, 0.405, -0.02);
+      benchIronParts.push(seatBar);
+      const armRest = new THREE.BoxGeometry(0.065, 0.045, 0.42);
+      armRest.translate(lx, 0.61, 0.0);
+      benchIronParts.push(armRest);
+      const armPost = new THREE.BoxGeometry(0.045, 0.19, 0.045);
+      armPost.translate(lx, 0.515, 0.16);
+      benchIronParts.push(armPost);
+    }
+    const benchIronGeo = this.trackGeo(safeMergeGeometries(benchIronParts, { keepUv: false }));
+    for (let i = 0; i < benchIronParts.length; i += 1) {
+      benchIronParts[i].dispose();
+    }
+
+    const benchPlacements: Array<{ x: number; y: number; z: number; yaw: number }> = [
+      // Void-Deck Plaza perimeter bays (floorY = 2.24)
+      { x: 16.5, y: 2.24, z: 13.8, yaw: 0 },
+      { x: 25.5, y: 2.24, z: 13.8, yaw: 0 },
+      { x: 16.5, y: 2.24, z: 28.2, yaw: Math.PI },
+      { x: 25.5, y: 2.24, z: 28.2, yaw: Math.PI },
+      // Harbor Pier promenade overlook flanks
+      { x: -7.2, y: TOWN_ELEVATION, z: 72.0, yaw: -0.35 },
+      { x: 7.2, y: TOWN_ELEVATION, z: 72.0, yaw: 0.35 },
+      // Town pocket verges (clear of sidewalks, roads, and doorways)
+      { x: -7.6, y: TOWN_ELEVATION, z: -24.5, yaw: Math.PI / 2 },
+      { x: 7.6, y: TOWN_ELEVATION, z: -24.5, yaw: -Math.PI / 2 },
+      { x: -27.5, y: TOWN_ELEVATION, z: -7.6, yaw: 0 },
+      { x: 28.5, y: TOWN_ELEVATION, z: 7.6, yaw: Math.PI },
+    ];
+
+    const benchWoodInst = new THREE.InstancedMesh(benchWoodGeo, benchWoodMat, benchPlacements.length);
+    benchWoodInst.name = 'InstancedTownBenchWood';
+    benchWoodInst.castShadow = true;
+    benchWoodInst.receiveShadow = true;
+
+    const benchIronInst = new THREE.InstancedMesh(benchIronGeo, benchIronMat, benchPlacements.length);
+    benchIronInst.name = 'InstancedTownBenchIron';
+    benchIronInst.castShadow = true;
+
+    for (let i = 0; i < benchPlacements.length; i += 1) {
+      const b = benchPlacements[i];
+      dummy.position.set(b.x, b.y, b.z);
+      dummy.rotation.set(0, b.yaw, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      benchWoodInst.setMatrixAt(i, dummy.matrix);
+      benchIronInst.setMatrixAt(i, dummy.matrix);
+      collisionWorld.addBox(b.x, b.z, 1.82, 0.72, b.yaw);
+    }
+    benchWoodInst.instanceMatrix.needsUpdate = true;
+    benchIronInst.instanceMatrix.needsUpdate = true;
+    this.instancedMeshes.push(benchWoodInst, benchIronInst);
+    this.group.add(benchWoodInst, benchIronInst);
+
+    // 3. Instanced Framed Coastal Wooden Crates & Ribbed Steel Drums
+    const crateGeo = this.trackGeo(createFramedCrateGeometry());
+    const crateMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x8d6c49,
+        map: textures.pierTimber.map,
+        bumpMap: textures.pierTimber.bumpMap,
+        bumpScale: 0.03,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 1.0,
+      }),
+    );
+
+    const drumGeo = this.trackGeo(createSteelDrumGeometry());
+    const drumMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.58,
+        metalness: 0.42,
+      }),
+    );
+
+    const cratePlacements: Array<[number, number, number, number, number]> = [
+      // Harbor Pier edges (leaving >3.2m center walkway & spawn (0, 85) clear)
+      [-1.92, PIER_BOUNDS.deckY, 82.8, 0.14, 0.88],
+      [1.92, PIER_BOUNDS.deckY, 91.6, -0.25, 0.92],
+      [-1.92, PIER_BOUNDS.deckY, 100.4, 0.32, 0.86],
+      [1.88, PIER_BOUNDS.deckY, 109.2, -0.18, 0.9],
+      // Convenience Store East wall corner & Bus Shelter back corner
+      [-11.3, TOWN_ELEVATION, -12.8, 0.18, 0.94],
+      [-10.9, STREET_BOUNDS.sidewalkY, 12.6, 0.42, 0.88],
+      // Shophouse veranda corners (away from central doors)
+      ...SHOPHOUSE_SPECS.map((s, idx): [number, number, number, number, number] => {
+        const cosR = Math.cos(s.yaw);
+        const sinR = Math.sin(s.yaw);
+        const lx = s.widthDepth * 0.5 + 0.65;
+        const lz = -s.frontSpan * 0.31;
+        return [
+          s.cx + lx * cosR + lz * sinR,
+          TOWN_ELEVATION,
+          s.cz - lx * sinR + lz * cosR,
+          s.yaw + 0.22 + idx * 0.28,
+          0.9,
+        ];
+      }),
+    ];
+
+    const crateInst = new THREE.InstancedMesh(crateGeo, crateMat, cratePlacements.length);
+    crateInst.name = 'InstancedTownCrates';
+    crateInst.castShadow = true;
+    crateInst.receiveShadow = true;
+
+    for (let i = 0; i < cratePlacements.length; i += 1) {
+      const [cx, baseY, cz, rotY, sc] = cratePlacements[i];
+      dummy.position.set(cx, baseY + 0.4 * sc, cz);
+      dummy.rotation.set(0, rotY, 0);
+      dummy.scale.setScalar(sc);
+      dummy.updateMatrix();
+      crateInst.setMatrixAt(i, dummy.matrix);
+      collisionWorld.addBox(cx, cz, 0.88 * sc, 0.88 * sc, rotY);
+    }
+    crateInst.instanceMatrix.needsUpdate = true;
+    this.instancedMeshes.push(crateInst);
+    this.group.add(crateInst);
+
+    const drumPlacements: Array<[number, number, number, number, number]> = [
+      // Harbor Pier
+      [-1.95, PIER_BOUNDS.deckY, 83.75, 0.4, 0x3b6b6c],
+      [1.96, PIER_BOUNDS.deckY, 92.55, 1.1, 0x994b34],
+      [1.94, PIER_BOUNDS.deckY, 108.25, 2.0, 0x9c7634],
+      // Town corners beside shophouses & Convenience Store
+      [-11.35, TOWN_ELEVATION, -13.75, 0.8, 0x3b6b6c],
+      [7.15, TOWN_ELEVATION, 51.4, 1.7, 0x8f4632],
+      [-7.15, TOWN_ELEVATION, -32.8, 2.4, 0x456056],
+      [-32.5, TOWN_ELEVATION, 7.15, 0.3, 0x9c7634],
+      [36.5, TOWN_ELEVATION, -7.15, 1.9, 0x994b34],
+    ];
+
+    const drumInst = new THREE.InstancedMesh(drumGeo, drumMat, drumPlacements.length);
+    drumInst.name = 'InstancedTownDrums';
+    drumInst.castShadow = true;
+    drumInst.receiveShadow = true;
+
+    const drumColor = new THREE.Color();
+    for (let i = 0; i < drumPlacements.length; i += 1) {
+      const [dx, baseY, dz, rotY, hex] = drumPlacements[i];
+      dummy.position.set(dx, baseY + 0.44, dz);
+      dummy.rotation.set(0, rotY, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      drumInst.setMatrixAt(i, dummy.matrix);
+      drumColor.setHex(hex);
+      drumInst.setColorAt(i, drumColor);
+      collisionWorld.addCircle(dx, dz, 0.34);
+    }
+    drumInst.instanceMatrix.needsUpdate = true;
+    if (drumInst.instanceColor) {
+      drumInst.instanceColor.needsUpdate = true;
+    }
+    this.instancedMeshes.push(drumInst);
+    this.group.add(drumInst);
   }
 }
