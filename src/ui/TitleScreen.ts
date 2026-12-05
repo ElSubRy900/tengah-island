@@ -1,0 +1,471 @@
+import type { FxMode } from '../core/Engine';
+import type { ZoneName } from '../world/Terrain';
+
+export interface TitleSaveSummary {
+  hasSave: boolean;
+  zoneName: ZoneName;
+  notesRead: number;
+  notesTotal: number;
+}
+
+export interface SettingsSnapshot {
+  lookSensitivity: number;
+  audioMuted: boolean;
+  fxMode: FxMode;
+}
+
+export interface TitleScreenCallbacks {
+  onContinue: () => void;
+  onNewVoyage: () => void;
+  onBeginFresh: () => void;
+  onSensitivityChange: (value: number) => void;
+  onToggleMute: () => void;
+  onSelectFxMode: (mode: FxMode) => void;
+  onReturnToTitle: () => void;
+  onSettingsPauseChange: (open: boolean) => void;
+}
+
+const FX_OPTIONS: ReadonlyArray<{ mode: FxMode; label: string }> = [
+  { mode: '120hz', label: '⚡ 120Hz' },
+  { mode: 'ultra', label: '✨ Ultra' },
+  { mode: 'bloom', label: '🌟 Bloom' },
+];
+
+export class TitleScreen {
+  private readonly callbacks: TitleScreenCallbacks;
+
+  private readonly titleOverlay: HTMLElement;
+  private readonly primaryBtn: HTMLButtonElement;
+  private readonly primaryTitleEl: HTMLSpanElement;
+  private readonly primaryMetaEl: HTMLSpanElement;
+  private readonly newVoyageBtn: HTMLButtonElement;
+  private readonly titleSettingsBtn: HTMLButtonElement;
+
+  private readonly settingsBackdrop: HTMLDivElement;
+  private readonly settingsModal: HTMLElement;
+  private readonly closeSettingsBtn: HTMLButtonElement;
+  private readonly sensitivitySlider: HTMLInputElement;
+  private readonly sensitivityValueEl: HTMLSpanElement;
+  private readonly settingsMuteBtn: HTMLButtonElement;
+  private readonly fxButtons = new Map<FxMode, HTMLButtonElement>();
+  private readonly returnToTitleBtn: HTMLButtonElement;
+
+  private titleVisibleState = true;
+  private settingsOpenState = false;
+  private openedFromGameplay = false;
+  private hasSaveState = false;
+  private newVoyageArmed = false;
+  private newVoyageArmTimerId: number | null = null;
+  private fadeTimerId: number | null = null;
+
+  constructor(root: HTMLElement, callbacks: TitleScreenCallbacks) {
+    this.callbacks = callbacks;
+
+    // 1. Cinematic Glassmorphism Title Screen Overlay
+    this.titleOverlay = document.createElement('section');
+    this.titleOverlay.id = 'title-screen-overlay';
+    this.titleOverlay.className = 'title-screen-overlay touch-control-interactive';
+    this.titleOverlay.setAttribute('aria-label', 'Tengah Island Title Menu');
+
+    const panel = document.createElement('div');
+    panel.className = 'title-card';
+
+    const kicker = document.createElement('p');
+    kicker.className = 'title-kicker';
+    kicker.textContent = 'SOLE SURVIVOR • OPEN WORLD';
+
+    const title = document.createElement('h1');
+    title.className = 'title-heading';
+    title.textContent = 'TENGAH ISLAND';
+
+    const versionPill = document.createElement('span');
+    versionPill.className = 'title-version-pill';
+    versionPill.textContent = 'v0.8.0 • GOLDEN ARCHIPELAGO';
+
+    const actions = document.createElement('div');
+    actions.className = 'title-actions';
+
+    this.primaryBtn = document.createElement('button');
+    this.primaryBtn.id = 'title-primary-btn';
+    this.primaryBtn.type = 'button';
+    this.primaryBtn.className = 'title-primary-btn touch-control-interactive';
+
+    this.primaryTitleEl = document.createElement('span');
+    this.primaryTitleEl.className = 'title-primary-label';
+    this.primaryTitleEl.textContent = '▶ BEGIN SURVIVAL';
+
+    this.primaryMetaEl = document.createElement('span');
+    this.primaryMetaEl.className = 'title-primary-meta';
+    this.primaryMetaEl.hidden = true;
+
+    this.primaryBtn.append(this.primaryTitleEl, this.primaryMetaEl);
+
+    this.newVoyageBtn = document.createElement('button');
+    this.newVoyageBtn.id = 'title-new-voyage-btn';
+    this.newVoyageBtn.type = 'button';
+    this.newVoyageBtn.className = 'title-secondary-btn touch-control-interactive';
+    this.newVoyageBtn.textContent = '↻ NEW VOYAGE';
+    this.newVoyageBtn.hidden = true;
+
+    this.titleSettingsBtn = document.createElement('button');
+    this.titleSettingsBtn.id = 'title-settings-btn';
+    this.titleSettingsBtn.type = 'button';
+    this.titleSettingsBtn.className = 'title-ghost-btn touch-control-interactive';
+    this.titleSettingsBtn.textContent = '⚙️ SETTINGS';
+
+    actions.append(this.primaryBtn, this.newVoyageBtn, this.titleSettingsBtn);
+    panel.append(kicker, title, versionPill, actions);
+    this.titleOverlay.append(panel);
+
+    // 2. Unified Settings Modal (Title Screen + In-Game)
+    this.settingsBackdrop = document.createElement('div');
+    this.settingsBackdrop.id = 'settings-modal-backdrop';
+    this.settingsBackdrop.className = 'modal-backdrop settings-backdrop';
+    this.settingsBackdrop.hidden = true;
+    this.settingsBackdrop.setAttribute('aria-hidden', 'true');
+
+    this.settingsModal = document.createElement('section');
+    this.settingsModal.id = 'settings-modal';
+    this.settingsModal.className = 'settings-modal touch-control-interactive';
+    this.settingsModal.setAttribute('role', 'dialog');
+    this.settingsModal.setAttribute('aria-modal', 'true');
+    this.settingsModal.setAttribute('aria-label', 'Game Settings');
+
+    const header = document.createElement('header');
+    header.className = 'modal-header';
+
+    const headerTitle = document.createElement('h2');
+    headerTitle.className = 'modal-title';
+    headerTitle.textContent = '⚙️ SETTINGS';
+
+    this.closeSettingsBtn = document.createElement('button');
+    this.closeSettingsBtn.type = 'button';
+    this.closeSettingsBtn.className = 'modal-close-btn touch-control-interactive';
+    this.closeSettingsBtn.setAttribute('aria-label', 'Close settings');
+    this.closeSettingsBtn.textContent = '✕';
+
+    header.append(headerTitle, this.closeSettingsBtn);
+
+    const body = document.createElement('div');
+    body.className = 'settings-body';
+
+    // Touch Look Sensitivity Slider (0.5x – 2.0x)
+    const sensGroup = document.createElement('div');
+    sensGroup.className = 'settings-group';
+
+    const sensLabelRow = document.createElement('div');
+    sensLabelRow.className = 'settings-label-row';
+
+    const sensLabel = document.createElement('label');
+    sensLabel.className = 'settings-label';
+    sensLabel.htmlFor = 'settings-sensitivity-slider';
+    sensLabel.textContent = 'Touch Look Sensitivity';
+
+    this.sensitivityValueEl = document.createElement('span');
+    this.sensitivityValueEl.className = 'settings-value-badge';
+    this.sensitivityValueEl.textContent = '1.00x';
+
+    sensLabelRow.append(sensLabel, this.sensitivityValueEl);
+
+    this.sensitivitySlider = document.createElement('input');
+    this.sensitivitySlider.id = 'settings-sensitivity-slider';
+    this.sensitivitySlider.type = 'range';
+    this.sensitivitySlider.min = '0.5';
+    this.sensitivitySlider.max = '2.0';
+    this.sensitivitySlider.step = '0.05';
+    this.sensitivitySlider.value = '1.0';
+    this.sensitivitySlider.className = 'settings-slider';
+
+    const sensTicks = document.createElement('div');
+    sensTicks.className = 'settings-slider-ticks';
+    sensTicks.innerHTML = '<span>0.5x Slow</span><span>1.0x Default</span><span>2.0x Fast</span>';
+
+    sensGroup.append(sensLabelRow, this.sensitivitySlider, sensTicks);
+
+    // Audio Mute Toggle
+    const audioGroup = document.createElement('div');
+    audioGroup.className = 'settings-group settings-row-between';
+
+    const audioLabel = document.createElement('span');
+    audioLabel.className = 'settings-label';
+    audioLabel.textContent = 'Island Soundscape';
+
+    this.settingsMuteBtn = document.createElement('button');
+    this.settingsMuteBtn.id = 'settings-mute-btn';
+    this.settingsMuteBtn.type = 'button';
+    this.settingsMuteBtn.className = 'settings-toggle-btn touch-control-interactive';
+    this.settingsMuteBtn.textContent = '🔊 Sound On';
+
+    audioGroup.append(audioLabel, this.settingsMuteBtn);
+
+    // Graphics Mode Selector (120Hz / Ultra / Bloom)
+    const fxGroup = document.createElement('div');
+    fxGroup.className = 'settings-group';
+
+    const fxLabel = document.createElement('span');
+    fxLabel.className = 'settings-label';
+    fxLabel.textContent = 'Graphics Mode';
+
+    const fxSegmented = document.createElement('div');
+    fxSegmented.className = 'settings-segmented';
+
+    for (let i = 0; i < FX_OPTIONS.length; i += 1) {
+      const opt = FX_OPTIONS[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'settings-seg-btn touch-control-interactive';
+      btn.dataset.fxMode = opt.mode;
+      btn.textContent = opt.label;
+      this.fxButtons.set(opt.mode, btn);
+      fxSegmented.append(btn);
+    }
+
+    fxGroup.append(fxLabel, fxSegmented);
+
+    // Return to Title (visible only when opened in-game)
+    this.returnToTitleBtn = document.createElement('button');
+    this.returnToTitleBtn.id = 'settings-return-title-btn';
+    this.returnToTitleBtn.type = 'button';
+    this.returnToTitleBtn.className = 'settings-return-btn touch-control-interactive';
+    this.returnToTitleBtn.textContent = '🏝️ Return to Title';
+    this.returnToTitleBtn.hidden = true;
+
+    body.append(sensGroup, audioGroup, fxGroup, this.returnToTitleBtn);
+    this.settingsModal.append(header, body);
+    this.settingsBackdrop.append(this.settingsModal);
+
+    root.append(this.titleOverlay, this.settingsBackdrop);
+
+    // Event wiring
+    this.titleOverlay.addEventListener('pointerdown', this.stopPointerPropagation);
+    this.primaryBtn.addEventListener('click', this.onPrimaryClick);
+    this.newVoyageBtn.addEventListener('click', this.onNewVoyageClick);
+    this.titleSettingsBtn.addEventListener('click', this.onTitleSettingsClick);
+
+    this.settingsBackdrop.addEventListener('pointerdown', this.onSettingsBackdropPointerDown);
+    this.settingsModal.addEventListener('pointerdown', this.stopPointerPropagation);
+    this.closeSettingsBtn.addEventListener('click', this.onCloseSettingsClick);
+    this.sensitivitySlider.addEventListener('input', this.onSensitivityInput);
+    this.settingsMuteBtn.addEventListener('click', this.onSettingsMuteClick);
+    fxSegmented.addEventListener('click', this.onFxSegmentClick);
+    this.returnToTitleBtn.addEventListener('click', this.onReturnToTitleClick);
+    this.fxSegmentedRef = fxSegmented;
+  }
+
+  private readonly fxSegmentedRef: HTMLDivElement;
+
+  public get isTitleVisible(): boolean {
+    return this.titleVisibleState;
+  }
+
+  public get isSettingsOpen(): boolean {
+    return this.settingsOpenState;
+  }
+
+  public show(summary: TitleSaveSummary): void {
+    if (this.fadeTimerId !== null) {
+      window.clearTimeout(this.fadeTimerId);
+      this.fadeTimerId = null;
+    }
+
+    this.hasSaveState = summary.hasSave;
+    this.disarmNewVoyage();
+
+    if (summary.hasSave) {
+      this.primaryTitleEl.textContent = '▶ CONTINUE SURVIVAL';
+      this.primaryMetaEl.textContent = `📍 ${summary.zoneName} • 📄 Notes ${summary.notesRead}/${summary.notesTotal}`;
+      this.primaryMetaEl.hidden = false;
+      this.newVoyageBtn.hidden = false;
+    } else {
+      this.primaryTitleEl.textContent = '▶ BEGIN SURVIVAL';
+      this.primaryMetaEl.hidden = true;
+      this.newVoyageBtn.hidden = true;
+    }
+
+    this.titleVisibleState = true;
+    this.titleOverlay.hidden = false;
+    this.titleOverlay.classList.remove('is-hidden', 'is-fading-out');
+  }
+
+  public hideWithFade(): void {
+    if (!this.titleVisibleState) {
+      return;
+    }
+    this.titleVisibleState = false;
+    this.disarmNewVoyage();
+    this.closeSettings();
+    this.titleOverlay.classList.add('is-fading-out');
+
+    if (this.fadeTimerId !== null) {
+      window.clearTimeout(this.fadeTimerId);
+    }
+    this.fadeTimerId = window.setTimeout(() => {
+      this.titleOverlay.classList.add('is-hidden');
+      this.titleOverlay.hidden = true;
+      this.fadeTimerId = null;
+    }, 340);
+  }
+
+  public openSettings(snapshot: SettingsSnapshot, fromGameplay: boolean): void {
+    this.openedFromGameplay = fromGameplay;
+    this.syncSettings(snapshot);
+    this.returnToTitleBtn.hidden = !fromGameplay;
+    this.settingsOpenState = true;
+    this.settingsBackdrop.hidden = false;
+    this.settingsBackdrop.classList.add('is-open');
+    this.settingsBackdrop.setAttribute('aria-hidden', 'false');
+    this.callbacks.onSettingsPauseChange(true);
+  }
+
+  public closeSettings(): boolean {
+    if (!this.settingsOpenState) {
+      return false;
+    }
+    this.settingsOpenState = false;
+    this.settingsBackdrop.classList.remove('is-open');
+    this.settingsBackdrop.setAttribute('aria-hidden', 'true');
+    this.settingsBackdrop.hidden = true;
+    this.callbacks.onSettingsPauseChange(false);
+    return true;
+  }
+
+  public syncSettings(snapshot: SettingsSnapshot): void {
+    const clampedSens = Math.max(0.5, Math.min(2.0, snapshot.lookSensitivity));
+    this.sensitivitySlider.value = clampedSens.toFixed(2);
+    this.sensitivityValueEl.textContent = `${clampedSens.toFixed(2)}x`;
+
+    this.settingsMuteBtn.textContent = snapshot.audioMuted ? '🔇 Muted' : '🔊 Sound On';
+    this.settingsMuteBtn.classList.toggle('is-muted', snapshot.audioMuted);
+    this.settingsMuteBtn.setAttribute('aria-pressed', snapshot.audioMuted ? 'true' : 'false');
+
+    for (const [mode, btn] of this.fxButtons.entries()) {
+      const active = mode === snapshot.fxMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+
+    this.returnToTitleBtn.hidden = !this.openedFromGameplay;
+  }
+
+  public dispose(): void {
+    if (this.fadeTimerId !== null) {
+      window.clearTimeout(this.fadeTimerId);
+      this.fadeTimerId = null;
+    }
+    this.disarmNewVoyage();
+
+    this.titleOverlay.removeEventListener('pointerdown', this.stopPointerPropagation);
+    this.primaryBtn.removeEventListener('click', this.onPrimaryClick);
+    this.newVoyageBtn.removeEventListener('click', this.onNewVoyageClick);
+    this.titleSettingsBtn.removeEventListener('click', this.onTitleSettingsClick);
+
+    this.settingsBackdrop.removeEventListener('pointerdown', this.onSettingsBackdropPointerDown);
+    this.settingsModal.removeEventListener('pointerdown', this.stopPointerPropagation);
+    this.closeSettingsBtn.removeEventListener('click', this.onCloseSettingsClick);
+    this.sensitivitySlider.removeEventListener('input', this.onSensitivityInput);
+    this.settingsMuteBtn.removeEventListener('click', this.onSettingsMuteClick);
+    this.fxSegmentedRef.removeEventListener('click', this.onFxSegmentClick);
+    this.returnToTitleBtn.removeEventListener('click', this.onReturnToTitleClick);
+
+    this.titleOverlay.remove();
+    this.settingsBackdrop.remove();
+    this.fxButtons.clear();
+  }
+
+  private disarmNewVoyage(): void {
+    if (this.newVoyageArmTimerId !== null) {
+      window.clearTimeout(this.newVoyageArmTimerId);
+      this.newVoyageArmTimerId = null;
+    }
+    this.newVoyageArmed = false;
+    this.newVoyageBtn.classList.remove('is-armed');
+    this.newVoyageBtn.textContent = '↻ NEW VOYAGE';
+  }
+
+  private readonly stopPointerPropagation = (e: PointerEvent): void => {
+    e.stopPropagation();
+  };
+
+  private readonly onPrimaryClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    if (this.hasSaveState) {
+      this.callbacks.onContinue();
+    } else {
+      this.callbacks.onBeginFresh();
+    }
+  };
+
+  private readonly onNewVoyageClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    if (!this.newVoyageArmed) {
+      this.newVoyageArmed = true;
+      this.newVoyageBtn.classList.add('is-armed');
+      this.newVoyageBtn.textContent = '⚠️ CONFIRM NEW VOYAGE? (OVERWRITES SAVE)';
+      this.newVoyageArmTimerId = window.setTimeout(() => {
+        this.disarmNewVoyage();
+      }, 4000);
+      return;
+    }
+
+    this.disarmNewVoyage();
+    this.callbacks.onNewVoyage();
+  };
+
+  private readonly onTitleSettingsClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.openedFromGameplay = false;
+    this.returnToTitleBtn.hidden = true;
+    this.settingsOpenState = true;
+    this.settingsBackdrop.hidden = false;
+    this.settingsBackdrop.classList.add('is-open');
+    this.settingsBackdrop.setAttribute('aria-hidden', 'false');
+    this.callbacks.onSettingsPauseChange(true);
+  };
+
+  private readonly onSettingsBackdropPointerDown = (e: PointerEvent): void => {
+    if (e.target !== this.settingsBackdrop) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    this.closeSettings();
+  };
+
+  private readonly onCloseSettingsClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.closeSettings();
+  };
+
+  private readonly onSensitivityInput = (): void => {
+    const val = Number.parseFloat(this.sensitivitySlider.value);
+    if (Number.isFinite(val)) {
+      const clamped = Math.max(0.5, Math.min(2.0, val));
+      this.sensitivityValueEl.textContent = `${clamped.toFixed(2)}x`;
+      this.callbacks.onSensitivityChange(clamped);
+    }
+  };
+
+  private readonly onSettingsMuteClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.callbacks.onToggleMute();
+  };
+
+  private readonly onFxSegmentClick = (e: MouseEvent): void => {
+    const target = e.target as HTMLElement | null;
+    const btn = target?.closest<HTMLButtonElement>('button[data-fx-mode]');
+    if (!btn) {
+      return;
+    }
+    e.stopPropagation();
+    const mode = btn.dataset.fxMode as FxMode | undefined;
+    if (mode) {
+      this.callbacks.onSelectFxMode(mode);
+    }
+  };
+
+  private readonly onReturnToTitleClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.closeSettings();
+    this.callbacks.onReturnToTitle();
+  };
+}

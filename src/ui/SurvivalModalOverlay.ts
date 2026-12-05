@@ -63,6 +63,7 @@ export class SurvivalModalOverlay {
     // Shared modal backdrop (absorbs pointer events only when open)
     this.backdropElement = document.createElement('div');
     this.backdropElement.className = 'modal-backdrop';
+    this.backdropElement.hidden = true;
     this.backdropElement.setAttribute('aria-hidden', 'true');
 
     // 1. Backpack & Lore Journal Modal
@@ -460,6 +461,7 @@ export class SurvivalModalOverlay {
 
   private syncVisibility(): void {
     const anyOpen = this.isOpen;
+    this.backdropElement.hidden = !anyOpen;
     this.backdropElement.classList.toggle('is-open', anyOpen);
     this.backdropElement.setAttribute('aria-hidden', anyOpen ? 'false' : 'true');
     this.bagModal.hidden = !this.bagOpen;

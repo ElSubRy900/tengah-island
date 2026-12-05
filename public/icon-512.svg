@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#17131d" />
+      <stop offset="38%" stop-color="#3e2038" />
+      <stop offset="68%" stop-color="#b85b3f" />
+      <stop offset="100%" stop-color="#f4b05c" />
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="62%" cy="58%" r="44%">
+      <stop offset="0%" stop-color="#ffe7a3" stop-opacity="0.95" />
+      <stop offset="45%" stop-color="#ffaa52" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#ff8844" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ocean" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1d5164" />
+      <stop offset="45%" stop-color="#14374a" />
+      <stop offset="100%" stop-color="#0d1b28" />
+    </linearGradient>
+    <linearGradient id="beamL" x1="1" y1="0" x2="0" y2="0.35">
+      <stop offset="0%" stop-color="#ffe79e" stop-opacity="0.62" />
+      <stop offset="100%" stop-color="#ffd078" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="beamR" x1="0" y1="0" x2="1" y2="0.35">
+      <stop offset="0%" stop-color="#ffe79e" stop-opacity="0.62" />
+      <stop offset="100%" stop-color="#ffd078" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="346" fill="url(#sky)" />
+  <rect width="512" height="346" fill="url(#sunGlow)" />
+  <circle cx="326" cy="298" r="64" fill="#ffe194" opacity="0.92" />
+
+  <!-- Ocean -->
+  <rect y="326" width="512" height="186" fill="url(#ocean)" />
+  <rect x="256" y="342" width="144" height="6" rx="3" fill="#ffd282" opacity="0.6" />
+  <rect x="278" y="362" width="102" height="5" rx="2.5" fill="#ffbe68" opacity="0.46" />
+  <rect x="300" y="384" width="64" height="4.5" rx="2.25" fill="#ffae54" opacity="0.35" />
+
+  <!-- Headland silhouette -->
+  <path d="M0 358 C64 314, 128 294, 198 304 C250 312, 288 346, 342 374 L342 512 L0 512 Z" fill="#172322" />
+  <path d="M0 384 C85 352, 176 352, 278 394 L342 512 L0 512 Z" fill="#0f181a" />
+
+  <!-- Tropical palm silhouettes -->
+  <path d="M80 356 Q72 298 58 260" stroke="#0d1517" stroke-width="9.5" fill="none" stroke-linecap="round" />
+  <path d="M58 260 Q26 244 10 262 M58 260 Q32 228 22 218 M58 260 Q68 220 90 228 M58 260 Q96 250 106 274" stroke="#0d1517" stroke-width="6.5" fill="none" stroke-linecap="round" />
+
+  <!-- Lighthouse beacon beams -->
+  <polygon points="195,146 0,74 0,192" fill="url(#beamL)" />
+  <polygon points="195,146 512,70 512,202" fill="url(#beamR)" />
+
+  <!-- Lighthouse tower -->
+  <polygon points="162,310 228,310 218,176 172,176" fill="#efe4d2" />
+  <polygon points="166,272 224,272 221,240 169,240" fill="#b44935" />
+  <polygon points="170,208 220,208 218,176 172,176" fill="#b44935" />
+  <rect x="160" y="168" width="70" height="11" rx="4" fill="#252932" />
+  <rect x="174" y="136" width="42" height="32" rx="4" fill="#ffd98a" />
+  <circle cx="195" cy="152" r="12" fill="#fff7d4" />
+  <path d="M165 136 L195 104 L225 136 Z" fill="#2b5f5c" />
+  <line x1="195" y1="88" x2="195" y2="106" stroke="#252932" stroke-width="6" stroke-linecap="round" />
+</svg>

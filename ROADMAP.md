@@ -123,8 +123,8 @@
 
 ---
 
-### 🚧 Current — `v0.7.0`: Living Tropical Island — Dynamic Rainstorms, Wet Street Reflections, Roof Shelter & Ambient Wildlife
-*In progress on branch `feat/v0.7-weather-wildlife`*
+### ✅ Completed — `v0.7.0`: Living Tropical Island — Dynamic Rainstorms, Wet Street Reflections, Roof Shelter & Ambient Wildlife
+*Merged via [PR #7](https://github.com/ElSubRy900/tengah-island/pull/7)*
 - **Dynamic Tropical Weather System (`src/world/WeatherSystem.ts`, `src/world/AtmosphereSystem.ts`, `src/ui/HudOverlay.ts`)**:
   - Smooth weather states (`Clear`, `Overcast`, `Rain`, `Storm`, plus `Auto` ~150s equatorial weather cycle) toggled via a compact weather button in the top-right HUD pill and persisted across reloads in `localStorage`.
   - 450-drop camera-following `LineSegments` rain streak pool active strictly during `Rain` and `Storm`, with zero new `PointLight` or `SpotLight` allocations (zero shader recompiles).
@@ -139,8 +139,25 @@
 
 ---
 
+### 🚧 Current — `v0.8.0`: Installable Fullscreen Game PWA, Cinematic 3D Title Menu & Interactive Island Map with Waypoints
+*In progress on branch `feat/v0.8-pwa-menu-worldmap`*
+- **Installable Fullscreen Mobile Game PWA & Fullscreen Toggle (`public/`, `index.html`, `src/ui/HudOverlay.ts`)**:
+  - `public/manifest.webmanifest` configured with `display: "fullscreen"`, `orientation: "any"`, dark sunset colors (`#17131d`), and custom multi-size island-lighthouse PNG & SVG icons (`192×192` and `512×512`) plus Apple touch icon meta tags.
+  - Lightweight **Network-First** `public/sw.js` (`skipWaiting` + `clients.claim`, `no-cache` navigation fetches with offline cache fallback only when network fails so Vercel/GitHub deployments never serve stale builds).
+  - Compact `⛶` Fullscreen API toggle button in the top-right HUD pill (`requestFullscreen` / `exitFullscreen` wrapped safely in `try/catch`).
+- **Cinematic 3D Aerial Flyover Title Screen & Settings (`src/ui/TitleScreen.ts`, `src/player/ThirdPersonCamera.ts`, `src/gameplay/SaveSystem.ts`)**:
+  - Elevated cinematic 3D aerial orbit over Tengah Island on launch behind a glassmorphism Title Screen (`TENGAH ISLAND` — `SOLE SURVIVOR • OPEN WORLD`) while gameplay HUD & touch controls stay hidden (`display: none; pointer-events: none;`).
+  - Save-aware entry flow showing `▶ CONTINUE SURVIVAL` (saved zone name & `Notes X/6`) + 2-tap confirmed `↻ NEW VOYAGE` when progress exists, or `▶ BEGIN SURVIVAL` on fresh launch, smoothly unlocking Web Audio and easing directly into `ThirdPersonCamera`.
+  - Unified **Settings** panel accessible from both the Title Screen and in-game `⚙️` button featuring a **Touch Look Sensitivity slider (`0.5x – 2.0x`, persisted in `localStorage` and wired directly into `ThirdPersonCamera`)**, Audio Mute toggle, Graphics Mode selector (`120Hz / Ultra / Bloom`), and `Return to Title`.
+- **Interactive Topographical Island Map & Compass Waypoints (`src/ui/WorldMapModal.ts`, `src/ui/CompassOverlay.ts`)**:
+  - Compact `🗺️ MAP` button next to `🎒 BAG` (`M` keyboard shortcut) opening an on-demand 2D HTML5 `<canvas>` island map rendered accurately from `getTerrainHeight`, coastline contours, roads, dirt trails, rainforest stream/bridge, and building footprints (zero runtime cost during 3D gameplay).
+  - Displays all 6 Zone POIs (brightened when discovered vs. fogged outline when undiscovered, plus per-zone Lore Note completion badges `📄 ✓` / `📄 ?`) and a live directional **Player Arrow (`▲`)** synced to `playerYaw`.
+  - Tap-to-pin persistent gold **Custom Waypoint (`📍`)** rendered on both the World Map and Top-Center Compass Bar (`📍 Xm`), with a `Clear Pin` button and automatic `5m` arrival clear + chime.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v0.8.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
+#### `v0.9.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.
 - Interactive coastal campfire checkpoints, simple survival crafting, and dynamic radio beacon rescue climax.

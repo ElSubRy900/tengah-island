@@ -200,6 +200,14 @@ export class TouchControlsOverlay {
     this.torchLabel.textContent = enabled ? 'TORCH: ON' : 'TORCH: OFF';
   }
 
+  public setVisible(visible: boolean): void {
+    if (!visible) {
+      this.reset();
+    }
+    this.container.hidden = !visible;
+    this.container.classList.toggle('is-hidden', !visible);
+  }
+
   public reset(): void {
     this.releaseJoystick();
 

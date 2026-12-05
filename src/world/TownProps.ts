@@ -168,6 +168,67 @@ const SHOPHOUSE_SPECS: readonly ShophouseSpec[] = [
   },
 ];
 
+export interface MapBuildingFootprint {
+  readonly id: string;
+  readonly label?: string;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+  readonly kind: 'enterable' | 'plaza' | 'shelter' | 'shophouse';
+}
+
+export const MAP_BUILDING_FOOTPRINTS: readonly MapBuildingFootprint[] = [
+  {
+    id: 'void_deck',
+    label: 'PLAZA',
+    minX: 12,
+    maxX: 30,
+    minZ: 12,
+    maxZ: 30,
+    kind: 'plaza',
+  },
+  {
+    id: 'tengah_mart',
+    label: 'MART',
+    minX: -24,
+    maxX: -12,
+    minZ: -21,
+    maxZ: -11,
+    kind: 'enterable',
+  },
+  {
+    id: 'kopi_cafe',
+    label: 'CAFE',
+    minX: 12.2,
+    maxX: 24.8,
+    minZ: -21.7,
+    maxZ: -11.3,
+    kind: 'enterable',
+  },
+  {
+    id: 'bus_shelter',
+    minX: -11.4,
+    maxX: -7.2,
+    minZ: 12.6,
+    maxZ: 20.4,
+    kind: 'shelter',
+  },
+  ...SHOPHOUSE_SPECS.map((s): MapBuildingFootprint => {
+    const isZRotated = Math.abs(Math.sin(s.yaw)) > 0.5;
+    const halfX = (isZRotated ? s.frontSpan : s.widthDepth) * 0.5;
+    const halfZ = (isZRotated ? s.widthDepth : s.frontSpan) * 0.5;
+    return {
+      id: s.name,
+      minX: s.cx - halfX,
+      maxX: s.cx + halfX,
+      minZ: s.cz - halfZ,
+      maxZ: s.cz + halfZ,
+      kind: 'shophouse',
+    };
+  }),
+];
+
 export const TOWN_EXCLUSION_BOXES: readonly ExclusionBox[] = [
   // Void-Deck Plaza + connecting sidewalks
   { minX: 6.0, maxX: 31.0, minZ: 6.0, maxZ: 31.0 },
