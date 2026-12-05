@@ -149,6 +149,63 @@ body,
   transform: translate(-50%, -6px);
 }
 
+/* Top-Right Atmosphere & Graphics Quick Pill */
+.hud-quick-controls {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: rgba(20, 16, 24, 0.54);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border: 1px solid rgba(255, 222, 184, 0.22);
+  border-radius: 999px;
+  box-shadow: 0 8px 28px rgba(8, 6, 12, 0.34);
+}
+
+.hud-pill-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: rgba(252, 244, 232, 0.94);
+  font-family: inherit;
+  font-size: clamp(10px, 2.5vw, 11.5px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  white-space: nowrap;
+  padding: 6px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.hud-pill-btn:hover {
+  background: rgba(255, 226, 184, 0.12);
+}
+
+.hud-pill-btn:active {
+  transform: scale(0.95);
+}
+
+.hud-pill-divider {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 222, 184, 0.2);
+  flex-shrink: 0;
+}
+
+.hud-fx-btn.is-bloom {
+  color: #ffd596;
+}
+
+.hud-fx-btn.is-fast {
+  color: rgba(242, 246, 252, 0.90);
+}
+
 /* Multi-Touch Controls Layer */
 .touch-controls-layer {
   position: absolute;
@@ -238,13 +295,13 @@ body,
   );
 }
 
-/* Bottom-right JUMP & SPRINT Action Arc */
+/* Bottom-right TORCH, SPRINT & JUMP Action Arc */
 .touch-action-arc {
   position: absolute;
   right: max(16px, env(safe-area-inset-right));
   bottom: max(18px, env(safe-area-inset-bottom));
-  width: 162px;
-  height: 152px;
+  width: 192px;
+  height: 156px;
   pointer-events: none;
 }
 
@@ -280,18 +337,27 @@ body,
   height: 72px;
 }
 
-.touch-btn-sprint {
-  right: 54px;
-  bottom: 84px;
-  width: 98px;
+.touch-btn-sprint,
+.touch-btn-torch {
+  width: 100px;
   height: 44px;
   border-radius: 999px;
   flex-direction: row;
   gap: 5px;
   padding: 0 10px;
-  background: rgba(20, 16, 26, 0.48);
+  background: rgba(20, 16, 26, 0.50);
   border-color: rgba(255, 222, 184, 0.24);
-  color: rgba(248, 240, 228, 0.80);
+  color: rgba(248, 240, 228, 0.82);
+}
+
+.touch-btn-sprint {
+  right: 84px;
+  bottom: 12px;
+}
+
+.touch-btn-torch {
+  right: 34px;
+  bottom: 86px;
 }
 
 .touch-btn-icon {
@@ -301,7 +367,8 @@ body,
   pointer-events: none;
 }
 
-.touch-btn-sprint .touch-btn-icon {
+.touch-btn-sprint .touch-btn-icon,
+.touch-btn-torch .touch-btn-icon {
   width: 15px;
   height: 15px;
 }
@@ -315,7 +382,8 @@ body,
   pointer-events: none;
 }
 
-.touch-btn-sprint .touch-btn-label {
+.touch-btn-sprint .touch-btn-label,
+.touch-btn-torch .touch-btn-label {
   font-size: 9.5px;
   letter-spacing: 0.06em;
 }
@@ -329,7 +397,8 @@ body,
     0 0 18px rgba(255, 192, 102, 0.36);
 }
 
-.touch-btn-sprint.is-pressed {
+.touch-btn-sprint.is-pressed,
+.touch-btn-torch.is-pressed {
   transform: scale(0.92);
 }
 
@@ -342,6 +411,36 @@ body,
     0 0 22px rgba(255, 184, 72, 0.56);
 }
 
+.touch-btn-torch.is-toggled {
+  background: linear-gradient(135deg, rgba(255, 242, 196, 0.94), rgba(246, 196, 108, 0.88));
+  border-color: #fff6d4;
+  color: #1f170b;
+  box-shadow:
+    0 6px 18px rgba(8, 6, 12, 0.44),
+    0 0 22px rgba(255, 232, 164, 0.62);
+}
+
+/* Stack top-right pill cleanly on compact phones */
+@media (max-width: 540px) {
+  .hud-quick-controls {
+    flex-direction: column;
+    align-items: stretch;
+    border-radius: 12px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .hud-pill-btn {
+    padding: 5px 9px;
+    text-align: center;
+  }
+
+  .hud-pill-divider {
+    width: 100%;
+    height: 1px;
+  }
+}
+
 /* Narrow folded Samsung Galaxy Z Fold 5 cover screen (~344px) */
 @media (max-width: 390px) {
   .hud-status-badge {
@@ -351,8 +450,8 @@ body,
   }
 
   .hud-title {
-    font-size: 9px;
-    letter-spacing: 0.07em;
+    font-size: 8.5px;
+    letter-spacing: 0.06em;
   }
 
   .hud-zone,
@@ -360,8 +459,17 @@ body,
     font-size: 9.5px;
   }
 
+  .hud-quick-controls {
+    border-radius: 10px;
+  }
+
+  .hud-pill-btn {
+    font-size: 9.5px;
+    padding: 4px 8px;
+  }
+
   .hud-controls-hint {
-    top: calc(max(12px, env(safe-area-inset-top)) + 56px);
+    top: calc(max(12px, env(safe-area-inset-top)) + 72px);
     padding: 5px 10px;
     font-size: 9.5px;
   }
@@ -386,25 +494,35 @@ body,
   .touch-action-arc {
     right: max(10px, env(safe-area-inset-right));
     bottom: max(12px, env(safe-area-inset-bottom));
-    width: 142px;
-    height: 128px;
+    width: 168px;
+    height: 136px;
   }
 
   .touch-btn-jump {
-    width: 64px;
-    height: 64px;
+    width: 60px;
+    height: 60px;
   }
 
-  .touch-btn-sprint {
-    right: 48px;
-    bottom: 72px;
-    width: 86px;
+  .touch-btn-sprint,
+  .touch-btn-torch {
+    width: 88px;
     height: 38px;
     padding: 0 8px;
     gap: 4px;
   }
 
-  .touch-btn-sprint .touch-btn-label {
+  .touch-btn-sprint {
+    right: 72px;
+    bottom: 10px;
+  }
+
+  .touch-btn-torch {
+    right: 26px;
+    bottom: 72px;
+  }
+
+  .touch-btn-sprint .touch-btn-label,
+  .touch-btn-torch .touch-btn-label {
     font-size: 8.5px;
     letter-spacing: 0.05em;
   }
@@ -413,14 +531,15 @@ body,
 /* Landscape phone & compact unfolded heights */
 @media (max-height: 460px) {
   .hud-controls-hint {
-    top: max(12px, env(safe-area-inset-top));
-    left: auto;
-    right: max(14px, env(safe-area-inset-right));
-    transform: none;
+    top: auto;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
   }
 
   .hud-controls-hint.is-faded {
-    transform: translateY(-6px);
+    transform: translate(-50%, 6px);
   }
 
   .touch-joystick-zone {

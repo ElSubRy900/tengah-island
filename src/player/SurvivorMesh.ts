@@ -4,6 +4,7 @@ export type SurvivorAnimState = 'idle' | 'walk' | 'sprint' | 'jump';
 
 export class SurvivorMesh {
   public readonly root = new THREE.Group();
+  public readonly torchMount = new THREE.Group();
 
   private readonly pelvis = new THREE.Group();
   private readonly torsoPivot = new THREE.Group();
@@ -125,6 +126,11 @@ export class SurvivorMesh {
       strap.position.set(side * 0.1, 0.34, 0);
       this.torsoPivot.add(strap);
     }
+
+    // Chest/shoulder strap flashlight mount
+    this.torchMount.name = 'SurvivorTorchMount';
+    this.torchMount.position.set(-0.145, 0.39, 0.135);
+    this.torsoPivot.add(this.torchMount);
 
     // Rugged Survival Backpack on -Z
     const packGeo = this.trackGeo(new THREE.BoxGeometry(0.28, 0.38, 0.18));

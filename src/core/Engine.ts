@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { PostProcessingPipeline } from './PostProcessing';
 
 export interface WorldScene {
   init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   update(deltaSeconds: number, elapsedSeconds: number): void;
-  onResize?(aspect: number): void;
+  onResize?(aspect: number, pixelRatio: number): void;
   dispose(): void;
 }
 
@@ -24,6 +25,7 @@ export class Engine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly postProcessing: PostProcessingPipeline;
   private readonly resizeObserver: ResizeObserver;
 
   private animationFrameId: number | null = null;
@@ -43,15 +45,20 @@ export class Engine {
     this.world = options.world;
     this.onFps = options.onFps;
 
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
+    const aspect = width / height;
+    const pixelRatio = this.computePixelRatio(width);
+
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -60,16 +67,21 @@ export class Engine {
 
     this.scene = new THREE.Scene();
 
-    const width = this.container.clientWidth || window.innerWidth || 1;
-    const height = this.container.clientHeight || window.innerHeight || 1;
-    const aspect = width / height;
-
     this.camera = new THREE.PerspectiveCamera(
       this.computeFov(aspect),
       aspect,
-      0.25,
+      0.35,
       750,
     );
+
+    this.postProcessing = new PostProcessingPipeline({
+      renderer: this.renderer,
+      scene: this.scene,
+      camera: this.camera,
+      width,
+      height,
+      pixelRatio,
+    });
 
     this.world.init(this.scene, this.camera);
     this.handleResize();
@@ -79,6 +91,14 @@ export class Engine {
     window.addEventListener('resize', this.boundHandleResize, { passive: true });
     window.addEventListener('orientationchange', this.boundHandleResize, { passive: true });
     window.visualViewport?.addEventListener('resize', this.boundHandleResize, { passive: true });
+  }
+
+  public setBloomEnabled(enabled: boolean): void {
+    this.postProcessing.setEnabled(enabled);
+  }
+
+  public isBloomEnabled(): boolean {
+    return this.postProcessing.isEnabled();
   }
 
   public start(): void {
@@ -114,8 +134,14 @@ export class Engine {
     window.visualViewport?.removeEventListener('resize', this.boundHandleResize);
 
     this.world.dispose();
+    this.postProcessing.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+  }
+
+  private computePixelRatio(width: number): number {
+    const dpr = window.devicePixelRatio || 1;
+    return width > 900 ? Math.min(dpr, 1.5) : Math.min(dpr, 2);
   }
 
   private computeFov(aspect: number): number {
@@ -136,15 +162,17 @@ export class Engine {
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     const aspect = width / height;
+    const pixelRatio = this.computePixelRatio(width);
 
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height, false);
+    this.postProcessing.setSize(width, height, pixelRatio);
 
     this.camera.aspect = aspect;
     this.camera.fov = this.computeFov(aspect);
     this.camera.updateProjectionMatrix();
 
-    this.world.onResize?.(aspect);
+    this.world.onResize?.(aspect, pixelRatio);
   }
 
   private readonly animate = (nowMs: number): void => {
@@ -159,7 +187,7 @@ export class Engine {
     this.elapsedSeconds += deltaSeconds;
 
     this.world.update(deltaSeconds, this.elapsedSeconds);
-    this.renderer.render(this.scene, this.camera);
+    this.postProcessing.render();
 
     this.fpsFrameCount += 1;
     const fpsWindowMs = nowMs - this.fpsWindowStartMs;

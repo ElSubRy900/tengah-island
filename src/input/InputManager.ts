@@ -7,6 +7,7 @@ export class InputManager {
 
   private readonly keysDown = new Set<string>();
   private kbJumpQueued = false;
+  private kbTorchToggleQueued = false;
 
   private lookPointerId: number | null = null;
   private lastLookX = 0;
@@ -77,6 +78,10 @@ export class InputManager {
     this.kbJumpQueued = false;
     out.jumpHeld =
       this.keysDown.has('Space') || this.touchControls.isJumpHeld;
+
+    const touchTorchQueued = this.touchControls.consumeTorchToggleQueued();
+    out.torchToggleQueued = this.kbTorchToggleQueued || touchTorchQueued;
+    this.kbTorchToggleQueued = false;
 
     out.lookDeltaX = this.pendingLookDeltaX;
     out.lookDeltaY = this.pendingLookDeltaY;
@@ -177,6 +182,9 @@ export class InputManager {
     if (e.code === 'Space' && !e.repeat) {
       this.kbJumpQueued = true;
     }
+    if (e.code === 'KeyF' && !e.repeat) {
+      this.kbTorchToggleQueued = true;
+    }
     this.keysDown.add(e.code);
   };
 
@@ -197,6 +205,7 @@ export class InputManager {
   private clearAllInputs(): void {
     this.keysDown.clear();
     this.kbJumpQueued = false;
+    this.kbTorchToggleQueued = false;
     this.lookPointerId = null;
     this.pendingLookDeltaX = 0;
     this.pendingLookDeltaY = 0;

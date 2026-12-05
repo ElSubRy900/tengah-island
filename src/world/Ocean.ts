@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { AtmosphereState } from './AtmosphereSystem';
 import {
   ISLAND_WORLD_SIZE,
   createTerrainHeightTexture,
@@ -6,7 +7,7 @@ import {
 
 export interface OceanOptions {
   sunDir: THREE.Vector3;
-  fogColor: number;
+  fogColor: number | THREE.Color;
   fogDensity: number;
 }
 
@@ -90,6 +91,8 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uDeepColor;
 uniform vec3 uShallowColor;
+uniform vec3 uFoamColor;
+uniform float uAmbientScale;
 uniform vec3 uSkyHorizonColor;
 uniform vec3 uSkyZenithColor;
 uniform vec3 uFogColor;
@@ -153,17 +156,20 @@ void main() {
   vec2 xz = vWorldPos.xz;
   float distToCam = length(cameraPosition - vWorldPos);
 
-  float detailAtten = 1.0 - smoothstep(18.0, 150.0, distToCam);
-  float eps = 0.22;
-  float hC = sampleWaterSurfaceDetail(xz, uTime);
-  float hX = sampleWaterSurfaceDetail(xz + vec2(eps, 0.0), uTime);
-  float hZ = sampleWaterSurfaceDetail(xz + vec2(0.0, eps), uTime);
+  float detailAtten = 1.0 - smoothstep(18.0, 145.0, distToCam);
+  vec3 rippleOffset = vec3(0.0);
+  if (detailAtten > 0.02) {
+    float eps = 0.22;
+    float hC = sampleWaterSurfaceDetail(xz, uTime);
+    float hX = sampleWaterSurfaceDetail(xz + vec2(eps, 0.0), uTime);
+    float hZ = sampleWaterSurfaceDetail(xz + vec2(0.0, eps), uTime);
 
-  vec3 rippleOffset = vec3(
-    ((hC - hX) / eps) * 0.14 * detailAtten,
-    0.0,
-    ((hC - hZ) / eps) * 0.14 * detailAtten
-  );
+    rippleOffset = vec3(
+      ((hC - hX) / eps) * 0.14 * detailAtten,
+      0.0,
+      ((hC - hZ) / eps) * 0.14 * detailAtten
+    );
+  }
 
   vec3 N = normalize(vWaveNormal + rippleOffset);
   vec3 V = normalize(cameraPosition - vWorldPos);
@@ -185,8 +191,7 @@ void main() {
     shorePulse *
     smoothstep(0.38, 0.72, foamNoise);
   float foamAmount = clamp(innerFoam * 0.78 + outerSurfLine * 0.52, 0.0, 1.0);
-  vec3 foamColor = vec3(0.95, 0.91, 0.84);
-  waterBase = mix(waterBase, foamColor, foamAmount * 0.75);
+  waterBase = mix(waterBase, uFoamColor, foamAmount * 0.75);
 
   float nDotV = max(dot(N, V), 0.0);
   float fresnel = mix(0.04, 0.92, pow(1.0 - nDotV, 4.0));
@@ -198,19 +203,20 @@ void main() {
 
   vec3 H = normalize(L + V);
   float nDotH = max(dot(N, H), 0.0);
-  float specTight = pow(nDotH, 210.0) * 2.5;
-  float specBroad = pow(nDotH, 30.0) * 0.40;
+  float specTight = pow(nDotH, 210.0) * 2.1;
+  float specBroad = pow(nDotH, 30.0) * 0.36;
   vec3 specular = uSunColor * (specTight + specBroad) * (1.0 - foamAmount * 0.7);
 
   float nDotL = max(dot(N, L), 0.0);
   vec3 subsurface =
     uShallowColor *
     pow(max(dot(V, -L), 0.0), 3.0) *
-    0.26 *
-    (0.35 + 0.65 * shallowMask);
+    0.24 *
+    (0.35 + 0.65 * shallowMask) *
+    max(0.25, uAmbientScale);
 
   vec3 color =
-    mix(waterBase * (0.68 + 0.32 * nDotL) + subsurface, skyReflection, fresnel) +
+    mix(waterBase * (uAmbientScale + (1.0 - uAmbientScale) * nDotL) + subsurface, skyReflection, fresnel) +
     specular;
 
   float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * distToCam * distToCam);
@@ -229,13 +235,33 @@ export class OceanSurface {
   private readonly material: THREE.ShaderMaterial;
   private readonly heightTexture: THREE.DataTexture;
   private readonly timeUniform: { value: number };
+  private readonly sunDirUniform: { value: THREE.Vector3 };
+  private readonly sunColorUniform: { value: THREE.Color };
+  private readonly deepColorUniform: { value: THREE.Color };
+  private readonly shallowColorUniform: { value: THREE.Color };
+  private readonly foamColorUniform: { value: THREE.Color };
+  private readonly ambientScaleUniform: { value: number };
+  private readonly skyHorizonUniform: { value: THREE.Color };
+  private readonly skyZenithUniform: { value: THREE.Color };
+  private readonly fogColorUniform: { value: THREE.Color };
+  private readonly fogDensityUniform: { value: number };
 
   constructor(options: OceanOptions) {
-    this.geometry = new THREE.PlaneGeometry(720, 720, 140, 140);
+    this.geometry = new THREE.PlaneGeometry(720, 720, 112, 112);
     this.geometry.rotateX(-Math.PI / 2);
 
     this.heightTexture = createTerrainHeightTexture(128);
     this.timeUniform = { value: 0 };
+    this.sunDirUniform = { value: options.sunDir.clone() };
+    this.sunColorUniform = { value: new THREE.Color(0xffca7a) };
+    this.deepColorUniform = { value: new THREE.Color(0x0a2336) };
+    this.shallowColorUniform = { value: new THREE.Color(0x1c6670) };
+    this.foamColorUniform = { value: new THREE.Color(0xf2e8d6) };
+    this.ambientScaleUniform = { value: 0.64 };
+    this.skyHorizonUniform = { value: new THREE.Color(0xf8af5e) };
+    this.skyZenithUniform = { value: new THREE.Color(0x1b2449) };
+    this.fogColorUniform = { value: new THREE.Color(options.fogColor) };
+    this.fogDensityUniform = { value: options.fogDensity };
 
     this.material = new THREE.ShaderMaterial({
       vertexShader: OCEAN_VERTEX_SHADER,
@@ -244,14 +270,16 @@ export class OceanSurface {
         uTime: this.timeUniform,
         uHeightMap: { value: this.heightTexture },
         uWorldSize: { value: ISLAND_WORLD_SIZE },
-        uSunDir: { value: options.sunDir.clone() },
-        uSunColor: { value: new THREE.Color(0xffca7a) },
-        uDeepColor: { value: new THREE.Color(0x0a2336) },
-        uShallowColor: { value: new THREE.Color(0x1c6670) },
-        uSkyHorizonColor: { value: new THREE.Color(0xffbc6e) },
-        uSkyZenithColor: { value: new THREE.Color(0x243354) },
-        uFogColor: { value: new THREE.Color(options.fogColor) },
-        uFogDensity: { value: options.fogDensity },
+        uSunDir: this.sunDirUniform,
+        uSunColor: this.sunColorUniform,
+        uDeepColor: this.deepColorUniform,
+        uShallowColor: this.shallowColorUniform,
+        uFoamColor: this.foamColorUniform,
+        uAmbientScale: this.ambientScaleUniform,
+        uSkyHorizonColor: this.skyHorizonUniform,
+        uSkyZenithColor: this.skyZenithUniform,
+        uFogColor: this.fogColorUniform,
+        uFogDensity: this.fogDensityUniform,
       },
       fog: false,
     });
@@ -259,6 +287,19 @@ export class OceanSurface {
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.name = 'TropicalOcean';
     this.mesh.position.y = 0;
+  }
+
+  public applyAtmosphere(state: AtmosphereState): void {
+    this.sunDirUniform.value.copy(state.keyLightDir);
+    this.sunColorUniform.value.copy(state.oceanSpecColor);
+    this.deepColorUniform.value.copy(state.oceanDeepColor);
+    this.shallowColorUniform.value.copy(state.oceanShallowColor);
+    this.foamColorUniform.value.copy(state.oceanFoamColor);
+    this.ambientScaleUniform.value = state.oceanAmbientScale;
+    this.skyHorizonUniform.value.copy(state.skyHorizonColor);
+    this.skyZenithUniform.value.copy(state.skyZenithColor);
+    this.fogColorUniform.value.copy(state.fogColor);
+    this.fogDensityUniform.value = state.fogDensity;
   }
 
   public update(elapsedSeconds: number): void {

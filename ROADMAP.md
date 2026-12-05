@@ -27,8 +27,8 @@
 
 ---
 
-### 🚧 Current — `v0.2.0`: Walkable Island Core & Dual-Thumb 3rd-Person Controls
-*In progress on branch `feat/v0.2-playable-survivor`*
+### ✅ Completed — `v0.2.0`: Walkable Island Core & Dual-Thumb 3rd-Person Controls
+*Merged via [PR #2](https://github.com/ElSubRy900/tengah-island/pull/2)*
 - **Expanded ~240m × 240m Deterministic Island (`src/world/Terrain.ts`)**:
   - Smooth heightmap (`getTerrainHeight(x, z)`) with sandy coves and beaches, grassy hills, a winding dirt trail up to Lighthouse Hill, and a flat coastal town corridor.
   - Named geographic zones: `Harbor Pier`, `Quiet Town Street`, `Lighthouse Hill`, and `Coastal Beach`.
@@ -47,14 +47,28 @@
 
 ---
 
+### 🚧 Current — `v0.3.0`: AAA Atmosphere, PBR Materials, Day/Night Cycle & Survivor Flashlight
+*In progress on branch `feat/v0.3-atmosphere-lighting`*
+- **Procedural PBR Surface Textures (`src/world/ProceduralTextures.ts`)**:
+  - Tileable offscreen `<canvas>` texture sets (`map` + `bumpMap` + `roughnessMap` with anisotropic filtering and proper `SRGBColorSpace` for albedo maps) generated at startup with zero external downloads: weathered cracked asphalt & concrete sidewalk grain, aged tropical stucco walls with subtle damp moss weathering near foundations, weathered timber planks for the harbor pier, and dual-biome sand ripples + multi-tone turf/soil detail on terrain.
+- **Dynamic Day / Sunset / Misty Dusk / Starry Night Cycle (`src/world/AtmosphereSystem.ts`)**:
+  - Smooth time-of-day presets (`Tropical Day`, `Golden Sunset` default, `Misty Dusk`, `Starry Night`, and continuous `Auto` progression) driving synchronized sky dome gradients, twinkling spherical-cell stars, sun/moon directional lighting, hemisphere fill, exponential fog, ocean water & specular reflections, streetlamp halos, lighthouse beam intensity, and warm lit shophouse windows.
+- **Survivor Flashlight / Torch (`src/player/SurvivorTorch.ts`, `src/ui/`, `src/input/`)**:
+  - Shoulder-mounted flashlight barrel with forward-offset `THREE.SpotLight` beam aligned smoothly with survivor/camera aim, zero shader-recompile hitches on toggle, mobile `TORCH` toggle button in the bottom-right thumb arc, `F` key shortcut, and auto-activation on entering `Starry Night`.
+- **GPU-Instanced Overgrown Foliage & Ambient Particles (`src/world/FoliageSystem.ts`, `src/world/AmbientParticles.ts`)**:
+  - `THREE.InstancedMesh` grass tufts and arching tropical ferns with GPU vertex wind-sway scattered across road shoulders, sidewalks, building foundations, and hillsides in 2 draw calls.
+  - Floating golden dust motes by day/sunset transitioning into softly pulsing green-gold fireflies at night (`THREE.Points`).
+- **Mobile-Optimized Rendering & Post-Processing (`src/core/PostProcessing.ts`, `src/ui/HudOverlay.ts`)**:
+  - Single-pass `FX: FAST` default rendering with smart tablet DPR capping for 80–120 FPS performance, optional half-resolution `FX: BLOOM` (`EffectComposer` + `RenderPass` + `UnrealBloomPass` + `OutputPass`), Galaxy Z Fold 5 fold/unfold resize handling, and top-right HUD pill for time cycling and graphics toggle.
+- **Spring-Arm Camera Collision & Thin-Prop Occlusion Fade (`src/player/ThirdPersonCamera.ts`, `src/world/CollisionWorld.ts`)**:
+  - Fast analytical 3D spring-arm collision with asymmetric pull-in / ease-out damping against solid structures (shophouses, roofs/verandas, lighthouse, boulders) plus smooth sightline opacity fading for thin streetlamps, bus shelter, and trees without camera whiplash.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v0.3.0` — AAA Lighting, Dynamic Day-Night Cycle & Equatorial Weather
-- Smooth equatorial time-of-day progression (dawn, golden afternoon, sunset dusk, moonlit night) with synchronized sky shader, directional sun/moon lighting, and exponential atmospheric fog.
-- Dusk-triggered warm streetlamps, lighthouse fog-beam scattering, and lantern light pools.
+#### `v0.4.0` — Dynamic Equatorial Weather, Expanded Town & Survival Mechanics
 - Dynamic tropical weather states (coastal sea breeze, passing clouds, rain squalls with wet surface sheen and ripple splashes).
-
-#### `v0.4.0` — Expanded Overgrown Town, Interactive Landmarks & Survival Mechanics
 - Multi-block overgrown coastal town lanes, rusted island relics, and enterable sheltered interiors (post station, marine shop, lighthouse stairwell/terrace).
 - Core survival loop: stamina management for sprinting/climbing, hydration & foraging coconuts/supplies, lightweight inventory bar, and context-sensitive mobile interaction button.
 
