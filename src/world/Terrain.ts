@@ -444,13 +444,16 @@ export function getTownFlatMask(x: number, z: number): number {
   const plazaDist = Math.hypot(plazaDx, plazaDz);
   const plazaMask = 1 - smoothstep(0, edge, plazaDist);
 
-  // North-South main avenue corridor (ramps down to harbor shore past z = 77)
-  const nsDx = Math.max(0, Math.abs(x) - 14.5);
+  // North-South main avenue corridor (tapers smoothly toward pier entry for an organic curved shoreline)
+  const southTaper = smoothstep(55.0, 74.0, z);
+  const nsHalfW = THREE.MathUtils.lerp(14.5, 4.2, southTaper);
+  const nsDx = Math.max(0, Math.abs(x) - nsHalfW);
+  const curvedSouthZ = 78.2 - 0.018 * x * x + 0.85 * Math.sin(x * 0.16 + 0.4);
   let nsDz = 0;
   if (z < -72) {
     nsDz = -72 - z;
-  } else if (z > 77) {
-    nsDz = (z - 77) * 2.4;
+  } else if (z > curvedSouthZ) {
+    nsDz = (z - curvedSouthZ) * 1.15;
   }
   const nsMask = 1 - smoothstep(0, edge, Math.hypot(nsDx, nsDz));
 
@@ -523,16 +526,16 @@ export function getTerrainHeight(x: number, z: number): number {
   height += 23.8 * Math.exp(-(towerDist * towerDist) / (2 * 40.0 * 40.0));
   const towerShoulderDist = Math.hypot(x + 32, z + 136);
   height += 5.4 * Math.exp(-(towerShoulderDist * towerShoulderDist) / (2 * 26.0 * 26.0));
-  if (towerDist < 17.5) {
-    const plateauT = smoothstep(17.5, 10.5, towerDist);
+  if (towerDist < 23.0) {
+    const plateauT = smoothstep(23.0, 14.5, towerDist);
     height = THREE.MathUtils.lerp(height, RADIO_TOWER_POS.summitY, plateauT);
   }
 
   // 2. Lighthouse Headland centered at LIGHTHOUSE_POS (-146, -42)
   const lhDist = Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z);
   height += 16.0 * Math.exp(-(lhDist * lhDist) / (2 * 34.0 * 34.0));
-  if (lhDist < 14.5) {
-    const lhPlateauT = smoothstep(14.5, 7.2, lhDist);
+  if (lhDist < 16.5) {
+    const lhPlateauT = smoothstep(16.5, 8.5, lhDist);
     height = THREE.MathUtils.lerp(height, LIGHTHOUSE_POS.summitY, lhPlateauT);
   }
 

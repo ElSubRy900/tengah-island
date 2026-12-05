@@ -11,6 +11,9 @@ import {
   getTerrainHeight,
 } from './Terrain';
 
+const STREAM_TINT_DEEP = new THREE.Color(0x144e56);
+const STREAM_TINT_SHALLOW = new THREE.Color(0x32928a);
+
 const STREAM_VERTEX_SHADER = /* glsl */ `
 varying vec2 vUv;
 varying vec3 vWorldPos;
@@ -29,6 +32,10 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uDeepColor;
 uniform vec3 uShallowColor;
+uniform vec3 uFoamColor;
+uniform vec3 uSkyHorizonColor;
+uniform float uAmbientScale;
+uniform float uDaylightFactor;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
 
@@ -49,20 +56,27 @@ void main() {
     discard;
   }
 
-  vec2 flowUv = vec2(vWorldPos.x * 0.34, vWorldPos.z * 0.34 - uTime * 0.85);
-  float rA = streamRipple(flowUv);
-  float rB = streamRipple(flowUv * 1.65 + vec2(0.4, -uTime * 0.6));
-  float ripple = rA * 0.6 + rB * 0.4;
+  // Animated longitudinal flow streaks and ripples along curved stream spline
+  float waveWarp = sin(vUv.y * 1.4 - uTime * 0.7) * 0.16;
+  float streak = streamRipple(vec2(vUv.x * 10.5 + waveWarp, vUv.y * 0.85 - uTime * 0.95));
+  float flowA = streamRipple(vec2(vUv.x * 5.2, vUv.y * 2.4 - uTime * 1.35));
+  float flowB = streamRipple(vec2(vUv.x * 9.0 + 0.35, vUv.y * 5.4 - uTime * 1.85));
+  float ripple = streak * 0.38 + flowA * 0.37 + flowB * 0.25;
 
-  // Shallow clear emerald-turquoise water tinted slightly brighter along bank rapids
-  vec3 centerWater = mix(uDeepColor, uShallowColor, 0.72 + ripple * 0.24);
-  vec3 edgeFoam = mix(uShallowColor, vec3(0.92, 0.95, 0.94), smoothstep(0.56, 0.88, ripple) * 0.45);
-  vec3 waterCol = mix(centerWater, edgeFoam, smoothstep(0.35, 0.85, across) * 0.55);
-
-  vec3 N = normalize(vec3((rA - 0.5) * 0.22, 1.0, (rB - 0.5) * 0.22));
+  vec3 N = normalize(vec3((flowA - 0.5) * 0.24, 1.0, (flowB - 0.5) * 0.26));
   vec3 V = normalize(cameraPosition - vWorldPos);
-  vec3 H = normalize(normalize(uSunDir) + V);
-  float spec = pow(max(dot(N, H), 0.0), 84.0) * 0.78;
+  vec3 L = normalize(uSunDir);
+  float lightTerm = uAmbientScale + (1.0 - uAmbientScale) * max(dot(N, L), 0.0);
+
+  vec3 baseWater = mix(uDeepColor, uShallowColor, 0.58 + ripple * 0.28) * lightTerm;
+  float edgeFoamMask = smoothstep(0.56, 0.90, ripple) * smoothstep(0.32, 0.86, across);
+  vec3 waterCol = mix(baseWater, uFoamColor * lightTerm, edgeFoamMask * 0.48);
+
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+  waterCol += uSkyHorizonColor * (0.08 + 0.26 * fresnel) * mix(0.28, 0.85, uDaylightFactor);
+
+  vec3 H = normalize(L + V);
+  float spec = pow(max(dot(N, H), 0.0), 96.0) * mix(0.28, 0.82, uDaylightFactor);
   waterCol += uSunColor * spec;
 
   float distToCam = length(cameraPosition - vWorldPos);
@@ -88,6 +102,10 @@ export class ZoneLandmarks {
   private readonly streamSunColorUniform = { value: new THREE.Color(0xffca7a) };
   private readonly streamDeepColorUniform = { value: new THREE.Color(0x0d3646) };
   private readonly streamShallowColorUniform = { value: new THREE.Color(0x288488) };
+  private readonly streamFoamColorUniform = { value: new THREE.Color(0xf2e8d6) };
+  private readonly streamSkyHorizonUniform = { value: new THREE.Color(0xf8af5e) };
+  private readonly streamAmbientScaleUniform = { value: 0.66 };
+  private readonly streamDaylightUniform = { value: 0.92 };
   private readonly streamFogColorUniform = { value: new THREE.Color(0xc97856) };
   private readonly streamFogDensityUniform = { value: 0.0024 };
 
@@ -153,10 +171,19 @@ export class ZoneLandmarks {
     this.streamTimeUniform.value = elapsedSeconds;
 
     if (atm) {
+      const daylight = THREE.MathUtils.clamp(1.0 - atm.nightFactor, 0, 1);
       this.streamSunDirUniform.value.copy(atm.keyLightDir);
       this.streamSunColorUniform.value.copy(atm.oceanSpecColor);
-      this.streamDeepColorUniform.value.copy(atm.oceanDeepColor).lerp(new THREE.Color(0x165e68), 0.35);
-      this.streamShallowColorUniform.value.copy(atm.oceanShallowColor).lerp(new THREE.Color(0x3ba89c), 0.28);
+      this.streamDeepColorUniform.value
+        .copy(atm.oceanDeepColor)
+        .lerp(STREAM_TINT_DEEP, 0.32 * daylight);
+      this.streamShallowColorUniform.value
+        .copy(atm.oceanShallowColor)
+        .lerp(STREAM_TINT_SHALLOW, 0.24 * daylight);
+      this.streamFoamColorUniform.value.copy(atm.oceanFoamColor);
+      this.streamSkyHorizonUniform.value.copy(atm.skyHorizonColor);
+      this.streamAmbientScaleUniform.value = atm.oceanAmbientScale;
+      this.streamDaylightUniform.value = daylight;
       this.streamFogColorUniform.value.copy(atm.fogColor);
       this.streamFogDensityUniform.value = atm.fogDensity;
 
@@ -262,6 +289,10 @@ export class ZoneLandmarks {
           uSunColor: this.streamSunColorUniform,
           uDeepColor: this.streamDeepColorUniform,
           uShallowColor: this.streamShallowColorUniform,
+          uFoamColor: this.streamFoamColorUniform,
+          uSkyHorizonColor: this.streamSkyHorizonUniform,
+          uAmbientScale: this.streamAmbientScaleUniform,
+          uDaylightFactor: this.streamDaylightUniform,
           uFogColor: this.streamFogColorUniform,
           uFogDensity: this.streamFogDensityUniform,
         },
@@ -359,11 +390,11 @@ export class ZoneLandmarks {
       true,
     );
 
-    // Stone bank abutments at both bridge ends
-    const abutGeo = this.trackGeo(new THREE.BoxGeometry(1.4, 1.35, widthZ + 0.65));
+    // Stone bank abutments seated deep into sloped stream banks
+    const abutGeo = this.trackGeo(new THREE.BoxGeometry(1.5, 2.4, widthZ + 0.65));
     for (const ax of [startX + 0.25, endX - 0.25]) {
       const abut = new THREE.Mesh(abutGeo, stoneMat);
-      abut.position.set(ax, BRIDGE_BOUNDS.endY - 0.68, cz);
+      abut.position.set(ax, BRIDGE_BOUNDS.endY - 1.2, cz);
       abut.castShadow = true;
       abut.receiveShadow = true;
       bridge.add(abut);
@@ -568,10 +599,10 @@ export class ZoneLandmarks {
       }),
     );
 
-    // 1. Concrete Foundation Pad + Steel Lattice Communications Tower (26.5m tall)
-    const padGeo = this.trackGeo(new THREE.BoxGeometry(5.0, 0.55, 5.0));
+    // 1. Concrete Foundation Pad (extended 2m+ downward) + Steel Lattice Tower
+    const padGeo = this.trackGeo(new THREE.BoxGeometry(5.0, 2.65, 5.0));
     const pad = new THREE.Mesh(padGeo, concreteMat);
-    pad.position.set(tx, baseY + 0.25, tz);
+    pad.position.set(tx, baseY + 0.52 - 1.325, tz);
     pad.castShadow = true;
     pad.receiveShadow = true;
     ridgeGroup.add(pad);
@@ -718,9 +749,9 @@ export class ZoneLandmarks {
     const bz = tz + 3.0;
     const bunkerBaseY = getTerrainHeight(bx, bz) - 0.12;
 
-    const bunkerPlinthGeo = this.trackGeo(new THREE.BoxGeometry(5.6, 0.45, 4.4));
+    const bunkerPlinthGeo = this.trackGeo(new THREE.BoxGeometry(5.6, 2.6, 4.4));
     const bunkerPlinth = new THREE.Mesh(bunkerPlinthGeo, concreteMat);
-    bunkerPlinth.position.set(bx, bunkerBaseY + 0.22, bz);
+    bunkerPlinth.position.set(bx, bunkerBaseY + 0.45 - 1.3, bz);
     bunkerPlinth.receiveShadow = true;
     ridgeGroup.add(bunkerPlinth);
 
@@ -748,9 +779,9 @@ export class ZoneLandmarks {
     solar.castShadow = true;
     ridgeGroup.add(solar);
 
-    const conduitGeo = this.trackGeo(new THREE.BoxGeometry(5.8, 0.2, 0.28));
+    const conduitGeo = this.trackGeo(new THREE.BoxGeometry(5.8, 0.52, 0.3));
     const conduit = new THREE.Mesh(conduitGeo, darkIronMat);
-    conduit.position.set((tx + bx) * 0.5, (baseY + bunkerBaseY) * 0.5 + 0.24, (tz + bz) * 0.5);
+    conduit.position.set((tx + bx) * 0.5, Math.min(baseY, bunkerBaseY) + 0.08, (tz + bz) * 0.5);
     conduit.rotation.y = Math.atan2(-(bz - tz), bx - tx);
     ridgeGroup.add(conduit);
 

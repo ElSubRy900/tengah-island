@@ -418,9 +418,9 @@ export class IslandWorld {
       }),
     );
 
-    const apronGeo = this.trackGeometry(new THREE.CylinderGeometry(3.4, 3.8, 0.45, 10));
+    const apronGeo = this.trackGeometry(new THREE.CylinderGeometry(3.4, 4.2, 2.45, 10));
     const apron = new THREE.Mesh(apronGeo, stoneMat);
-    apron.position.y = 0.22;
+    apron.position.y = -0.775;
     apron.receiveShadow = true;
     lighthouse.add(apron);
 

@@ -6,6 +6,7 @@ import {
 
 const TWO_PI = Math.PI * 2;
 const COMPASS_HALF_FOV_RAD = (65 * Math.PI) / 180;
+const POI_MIN_SPACING_PX = 52;
 
 interface CardinalMarker {
   angleRad: number;
@@ -31,6 +32,10 @@ interface PoiMarkerState {
   lastOpacity: number;
   lastDistRounded: number;
   visible: boolean;
+  currentDist: number;
+  currentPx: number;
+  currentAbsNorm: number;
+  accepted: boolean;
 }
 
 function wrapAngleRad(angle: number): number {
@@ -61,11 +66,15 @@ function getPoiIconSvg(icon: PoiIconType): string {
 export class CompassOverlay {
   private readonly container: HTMLElement;
   private readonly trackElement: HTMLDivElement;
+  private readonly cardinalRow: HTMLDivElement;
+  private readonly poiRow: HTMLDivElement;
   private readonly resizeObserver: ResizeObserver;
 
   private readonly cardinals: CardinalMarker[] = [];
   private readonly ticks: MinorTickMarker[] = [];
   private readonly pois: PoiMarkerState[] = [];
+  private readonly visiblePoiScratch: PoiMarkerState[] = [];
+  private readonly acceptedPxScratch: number[] = [];
 
   private trackHalfWidth = 150;
 
@@ -81,6 +90,12 @@ export class CompassOverlay {
 
     this.trackElement = document.createElement('div');
     this.trackElement.className = 'hud-compass-track';
+
+    this.cardinalRow = document.createElement('div');
+    this.cardinalRow.className = 'hud-compass-row-cardinals';
+
+    this.poiRow = document.createElement('div');
+    this.poiRow.className = 'hud-compass-row-pois';
 
     const cardinalDefs: ReadonlyArray<{ label: string; deg: number; isNorth?: boolean }> = [
       { label: 'N', deg: 0, isNorth: true },
@@ -100,7 +115,7 @@ export class CompassOverlay {
         ? 'hud-compass-cardinal is-north'
         : 'hud-compass-cardinal';
       el.textContent = def.label;
-      this.trackElement.append(el);
+      this.cardinalRow.append(el);
 
       this.cardinals.push({
         angleRad: (def.deg * Math.PI) / 180,
@@ -111,13 +126,13 @@ export class CompassOverlay {
       });
     }
 
-    // Minor 22.5° ticks between cardinals
+    // Minor 22.5° ticks between cardinals on upper track
     for (let i = 0; i < 8; i += 1) {
       const deg = -157.5 + i * 45;
       const el = document.createElement('span');
       el.className = 'hud-compass-tick';
       el.setAttribute('aria-hidden', 'true');
-      this.trackElement.append(el);
+      this.cardinalRow.append(el);
 
       this.ticks.push({
         angleRad: (deg * Math.PI) / 180,
@@ -128,7 +143,7 @@ export class CompassOverlay {
       });
     }
 
-    // 6 POI markers with icons + live distance readout
+    // 6 POI markers with icons + live distance readout on lower track
     for (let i = 0; i < ISLAND_POIS.length; i += 1) {
       const poi = ISLAND_POIS[i];
       const el = document.createElement('div');
@@ -141,7 +156,7 @@ export class CompassOverlay {
       distEl.textContent = '--m';
       el.append(distEl);
 
-      this.trackElement.append(el);
+      this.poiRow.append(el);
 
       this.pois.push({
         poi,
@@ -151,9 +166,14 @@ export class CompassOverlay {
         lastOpacity: -1,
         lastDistRounded: -1,
         visible: false,
+        currentDist: 0,
+        currentPx: 0,
+        currentAbsNorm: 0,
+        accepted: false,
       });
     }
 
+    this.trackElement.append(this.cardinalRow, this.poiRow);
     this.container.append(caret, this.trackElement);
     root.append(this.container);
 
@@ -175,7 +195,7 @@ export class CompassOverlay {
       const norm = delta / COMPASS_HALF_FOV_RAD;
       const absNorm = Math.abs(norm);
 
-      if (absNorm > 1.08) {
+      if (absNorm > 1.06) {
         if (m.visible) {
           m.el.style.visibility = 'hidden';
           m.visible = false;
@@ -235,17 +255,18 @@ export class CompassOverlay {
       }
     }
 
+    // Pass 1: Collect in-FOV POIs (zero allocations)
+    this.visiblePoiScratch.length = 0;
+    this.acceptedPxScratch.length = 0;
+
     for (let i = 0; i < this.pois.length; i += 1) {
       const p = this.pois[i];
+      p.accepted = false;
+
       const dx = p.poi.x - playerX;
       const dz = p.poi.z - playerZ;
       const dist = Math.hypot(dx, dz);
-
       if (dist < 4.5) {
-        if (p.visible) {
-          p.el.style.visibility = 'hidden';
-          p.visible = false;
-        }
         continue;
       }
 
@@ -253,8 +274,47 @@ export class CompassOverlay {
       const delta = wrapAngleRad(bearing - cameraBearing);
       const norm = delta / COMPASS_HALF_FOV_RAD;
       const absNorm = Math.abs(norm);
+      if (absNorm > 1.0) {
+        continue;
+      }
 
-      if (absNorm > 1.04) {
+      p.currentDist = dist;
+      p.currentPx = Math.round(norm * halfW * 10) * 0.1;
+      p.currentAbsNorm = absNorm;
+      this.visiblePoiScratch.push(p);
+    }
+
+    // Pass 2: Insertion-sort visible POIs in-place by nearest distance
+    for (let i = 1; i < this.visiblePoiScratch.length; i += 1) {
+      const key = this.visiblePoiScratch[i];
+      let j = i - 1;
+      while (j >= 0 && this.visiblePoiScratch[j].currentDist > key.currentDist) {
+        this.visiblePoiScratch[j + 1] = this.visiblePoiScratch[j];
+        j -= 1;
+      }
+      this.visiblePoiScratch[j + 1] = key;
+    }
+
+    // Pass 3: Horizontal collision filter (nearest wins within 52px threshold)
+    for (let i = 0; i < this.visiblePoiScratch.length; i += 1) {
+      const p = this.visiblePoiScratch[i];
+      let overlapsCloser = false;
+      for (let j = 0; j < this.acceptedPxScratch.length; j += 1) {
+        if (Math.abs(p.currentPx - this.acceptedPxScratch[j]) < POI_MIN_SPACING_PX) {
+          overlapsCloser = true;
+          break;
+        }
+      }
+      if (!overlapsCloser) {
+        p.accepted = true;
+        this.acceptedPxScratch.push(p.currentPx);
+      }
+    }
+
+    // Pass 4: Apply cached DOM updates
+    for (let i = 0; i < this.pois.length; i += 1) {
+      const p = this.pois[i];
+      if (!p.accepted) {
         if (p.visible) {
           p.el.style.visibility = 'hidden';
           p.visible = false;
@@ -267,19 +327,19 @@ export class CompassOverlay {
         p.visible = true;
       }
 
-      const px = Math.round(norm * halfW * 10) * 0.1;
-      if (px !== p.lastX) {
-        p.lastX = px;
-        p.el.style.transform = `translate3d(calc(-50% + ${px.toFixed(1)}px), 0, 0)`;
+      if (p.currentPx !== p.lastX) {
+        p.lastX = p.currentPx;
+        p.el.style.transform = `translate3d(calc(-50% + ${p.currentPx.toFixed(1)}px), 0, 0)`;
       }
 
-      const distRounded = Math.round(dist);
+      const distRounded = Math.round(p.currentDist);
       if (distRounded !== p.lastDistRounded) {
         p.lastDistRounded = distRounded;
         p.distEl.textContent = `${distRounded}m`;
       }
 
-      const op = absNorm < 0.74 ? 1 : Math.max(0, 1 - (absNorm - 0.74) / 0.3);
+      const op =
+        p.currentAbsNorm < 0.72 ? 1 : Math.max(0, 1 - (p.currentAbsNorm - 0.72) / 0.28);
       const roundedOp = Math.round(op * 20) / 20;
       if (roundedOp !== p.lastOpacity) {
         p.lastOpacity = roundedOp;
@@ -294,6 +354,8 @@ export class CompassOverlay {
     this.cardinals.length = 0;
     this.ticks.length = 0;
     this.pois.length = 0;
+    this.visiblePoiScratch.length = 0;
+    this.acceptedPxScratch.length = 0;
   }
 
   private measureTrack(): void {
