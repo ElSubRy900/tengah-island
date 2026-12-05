@@ -1,0 +1,102 @@
+import type { ConsumableType } from './SurvivalTypes';
+
+export const SAVE_KEY = 'tengah_save_v06';
+
+export interface SavedGameData {
+  version: 1;
+  stamina: number;
+  hydration: number;
+  energy: number;
+  torchBattery: number;
+  inventory: Record<ConsumableType, number>;
+  collectedIds: string[];
+  readNoteIds: string[];
+  discoveredZones: string[];
+  audioMuted: boolean;
+}
+
+function clampPercent(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.max(0, Math.min(100, value));
+}
+
+function clampCount(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.floor(value));
+}
+
+function sanitizeStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (typeof item === 'string' && item.length > 0) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+export function loadSavedGame(): SavedGameData | null {
+  try {
+    const raw = window.localStorage.getItem(SAVE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) {
+      return null;
+    }
+    const record = parsed as Record<string, unknown>;
+    if (record.version !== 1) {
+      return null;
+    }
+
+    const rawInv =
+      typeof record.inventory === 'object' && record.inventory !== null
+        ? (record.inventory as Record<string, unknown>)
+        : {};
+
+    return {
+      version: 1,
+      stamina: clampPercent(record.stamina, 100),
+      hydration: clampPercent(record.hydration, 92),
+      energy: clampPercent(record.energy, 90),
+      torchBattery: clampPercent(record.torchBattery, 95),
+      inventory: {
+        water: clampCount(rawInv.water),
+        ration: clampCount(rawInv.ration),
+        battery: clampCount(rawInv.battery),
+        medkit: clampCount(rawInv.medkit),
+      },
+      collectedIds: sanitizeStringArray(record.collectedIds),
+      readNoteIds: sanitizeStringArray(record.readNoteIds),
+      discoveredZones: sanitizeStringArray(record.discoveredZones),
+      audioMuted: record.audioMuted === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeSavedGame(data: SavedGameData): void {
+  try {
+    window.localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota or private-mode security failures
+  }
+}
+
+export function clearSavedGame(): void {
+  try {
+    window.localStorage.removeItem(SAVE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}

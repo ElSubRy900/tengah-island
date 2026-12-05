@@ -24,6 +24,11 @@ const COYOTE_TIME = 0.12;
 const JUMP_BUFFER_TIME = 0.12;
 const STEP_SNAP_DOWN = 0.36;
 
+export interface FootstepEvent {
+  isSprint: boolean;
+  isLanding: boolean;
+}
+
 export class PlayerController {
   public readonly mesh: SurvivorMesh;
   public readonly torch: SurvivorTorch;
@@ -31,6 +36,16 @@ export class PlayerController {
   public readonly velocity = new THREE.Vector3();
 
   private readonly assetLoader = new AssetLoader();
+  private readonly footstepEventScratch: FootstepEvent = {
+    isSprint: false,
+    isLanding: false,
+  };
+  private footstepPending = false;
+  private footstepPhase = 0;
+  private lastStepHalfCycle = 0;
+  private actuallySprinting = false;
+  private lastHorizSpeed = 0;
+
   private yaw: number = PLAYER_SPAWN.yaw;
   private isGrounded = true;
   private coyoteTimer = 0;
@@ -45,6 +60,22 @@ export class PlayerController {
     this.position.set(PLAYER_SPAWN.x, spawnY, PLAYER_SPAWN.z);
     this.mesh.root.position.copy(this.position);
     this.mesh.root.rotation.y = this.yaw;
+  }
+
+  public get isActuallySprinting(): boolean {
+    return this.actuallySprinting;
+  }
+
+  public get horizontalSpeed(): number {
+    return this.lastHorizSpeed;
+  }
+
+  public consumeFootstep(): FootstepEvent | null {
+    if (!this.footstepPending) {
+      return null;
+    }
+    this.footstepPending = false;
+    return this.footstepEventScratch;
   }
 
   public attachToScene(scene: THREE.Scene): void {
@@ -69,6 +100,8 @@ export class PlayerController {
     cameraPitch: number,
     nightFactor: number,
     collisionWorld: CollisionWorld,
+    canSprint = true,
+    torchBatteryNorm = 1,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     const prevX = this.position.x;
@@ -97,8 +130,9 @@ export class PlayerController {
       wishZ /= wishLen;
     }
 
+    const effectiveSprint = input.sprint && canSprint;
     const clampedMag = THREE.MathUtils.clamp(input.moveMagnitude, 0, 1);
-    const maxSpeed = input.sprint ? SPRINT_SPEED : WALK_SPEED;
+    const maxSpeed = effectiveSprint ? SPRINT_SPEED : WALK_SPEED;
     const targetSpeed = wishLen > 1e-4 ? maxSpeed * clampedMag : 0;
 
     const targetVx = wishX * targetSpeed;
@@ -179,10 +213,13 @@ export class PlayerController {
     this.mesh.root.rotation.y = this.yaw;
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    this.lastHorizSpeed = horizSpeed;
+    this.actuallySprinting = effectiveSprint && this.isGrounded && horizSpeed > 1.2;
+
     let animState: SurvivorAnimState = 'idle';
     if (!this.isGrounded) {
       animState = 'jump';
-    } else if (input.sprint && horizSpeed > 1.2) {
+    } else if (effectiveSprint && horizSpeed > 1.2) {
       animState = 'sprint';
     } else if (horizSpeed > 0.35) {
       animState = 'walk';
@@ -197,6 +234,28 @@ export class PlayerController {
     const torchAimPitch = THREE.MathUtils.clamp(-cameraPitch * 0.55 - 0.04, -0.45, 0.32);
 
     const justLanded = !wasGrounded && this.isGrounded && prevVelY < -2.4;
+    if (justLanded) {
+      this.footstepEventScratch.isSprint = effectiveSprint;
+      this.footstepEventScratch.isLanding = true;
+      this.footstepPending = true;
+    } else if (this.isGrounded && horizSpeed > 0.45) {
+      const cycleRate =
+        animState === 'sprint'
+          ? Math.max(9.2, horizSpeed * 1.55)
+          : Math.max(6.2, horizSpeed * 1.85);
+      this.footstepPhase += dt * cycleRate;
+      const halfCycle = Math.floor((this.footstepPhase + Math.PI * 0.35) / Math.PI);
+      if (halfCycle !== this.lastStepHalfCycle) {
+        this.lastStepHalfCycle = halfCycle;
+        this.footstepEventScratch.isSprint = animState === 'sprint';
+        this.footstepEventScratch.isLanding = false;
+        this.footstepPending = true;
+      }
+    } else {
+      this.footstepPhase = 0;
+      this.lastStepHalfCycle = 0;
+    }
+
     this.mesh.updateAnimation(
       dt,
       elapsedSeconds,
@@ -209,7 +268,7 @@ export class PlayerController {
       torchAimPitch,
     );
 
-    this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor);
+    this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor, torchBatteryNorm);
   }
 
   public dispose(): void {

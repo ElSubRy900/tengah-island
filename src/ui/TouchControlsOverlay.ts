@@ -1,5 +1,11 @@
 const JOYSTICK_DEADZONE = 0.12;
 
+export interface InteractPromptInfo {
+  id: string;
+  text: string;
+  isNote: boolean;
+}
+
 export class TouchControlsOverlay {
   private readonly container: HTMLDivElement;
 
@@ -7,6 +13,7 @@ export class TouchControlsOverlay {
   private readonly joystickBase: HTMLDivElement;
   private readonly joystickKnob: HTMLDivElement;
 
+  private readonly interactButton: HTMLButtonElement;
   private readonly sprintButton: HTMLButtonElement;
   private readonly sprintLabel: HTMLSpanElement;
   private readonly torchButton: HTMLButtonElement;
@@ -22,8 +29,13 @@ export class TouchControlsOverlay {
   private moveYValue = 0;
   private moveMagnitudeValue = 0;
 
+  private interactPointerId: number | null = null;
+  private interactQueuedValue = false;
+  private lastPromptId: string | null = null;
+
   private sprintPointerId: number | null = null;
   private sprintToggled = false;
+  private sprintExhaustedVisual = false;
 
   private torchPointerId: number | null = null;
   private torchToggleQueuedValue = false;
@@ -53,6 +65,14 @@ export class TouchControlsOverlay {
 
     this.joystickBase.append(ringElement, this.joystickKnob);
     this.joystickZone.append(this.joystickBase);
+
+    // Contextual right-side Interact button (shown only within 2.4m of pickup/lore note)
+    this.interactButton = document.createElement('button');
+    this.interactButton.id = 'touch-interact-btn';
+    this.interactButton.type = 'button';
+    this.interactButton.className = 'touch-interact-btn touch-control-interactive';
+    this.interactButton.setAttribute('aria-hidden', 'true');
+    this.interactButton.textContent = '';
 
     // Bottom-right Action Arc (TORCH Toggle + SPRINT Toggle + JUMP)
     const actionArc = document.createElement('div');
@@ -92,7 +112,7 @@ export class TouchControlsOverlay {
       '<svg class="touch-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0l-6 6m6-6l6 6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="touch-btn-label">JUMP</span>';
 
     actionArc.append(this.torchButton, this.sprintButton, this.jumpButton);
-    this.container.append(this.joystickZone, actionArc);
+    this.container.append(this.joystickZone, this.interactButton, actionArc);
     root.append(this.container);
 
     this.bindEvents();
@@ -130,6 +150,41 @@ export class TouchControlsOverlay {
     return queued;
   }
 
+  public consumeInteractQueued(): boolean {
+    const queued = this.interactQueuedValue;
+    this.interactQueuedValue = false;
+    return queued;
+  }
+
+  public setInteractPrompt(prompt: InteractPromptInfo | null): void {
+    const nextId = prompt ? prompt.id : null;
+    if (nextId === this.lastPromptId) {
+      return;
+    }
+    this.lastPromptId = nextId;
+
+    if (!prompt) {
+      this.interactPointerId = null;
+      this.interactButton.classList.remove('is-visible', 'is-note', 'is-pressed');
+      this.interactButton.setAttribute('aria-hidden', 'true');
+      return;
+    }
+
+    this.interactButton.textContent = prompt.text;
+    this.interactButton.classList.toggle('is-note', prompt.isNote);
+    this.interactButton.classList.add('is-visible');
+    this.interactButton.setAttribute('aria-hidden', 'false');
+    this.interactButton.setAttribute('aria-label', prompt.text);
+  }
+
+  public setSprintExhausted(exhausted: boolean): void {
+    if (exhausted === this.sprintExhaustedVisual) {
+      return;
+    }
+    this.sprintExhaustedVisual = exhausted;
+    this.updateSprintVisualState();
+  }
+
   public setTorchVisualState(enabled: boolean): void {
     if (enabled === this.torchActiveVisual) {
       return;
@@ -142,6 +197,11 @@ export class TouchControlsOverlay {
 
   public reset(): void {
     this.releaseJoystick();
+
+    this.interactPointerId = null;
+    this.interactQueuedValue = false;
+    this.interactButton.classList.remove('is-pressed');
+
     this.sprintPointerId = null;
     this.sprintToggled = false;
     this.sprintButton.classList.remove('is-pressed');
@@ -163,6 +223,11 @@ export class TouchControlsOverlay {
     this.joystickZone.removeEventListener('pointerup', this.onJoystickUp);
     this.joystickZone.removeEventListener('pointercancel', this.onJoystickUp);
     this.joystickZone.removeEventListener('lostpointercapture', this.onJoystickUp);
+
+    this.interactButton.removeEventListener('pointerdown', this.onInteractDown);
+    this.interactButton.removeEventListener('pointerup', this.onInteractUp);
+    this.interactButton.removeEventListener('pointercancel', this.onInteractUp);
+    this.interactButton.removeEventListener('lostpointercapture', this.onInteractUp);
 
     this.torchButton.removeEventListener('pointerdown', this.onTorchDown);
     this.torchButton.removeEventListener('pointerup', this.onTorchUp);
@@ -189,6 +254,11 @@ export class TouchControlsOverlay {
     this.joystickZone.addEventListener('pointercancel', this.onJoystickUp);
     this.joystickZone.addEventListener('lostpointercapture', this.onJoystickUp);
 
+    this.interactButton.addEventListener('pointerdown', this.onInteractDown);
+    this.interactButton.addEventListener('pointerup', this.onInteractUp);
+    this.interactButton.addEventListener('pointercancel', this.onInteractUp);
+    this.interactButton.addEventListener('lostpointercapture', this.onInteractUp);
+
     this.torchButton.addEventListener('pointerdown', this.onTorchDown);
     this.torchButton.addEventListener('pointerup', this.onTorchUp);
     this.torchButton.addEventListener('pointercancel', this.onTorchUp);
@@ -204,6 +274,33 @@ export class TouchControlsOverlay {
     this.jumpButton.addEventListener('pointercancel', this.onJumpUp);
     this.jumpButton.addEventListener('lostpointercapture', this.onJumpUp);
   }
+
+  private readonly onInteractDown = (e: PointerEvent): void => {
+    if (this.lastPromptId === null || this.interactPointerId !== null) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+
+    this.interactPointerId = e.pointerId;
+    this.interactQueuedValue = true;
+    this.interactButton.classList.add('is-pressed');
+
+    try {
+      this.interactButton.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer capture failures
+    }
+  };
+
+  private readonly onInteractUp = (e: PointerEvent): void => {
+    if (e.pointerId !== this.interactPointerId) {
+      return;
+    }
+    e.stopPropagation();
+    this.interactPointerId = null;
+    this.interactButton.classList.remove('is-pressed');
+  };
 
   private readonly onJoystickDown = (e: PointerEvent): void => {
     if (this.joystickPointerId !== null) {
@@ -280,7 +377,7 @@ export class TouchControlsOverlay {
 
     this.joystickBase.classList.toggle(
       'is-sprinting',
-      this.sprintToggled && this.moveMagnitudeValue > 0,
+      this.sprintToggled && !this.sprintExhaustedVisual && this.moveMagnitudeValue > 0,
     );
   }
 
@@ -350,12 +447,18 @@ export class TouchControlsOverlay {
   };
 
   private updateSprintVisualState(): void {
-    this.sprintButton.classList.toggle('is-toggled', this.sprintToggled);
+    const active = this.sprintToggled && !this.sprintExhaustedVisual;
+    this.sprintButton.classList.toggle('is-toggled', active);
+    this.sprintButton.classList.toggle('is-exhausted', this.sprintExhaustedVisual);
     this.sprintButton.setAttribute('aria-pressed', this.sprintToggled ? 'true' : 'false');
-    this.sprintLabel.textContent = this.sprintToggled ? 'SPRINT: ON' : 'SPRINT: OFF';
+    if (this.sprintExhaustedVisual) {
+      this.sprintLabel.textContent = 'RECOVERING';
+    } else {
+      this.sprintLabel.textContent = this.sprintToggled ? 'SPRINT: ON' : 'SPRINT: OFF';
+    }
     this.joystickBase.classList.toggle(
       'is-sprinting',
-      this.sprintToggled && this.moveMagnitudeValue > 0,
+      active && this.moveMagnitudeValue > 0,
     );
   }
 

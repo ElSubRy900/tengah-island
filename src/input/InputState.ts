@@ -6,6 +6,7 @@ export interface InputState {
   jumpQueued: boolean;
   jumpHeld: boolean;
   torchToggleQueued: boolean;
+  interactQueued: boolean;
   lookDeltaX: number;
   lookDeltaY: number;
   zoomDelta: number;

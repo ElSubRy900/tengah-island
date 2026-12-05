@@ -1,13 +1,25 @@
 import './style.css';
 import type * as THREE from 'three';
+import { SoundSystem } from './audio/SoundSystem';
 import { Engine, type WorldScene } from './core/Engine';
+import { ScavengeSystem } from './gameplay/ScavengeSystem';
+import { SurvivalState } from './gameplay/SurvivalState';
+import {
+  CONSUMABLE_META,
+  LORE_NOTES,
+  type PickupPlacement,
+} from './gameplay/SurvivalTypes';
 import { InputManager } from './input/InputManager';
 import type { InputState } from './input/InputState';
 import { PlayerController } from './player/PlayerController';
 import { ThirdPersonCamera } from './player/ThirdPersonCamera';
-import { HudOverlay } from './ui/HudOverlay';
 import { CompassOverlay } from './ui/CompassOverlay';
-import { TouchControlsOverlay } from './ui/TouchControlsOverlay';
+import { HudOverlay } from './ui/HudOverlay';
+import { SurvivalModalOverlay } from './ui/SurvivalModalOverlay';
+import {
+  type InteractPromptInfo,
+  TouchControlsOverlay,
+} from './ui/TouchControlsOverlay';
 import { IslandWorld } from './world/IslandWorld';
 import { getZoneName } from './world/Terrain';
 
@@ -20,16 +32,33 @@ if (!canvasMount || !hudRoot) {
 
 const islandWorld = new IslandWorld();
 const player = new PlayerController();
+const survivalState = new SurvivalState();
+const scavengeSystem = new ScavengeSystem();
+const soundSystem = new SoundSystem();
+
+survivalState.loadFromStorage();
+soundSystem.setMuted(survivalState.audioMuted);
+
 let thirdPersonCamera: ThirdPersonCamera | null = null;
 let engine: Engine | null = null;
+let inputManager: InputManager | null = null;
+let hud: HudOverlay | null = null;
 
 const touchControls = new TouchControlsOverlay(hudRoot);
 const compass = new CompassOverlay(hudRoot);
-const inputManager = new InputManager(canvasMount, touchControls);
 
 let wasStarryNight = false;
 let lastTorchVisualState = false;
 let lastZoneCheckSeconds = -1;
+let lastElapsedSeconds = 0;
+let nearestInteractable: PickupPlacement | null = null;
+let lastPromptIdSent: string | null = null;
+
+const interactPromptScratch: InteractPromptInfo = {
+  id: '',
+  text: '',
+  isNote: false,
+};
 
 const syncTorchUi = (enabled: boolean): void => {
   if (enabled !== lastTorchVisualState) {
@@ -38,10 +67,71 @@ const syncTorchUi = (enabled: boolean): void => {
   }
 };
 
-const hud = new HudOverlay(hudRoot, {
+const syncBagHud = (): void => {
+  hud?.setBagCounts(
+    survivalState.getTotalSupplyCount(),
+    survivalState.getReadNoteCount(),
+    LORE_NOTES.length,
+  );
+};
+
+const syncHudSurvivalBars = (force = false): void => {
+  hud?.updateSurvivalStats(
+    survivalState.stamina,
+    survivalState.hydration,
+    survivalState.energy,
+    survivalState.torchBattery,
+    survivalState.isSprintExhausted,
+    lastElapsedSeconds,
+    force,
+  );
+};
+
+const survivalModal = new SurvivalModalOverlay(hudRoot, {
+  onUseConsumable: (type) => {
+    const result = survivalState.useConsumable(type);
+    if (result.used) {
+      soundSystem.playConsumeChime(type);
+      syncBagHud();
+      syncHudSurvivalBars(true);
+      survivalModal.refreshIfOpen(survivalState);
+    }
+    survivalModal.showToast(result.feedback);
+  },
+  onResetProgress: () => {
+    survivalState.resetProgress();
+    scavengeSystem.syncCollectedIds(survivalState.collectedIds);
+    hud?.setDiscoveredZones(survivalState.discoveredZones);
+    syncBagHud();
+    syncHudSurvivalBars(true);
+    survivalModal.refreshIfOpen(survivalState);
+    survivalModal.showToast('Progress reset to fresh island survival.');
+  },
+  onPauseChange: (paused) => {
+    inputManager?.setGameplayPaused(paused);
+  },
+});
+
+const toggleAudioMute = (): void => {
+  const muted = soundSystem.toggleMuted();
+  survivalState.setAudioMuted(muted);
+  hud?.setAudioMuted(muted);
+};
+
+inputManager = new InputManager(canvasMount, touchControls, {
+  onToggleBackpack: () => {
+    survivalModal.toggleBackpack(survivalState);
+  },
+  onToggleMute: toggleAudioMute,
+  onEscape: () => {
+    survivalModal.closeTopModal();
+  },
+});
+
+hud = new HudOverlay(hudRoot, {
   onCycleTime: () => {
     const nextPreset = islandWorld.cycleTimePreset();
-    hud.setTimePreset(nextPreset);
+    hud?.setTimePreset(nextPreset);
     if (nextPreset === 'night' && !player.isTorchEnabled()) {
       player.setTorchEnabled(true);
       syncTorchUi(true);
@@ -52,9 +142,21 @@ const hud = new HudOverlay(hudRoot, {
       return;
     }
     const nextMode = engine.cycleFxMode();
-    hud.setFxMode(nextMode);
+    hud?.setFxMode(nextMode);
+  },
+  onToggleMute: toggleAudioMute,
+  onOpenBackpack: () => {
+    survivalModal.openBackpack(survivalState);
+  },
+  onZoneDiscovered: (zone) => {
+    survivalState.markZoneDiscovered(zone);
   },
 });
+
+hud.setDiscoveredZones(survivalState.discoveredZones);
+hud.setAudioMuted(survivalState.audioMuted);
+syncBagHud();
+syncHudSurvivalBars(true);
 
 const frameInput: InputState = {
   moveX: 0,
@@ -64,6 +166,7 @@ const frameInput: InputState = {
   jumpQueued: false,
   jumpHeld: false,
   torchToggleQueued: false,
+  interactQueued: false,
   lookDeltaX: 0,
   lookDeltaY: 0,
   zoomDelta: 0,
@@ -73,8 +176,9 @@ const gameWorld: WorldScene = {
   init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
     islandWorld.init(scene);
     player.attachToScene(scene);
+    scavengeSystem.init(scene, survivalState.collectedIds);
     thirdPersonCamera = new ThirdPersonCamera(camera, player.position);
-    hud.setTimePreset(islandWorld.getTimePreset());
+    hud?.setTimePreset(islandWorld.getTimePreset());
   },
 
   onResize(aspect: number, pixelRatio: number): void {
@@ -83,7 +187,33 @@ const gameWorld: WorldScene = {
   },
 
   update(deltaSeconds: number, elapsedSeconds: number): void {
-    inputManager.updateAndRead(frameInput);
+    lastElapsedSeconds = elapsedSeconds;
+    inputManager?.updateAndRead(frameInput);
+
+    if (
+      frameInput.interactQueued &&
+      !survivalModal.isOpen &&
+      nearestInteractable !== null
+    ) {
+      const target = nearestInteractable;
+      const result = survivalState.collectPickup(target);
+      scavengeSystem.markCollected(target.id);
+
+      if (result.loreNote) {
+        soundSystem.playNoteChime();
+        syncBagHud();
+        survivalModal.openLoreNote(result.loreNote, survivalState.getReadNoteCount());
+      } else if (target.kind !== 'lore') {
+        const meta = CONSUMABLE_META[target.kind];
+        soundSystem.playPickupChime();
+        syncBagHud();
+        survivalModal.showToast(`${meta.icon} +1 ${meta.name}`);
+      }
+
+      nearestInteractable = null;
+      lastPromptIdSent = null;
+      touchControls.setInteractPrompt(null);
+    }
 
     const atmBefore = islandWorld.getAtmosphereState();
     const camYaw = thirdPersonCamera ? thirdPersonCamera.yaw : 0;
@@ -98,7 +228,21 @@ const gameWorld: WorldScene = {
       camPitch,
       nightFactor,
       islandWorld.collisionWorld,
+      survivalState.canSprint(),
+      survivalState.torchBattery / 100,
     );
+
+    if (frameInput.torchToggleQueued) {
+      soundSystem.playTorchClick(player.isTorchEnabled());
+    }
+
+    if (!survivalModal.isOpen) {
+      survivalState.update(deltaSeconds, {
+        isSprinting: player.isActuallySprinting,
+        isMoving: player.horizontalSpeed > 0.35,
+        torchOn: player.isTorchEnabled(),
+      });
+    }
 
     thirdPersonCamera?.update(
       deltaSeconds,
@@ -107,6 +251,25 @@ const gameWorld: WorldScene = {
       islandWorld.collisionWorld,
     );
     islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
+
+    const nearby = scavengeSystem.update(elapsedSeconds, player.position);
+    nearestInteractable = survivalModal.isOpen ? null : nearby;
+    const nextPromptId = nearestInteractable ? nearestInteractable.id : null;
+    if (nextPromptId !== lastPromptIdSent) {
+      lastPromptIdSent = nextPromptId;
+      if (nearestInteractable) {
+        interactPromptScratch.id = nearestInteractable.id;
+        interactPromptScratch.isNote = nearestInteractable.kind === 'lore';
+        interactPromptScratch.text = interactPromptScratch.isNote
+          ? `📖 READ: ${nearestInteractable.label}`
+          : `✋ PICK UP: ${nearestInteractable.label}`;
+        touchControls.setInteractPrompt(interactPromptScratch);
+      } else {
+        touchControls.setInteractPrompt(null);
+      }
+    }
+
+    touchControls.setSprintExhausted(survivalState.isSprintExhausted);
 
     const atmAfter = islandWorld.getAtmosphereState();
     const isStarryNight = atmAfter ? atmAfter.isStarryNight : false;
@@ -120,22 +283,46 @@ const gameWorld: WorldScene = {
 
     if (lastZoneCheckSeconds < 0 || elapsedSeconds - lastZoneCheckSeconds >= 0.1) {
       lastZoneCheckSeconds = elapsedSeconds;
-      hud.setZone(getZoneName(player.position.x, player.position.z));
+      hud?.setZone(getZoneName(player.position.x, player.position.z));
     }
+
+    syncHudSurvivalBars(false);
+
+    soundSystem.update(
+      deltaSeconds,
+      elapsedSeconds,
+      player.position,
+      atmAfter ? atmAfter.nightFactor : nightFactor,
+      player.consumeFootstep(),
+    );
   },
 
   dispose(): void {
     player.dispose();
+    scavengeSystem.dispose();
     islandWorld.dispose();
     thirdPersonCamera = null;
   },
 };
 
+const handleVisibilitySave = (): void => {
+  if (document.hidden) {
+    survivalState.saveNow();
+  }
+};
+
+const handlePageHideSave = (): void => {
+  survivalState.saveNow();
+};
+
+document.addEventListener('visibilitychange', handleVisibilitySave);
+window.addEventListener('pagehide', handlePageHideSave);
+
 engine = new Engine({
   container: canvasMount,
   world: gameWorld,
   onFps: (fps) => {
-    hud.setFps(fps);
+    hud?.setFps(fps);
   },
 });
 
@@ -144,10 +331,15 @@ engine.start();
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
+    document.removeEventListener('visibilitychange', handleVisibilitySave);
+    window.removeEventListener('pagehide', handlePageHideSave);
+    survivalState.saveNow();
     engine?.dispose();
-    inputManager.dispose();
+    soundSystem.dispose();
+    inputManager?.dispose();
+    survivalModal.dispose();
     touchControls.dispose();
     compass.dispose();
-    hud.dispose();
+    hud?.dispose();
   });
 }
