@@ -320,17 +320,17 @@ export const STREAM_SAMPLES: readonly StreamSample[] = (() => {
     const nx = -tangent.z;
     const nz = tangent.x;
 
-    // Smooth hydraulic profile: 4.5m highland spring -> 1.48m under bridge -> 0.04m estuary
+    // Smooth hydraulic profile: 5.2m highland spring -> 1.92m under bridge (2.85m deck) -> 0.02m estuary
     let waterY: number;
     if (t <= 0.43) {
       const k = smoothstep(0.0, 0.43, t);
-      waterY = THREE.MathUtils.lerp(4.45, 1.48, k);
+      waterY = THREE.MathUtils.lerp(5.2, 1.92, k);
     } else if (t <= 0.86) {
       const k = smoothstep(0.43, 0.86, t);
-      waterY = THREE.MathUtils.lerp(1.48, 0.06, k);
+      waterY = THREE.MathUtils.lerp(1.92, 0.28, k);
     } else {
       const k = smoothstep(0.86, 1.0, t);
-      waterY = THREE.MathUtils.lerp(0.06, 0.01, k);
+      waterY = THREE.MathUtils.lerp(0.28, 0.02, k);
     }
 
     samples.push({ x: p.x, z: p.z, nx, nz, t, waterY });
@@ -339,10 +339,10 @@ export const STREAM_SAMPLES: readonly StreamSample[] = (() => {
 })();
 
 const STREAM_BOUNDS = {
-  minX: 84,
-  maxX: 186,
-  minZ: -124,
-  maxZ: 142,
+  minX: 76,
+  maxX: 194,
+  minZ: -138,
+  maxZ: 154,
 } as const;
 
 export function sampleStreamChannel(x: number, z: number): StreamQueryResult | null {
@@ -558,30 +558,30 @@ export function getTerrainHeight(x: number, z: number): number {
     height = THREE.MathUtils.lerp(height, TOWN_ELEVATION, townMask);
   }
 
-  // 5. Carved Rainforest Freshwater Stream Riverbed & Banks
+  // 5. Gentle Rainforest Valley Meadow & Wide Shallow Brook (~0.32m wading depth)
   const streamSample = sampleStreamChannel(x, z);
-  if (streamSample !== null && streamSample.dist < 13.5) {
-    const bankT =
-      smoothstep(13.5, 5.5, streamSample.dist) *
-      smoothstep(3.0, 5.2, streamSample.dist) *
-      (1 - smoothstep(0.76, 0.92, streamSample.t));
-    if (bankT > 0) {
-      const bankFloor = streamSample.waterY + 0.65;
-      if (height < bankFloor) {
-        height = THREE.MathUtils.lerp(height, bankFloor, bankT);
-      }
+  if (streamSample !== null && streamSample.dist < 26.0) {
+    const estuaryFade = 1 - smoothstep(0.80, 0.96, streamSample.t);
+    const valleyMask = (1 - smoothstep(5.2, 26.0, streamSample.dist)) * estuaryFade;
+    if (valleyMask > 0) {
+      const meadowY =
+        streamSample.waterY +
+        0.45 +
+        smoothstep(5.2, 22.0, streamSample.dist) * 1.15;
+      height = THREE.MathUtils.lerp(height, meadowY, valleyMask * 0.88);
     }
 
-    const bedMask = 1 - smoothstep(2.8, 10.6, streamSample.dist);
+    const bedMask = 1 - smoothstep(4.2, 9.6, streamSample.dist);
     if (bedMask > 0) {
-      const targetBedY =
-        streamSample.dist < 3.4
-          ? streamSample.waterY - 0.65
-          : THREE.MathUtils.lerp(
-              streamSample.waterY - 0.65,
-              streamSample.waterY + 0.35,
-              smoothstep(3.4, 7.6, streamSample.dist),
-            );
+      let relY: number;
+      if (streamSample.dist <= 2.4) {
+        relY = -0.32;
+      } else if (streamSample.dist <= 5.6) {
+        relY = THREE.MathUtils.lerp(-0.32, 0.24, smoothstep(2.4, 5.6, streamSample.dist));
+      } else {
+        relY = THREE.MathUtils.lerp(0.24, 0.48, smoothstep(5.6, 9.2, streamSample.dist));
+      }
+      const targetBedY = Math.max(streamSample.waterY + relY, -0.34);
       height = THREE.MathUtils.lerp(height, targetBedY, bedMask);
     }
   }
@@ -745,7 +745,7 @@ export function createIslandTerrainMesh(
   const lushHillGrass = new THREE.Color(0x4b6e3b);
   const rainforestEmerald = new THREE.Color(0x3a6434);
   const cliffRock = new THREE.Color(0x7d746a);
-  const riverBedStone = new THREE.Color(0x555b52);
+  const riverBedStone = new THREE.Color(0x7c7d6d);
   const packedDirt = new THREE.Color(0xa3825c);
   const townVergeGrass = new THREE.Color(0x728a4c);
   const tempColor = new THREE.Color();
@@ -791,10 +791,10 @@ export function createIslandTerrainMesh(
       sandWeight *= 1 - rockT * 0.88;
     }
 
-    // Mossy stone riverbed along carved stream channel
+    // Sunlit shallow pebble riverbed along brook channel
     const streamSample = sampleStreamChannel(x, z);
-    if (streamSample !== null && streamSample.dist < 6.4) {
-      const bedColorT = 1 - smoothstep(2.6, 6.2, streamSample.dist);
+    if (streamSample !== null && streamSample.dist < 7.0) {
+      const bedColorT = 1 - smoothstep(3.2, 6.8, streamSample.dist);
       tempColor.lerp(riverBedStone, bedColorT * 0.85);
       sandWeight *= 1 - bedColorT * 0.7;
     }

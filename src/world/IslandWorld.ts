@@ -193,6 +193,7 @@ export class IslandWorld {
     this.ocean?.update(elapsedSeconds);
     this.foliage?.update(elapsedSeconds);
     this.tropicalFlora?.update(elapsedSeconds, focusPos);
+    this.townProps?.updateDetailCulling(focusPos);
 
     if (this.beaconPivot) {
       this.beaconPivot.rotation.y += deltaSeconds * 0.85;

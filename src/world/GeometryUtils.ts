@@ -214,3 +214,31 @@ export function createSteelDrumGeometry(): THREE.BufferGeometry {
     }
   }
 }
+
+export function pushTransformedPart(
+  bucket: THREE.BufferGeometry[],
+  source: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+  colorHex?: number,
+): void {
+  const clone = source.index ? source.toNonIndexed() : source.clone();
+  clone.applyMatrix4(matrix);
+  if (colorHex !== undefined) {
+    applyConstantVertexColor(clone, colorHex);
+  }
+  bucket.push(clone);
+}
+
+export function mergeAndDisposeParts(
+  parts: THREE.BufferGeometry[],
+  options: SafeMergeOptions = {},
+): THREE.BufferGeometry {
+  try {
+    return safeMergeGeometries(parts, options);
+  } finally {
+    for (let i = 0; i < parts.length; i += 1) {
+      parts[i].dispose();
+    }
+    parts.length = 0;
+  }
+}
