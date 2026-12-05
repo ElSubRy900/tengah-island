@@ -1751,6 +1751,25 @@ export class TownProps {
     floorRoofMesh.receiveShadow = true;
     store.add(floorRoofMesh);
 
+    const martCeilingMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf0eadc,
+        emissive: 0xfff0d8,
+        emissiveIntensity: 0.3,
+        roughness: 0.92,
+        metalness: 0.0,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const martCeilingGeo = this.trackGeo(new THREE.PlaneGeometry(11.6, 9.6));
+    martCeilingGeo.rotateX(Math.PI / 2);
+    const martCeilingMesh = new THREE.Mesh(martCeilingGeo, martCeilingMat);
+    martCeilingMesh.name = 'TengahMartInteriorCeiling';
+    martCeilingMesh.position.set(-18, ceilingY - 0.008, -16);
+    martCeilingMesh.castShadow = false;
+    martCeilingMesh.receiveShadow = false;
+    store.add(martCeilingMesh);
+
     collisionWorld.addWalkableSurface(-24.2, -11.8, -21.2, -6.0, floorY, 0.75);
 
     // 5 Wall Segments + Doorway Overhead Lintel merged into 1 wall mesh
@@ -2377,6 +2396,25 @@ export class TownProps {
     cafeRoofMesh.castShadow = true;
     cafeRoofMesh.receiveShadow = true;
     cafe.add(cafeRoofMesh);
+
+    const cafeCeilingMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf1e5cf,
+        emissive: 0xffe4bc,
+        emissiveIntensity: 0.34,
+        roughness: 0.92,
+        metalness: 0.0,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const cafeCeilingGeo = this.trackGeo(new THREE.PlaneGeometry(12.12, 9.92));
+    cafeCeilingGeo.rotateX(Math.PI / 2);
+    const cafeCeilingMesh = new THREE.Mesh(cafeCeilingGeo, cafeCeilingMat);
+    cafeCeilingMesh.name = 'KopiCafeInteriorCeiling';
+    cafeCeilingMesh.position.set(cx, ceilingY - 0.015, cz);
+    cafeCeilingMesh.castShadow = false;
+    cafeCeilingMesh.receiveShadow = false;
+    cafe.add(cafeCeilingMesh);
 
     const cafeFaceMat = this.trackMat(
       new THREE.MeshStandardMaterial({

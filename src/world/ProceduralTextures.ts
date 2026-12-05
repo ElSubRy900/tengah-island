@@ -187,27 +187,27 @@ export class ProceduralTextureLibrary {
         const fine = tileableNoise2D(u, v, 64, 256, 9.1);
         const micro = tileableNoise2D(u, v, 128, 512, 17.4);
 
-        // Sun-bleached tropical asphalt base with enriched baked aggregate contrast
-        let r = 76 + coarse * 23 + fine * 14 + (micro - 0.5) * 11;
-        let g = 74 + coarse * 22 + fine * 13 + (micro - 0.5) * 11;
-        let b = 75 + coarse * 19 + fine * 11 + (micro - 0.5) * 10;
+        // Clean weathered charcoal-gray asphalt with subtle aggregate grain
+        let r = 102 + (coarse - 0.5) * 9 + (fine - 0.5) * 10 + (micro - 0.5) * 8;
+        let g = 100 + (coarse - 0.5) * 9 + (fine - 0.5) * 10 + (micro - 0.5) * 8;
+        let b = 101 + (coarse - 0.5) * 8 + (fine - 0.5) * 9 + (micro - 0.5) * 7;
 
         // Subtle worn tire track bands
         const trackL = Math.exp(-Math.pow((x - 82) / 17, 2));
         const trackR = Math.exp(-Math.pow((x - 174) / 17, 2));
         const trackMask = Math.max(trackL, trackR);
-        r -= trackMask * 8;
-        g -= trackMask * 8;
-        b -= trackMask * 7;
+        r -= trackMask * 3.5;
+        g -= trackMask * 3.5;
+        b -= trackMask * 3.0;
 
         // Coastal wind-blown sand creeping over asphalt edges
         const edgeDist = Math.min(x, width - 1 - x);
-        const sandEdgeNoise = tileableFbm2D(u, v, 6, 24, 2, 5.2) * 14;
-        const edgeDust = 1 - smoothstep(4, 38 + sandEdgeNoise, edgeDist);
+        const sandEdgeNoise = tileableFbm2D(u, v, 6, 24, 2, 5.2) * 10;
+        const edgeDust = 1 - smoothstep(4, 34 + sandEdgeNoise, edgeDist);
         if (edgeDust > 0.01) {
-          r = THREE.MathUtils.lerp(r, 186 + fine * 18, edgeDust * 0.58);
-          g = THREE.MathUtils.lerp(g, 162 + fine * 16, edgeDust * 0.58);
-          b = THREE.MathUtils.lerp(b, 122 + fine * 12, edgeDust * 0.58);
+          r = THREE.MathUtils.lerp(r, 184 + fine * 14, edgeDust * 0.52);
+          g = THREE.MathUtils.lerp(g, 161 + fine * 12, edgeDust * 0.52);
+          b = THREE.MathUtils.lerp(b, 124 + fine * 10, edgeDust * 0.52);
         }
 
         cData[idx] = clampByte(r);
@@ -215,8 +215,10 @@ export class ProceduralTextureLibrary {
         cData[idx + 2] = clampByte(b);
         cData[idx + 3] = 255;
 
-        // Rough matte asphalt with slightly smoother polished tire paths
-        const roughVal = clampByte(222 + coarse * 21 + fine * 13 - trackMask * 42 + edgeDust * 14);
+        // Even matte asphalt roughness without harsh specular patches
+        const roughVal = clampByte(
+          222 + (coarse - 0.5) * 12 + (fine - 0.5) * 12 - trackMask * 20 + edgeDust * 12,
+        );
         rData[idx] = roughVal;
         rData[idx + 1] = roughVal;
         rData[idx + 2] = roughVal;
@@ -233,21 +235,21 @@ export class ProceduralTextureLibrary {
     cCtx.fillRect(18, 0, 4, height);
     cCtx.fillRect(width - 22, 0, 4, height);
 
-    // Faded dashed amber center markings with scuff breaks
+    // Faded dashed amber center markings with gentle scuff breaks
     for (let y = 24; y < height; y += 92) {
       cCtx.fillStyle = 'rgba(232, 194, 114, 0.56)';
       cCtx.fillRect(width / 2 - 4, y, 8, 46);
-      cCtx.fillStyle = 'rgba(56, 58, 63, 0.44)';
+      cCtx.fillStyle = 'rgba(98, 96, 94, 0.24)';
       cCtx.fillRect(width / 2 - 4, y + 14, 8, 5);
       cCtx.fillRect(width / 2 - 4, y + 32, 8, 4);
     }
 
-    // Branching weathered cracks on albedo + roughness (crisper dark crevices)
+    // Subtle weathered hairline seams on albedo + roughness
     const rCtx = roughCanvas.ctx;
-    cCtx.strokeStyle = 'rgba(16, 16, 20, 0.72)';
-    rCtx.strokeStyle = 'rgba(250, 250, 250, 0.82)';
-    cCtx.lineWidth = 1.75;
-    rCtx.lineWidth = 1.9;
+    cCtx.strokeStyle = 'rgba(68, 68, 72, 0.26)';
+    rCtx.strokeStyle = 'rgba(240, 240, 240, 0.35)';
+    cCtx.lineWidth = 1.0;
+    rCtx.lineWidth = 1.1;
 
     for (let c = 0; c < 14; c += 1) {
       const startX = 28 + ((c * 53) % (width - 56));
@@ -298,16 +300,16 @@ export class ProceduralTextureLibrary {
         const fine = tileableNoise2D(u, v, 64, 64, 11.7);
         const micro = tileableNoise2D(u, v, 128, 128, 22.9);
 
-        const r = 77 + coarse * 23 + fine * 14 + (micro - 0.5) * 11;
-        const g = 75 + coarse * 21 + fine * 13 + (micro - 0.5) * 11;
-        const b = 76 + coarse * 19 + fine * 11 + (micro - 0.5) * 10;
+        const r = 102 + (coarse - 0.5) * 9 + (fine - 0.5) * 10 + (micro - 0.5) * 8;
+        const g = 100 + (coarse - 0.5) * 9 + (fine - 0.5) * 10 + (micro - 0.5) * 8;
+        const b = 101 + (coarse - 0.5) * 8 + (fine - 0.5) * 9 + (micro - 0.5) * 7;
 
         cData[idx] = clampByte(r);
         cData[idx + 1] = clampByte(g);
         cData[idx + 2] = clampByte(b);
         cData[idx + 3] = 255;
 
-        const roughVal = clampByte(220 + coarse * 22 + fine * 13);
+        const roughVal = clampByte(222 + (coarse - 0.5) * 12 + (fine - 0.5) * 12);
         rData[idx] = roughVal;
         rData[idx + 1] = roughVal;
         rData[idx + 2] = roughVal;
@@ -320,10 +322,10 @@ export class ProceduralTextureLibrary {
 
     const cCtx = colorCanvas.ctx;
     const rCtx = roughCanvas.ctx;
-    cCtx.strokeStyle = 'rgba(16, 16, 20, 0.62)';
-    rCtx.strokeStyle = 'rgba(250, 250, 250, 0.8)';
-    cCtx.lineWidth = 1.6;
-    rCtx.lineWidth = 1.7;
+    cCtx.strokeStyle = 'rgba(68, 68, 72, 0.26)';
+    rCtx.strokeStyle = 'rgba(240, 240, 240, 0.35)';
+    cCtx.lineWidth = 1.0;
+    rCtx.lineWidth = 1.1;
 
     for (let c = 0; c < 6; c += 1) {
       const sx = 32 + ((c * 43) % (size - 64));

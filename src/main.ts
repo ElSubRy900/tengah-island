@@ -42,7 +42,6 @@ const hud = new HudOverlay(hudRoot, {
   onCycleTime: () => {
     const nextPreset = islandWorld.cycleTimePreset();
     hud.setTimePreset(nextPreset);
-    engine?.requestShadowUpdate();
     if (nextPreset === 'night' && !player.isTorchEnabled()) {
       player.setTorchEnabled(true);
       syncTorchUi(true);
