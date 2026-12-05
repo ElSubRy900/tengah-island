@@ -102,6 +102,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 export class ProceduralTextureLibrary {
   public readonly road: PbrTextureSet;
+  public readonly asphaltPlain: PbrTextureSet;
   public readonly sidewalk: PbrTextureSet;
   public readonly plasterWeathered: PbrTextureSet;
   public readonly plasterStucco: PbrTextureSet;
@@ -117,6 +118,7 @@ export class ProceduralTextureLibrary {
     this.anisotropy = Math.max(1, Math.min(4, Math.floor(maxAnisotropy)));
 
     this.road = this.createRoadSet();
+    this.asphaltPlain = this.createAsphaltPlainSet();
     this.sidewalk = this.createSidewalkSet();
     this.plasterWeathered = this.createPlasterSet(true);
     this.plasterStucco = this.createPlasterSet(false);
@@ -268,6 +270,93 @@ export class ProceduralTextureLibrary {
       wrapT: THREE.RepeatWrapping as THREE.Wrapping,
       repeatX: 1,
       repeatY: 2.5,
+    };
+
+    return {
+      map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
+      bumpMap: this.finalizeTexture(bumpCanvas.canvas, { ...optsBase, isColorMap: false }),
+      roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
+    };
+  }
+
+  private createAsphaltPlainSet(): PbrTextureSet {
+    const size = 256;
+    const colorCanvas = createCanvas(size, size);
+    const bumpCanvas = createCanvas(size, size);
+    const roughCanvas = createCanvas(size, size);
+
+    const colorImg = colorCanvas.ctx.createImageData(size, size);
+    const bumpImg = bumpCanvas.ctx.createImageData(size, size);
+    const roughImg = roughCanvas.ctx.createImageData(size, size);
+
+    const cData = colorImg.data;
+    const bData = bumpImg.data;
+    const rData = roughImg.data;
+
+    for (let y = 0; y < size; y += 1) {
+      const v = y / size;
+      for (let x = 0; x < size; x += 1) {
+        const u = x / size;
+        const idx = (y * size + x) * 4;
+
+        const coarse = tileableFbm2D(u, v, 8, 8, 3, 4.3);
+        const fine = tileableNoise2D(u, v, 64, 64, 11.7);
+        const micro = tileableNoise2D(u, v, 128, 128, 22.9);
+
+        const r = 79 + coarse * 19 + fine * 11 + (micro - 0.5) * 8;
+        const g = 77 + coarse * 18 + fine * 10 + (micro - 0.5) * 8;
+        const b = 78 + coarse * 16 + fine * 9 + (micro - 0.5) * 8;
+
+        cData[idx] = clampByte(r);
+        cData[idx + 1] = clampByte(g);
+        cData[idx + 2] = clampByte(b);
+        cData[idx + 3] = 255;
+
+        const bumpVal = clampByte(112 + coarse * 38 + fine * 44 + micro * 32);
+        bData[idx] = bumpVal;
+        bData[idx + 1] = bumpVal;
+        bData[idx + 2] = bumpVal;
+        bData[idx + 3] = 255;
+
+        const roughVal = clampByte(222 + coarse * 18 + fine * 10);
+        rData[idx] = roughVal;
+        rData[idx + 1] = roughVal;
+        rData[idx + 2] = roughVal;
+        rData[idx + 3] = 255;
+      }
+    }
+
+    colorCanvas.ctx.putImageData(colorImg, 0, 0);
+    bumpCanvas.ctx.putImageData(bumpImg, 0, 0);
+    roughCanvas.ctx.putImageData(roughImg, 0, 0);
+
+    const cCtx = colorCanvas.ctx;
+    const bCtx = bumpCanvas.ctx;
+    const rCtx = roughCanvas.ctx;
+    cCtx.strokeStyle = 'rgba(20, 20, 24, 0.45)';
+    bCtx.strokeStyle = 'rgba(18, 18, 18, 0.8)';
+    rCtx.strokeStyle = 'rgba(248, 248, 248, 0.72)';
+    cCtx.lineWidth = 1.4;
+    bCtx.lineWidth = 1.8;
+    rCtx.lineWidth = 1.6;
+
+    for (let c = 0; c < 6; c += 1) {
+      const sx = 32 + ((c * 43) % (size - 64));
+      const sy = 28 + ((c * 51) % (size - 56));
+      for (const ctx of [cCtx, bCtx, rCtx]) {
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + (c % 2 === 0 ? 22 : -18), sy + 18);
+        ctx.lineTo(sx + (c % 2 === 0 ? 34 : -30), sy + 32);
+        ctx.stroke();
+      }
+    }
+
+    const optsBase = {
+      wrapS: THREE.RepeatWrapping as THREE.Wrapping,
+      wrapT: THREE.RepeatWrapping as THREE.Wrapping,
+      repeatX: 1,
+      repeatY: 1,
     };
 
     return {
@@ -618,8 +707,8 @@ export class ProceduralTextureLibrary {
     const optsBase = {
       wrapS: THREE.RepeatWrapping as THREE.Wrapping,
       wrapT: THREE.RepeatWrapping as THREE.Wrapping,
-      repeatX: 30,
-      repeatY: 30,
+      repeatX: 75,
+      repeatY: 75,
     };
 
     return {
@@ -691,8 +780,8 @@ export class ProceduralTextureLibrary {
     const optsBase = {
       wrapS: THREE.RepeatWrapping as THREE.Wrapping,
       wrapT: THREE.RepeatWrapping as THREE.Wrapping,
-      repeatX: 30,
-      repeatY: 30,
+      repeatX: 75,
+      repeatY: 75,
     };
 
     return {

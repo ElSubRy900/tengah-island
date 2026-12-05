@@ -156,7 +156,7 @@ void main() {
   vec2 xz = vWorldPos.xz;
   float distToCam = length(cameraPosition - vWorldPos);
 
-  float detailAtten = 1.0 - smoothstep(18.0, 145.0, distToCam);
+  float detailAtten = 1.0 - smoothstep(22.0, 175.0, distToCam);
   vec3 rippleOffset = vec3(0.0);
   if (detailAtten > 0.02) {
     float eps = 0.22;
@@ -247,10 +247,24 @@ export class OceanSurface {
   private readonly fogDensityUniform: { value: number };
 
   constructor(options: OceanOptions) {
-    this.geometry = new THREE.PlaneGeometry(720, 720, 112, 112);
+    this.geometry = new THREE.PlaneGeometry(2400, 2400, 144, 144);
     this.geometry.rotateX(-Math.PI / 2);
 
-    this.heightTexture = createTerrainHeightTexture(128);
+    // Non-linear axis warp concentrates wave vertices near the 600m island while spanning 2400m
+    const posAttr = this.geometry.attributes.position as THREE.BufferAttribute;
+    const halfSpan = 1200;
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const ux = posAttr.getX(i) / halfSpan;
+      const uz = posAttr.getZ(i) / halfSpan;
+      const wx = Math.sign(ux) * (0.38 * Math.abs(ux) + 0.62 * ux * ux) * halfSpan;
+      const wz = Math.sign(uz) * (0.38 * Math.abs(uz) + 0.62 * uz * uz) * halfSpan;
+      posAttr.setX(i, wx);
+      posAttr.setZ(i, wz);
+    }
+    posAttr.needsUpdate = true;
+    this.geometry.computeBoundingSphere();
+
+    this.heightTexture = createTerrainHeightTexture(256);
     this.timeUniform = { value: 0 };
     this.sunDirUniform = { value: options.sunDir.clone() };
     this.sunColorUniform = { value: new THREE.Color(0xffca7a) };

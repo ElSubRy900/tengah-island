@@ -10,12 +10,19 @@ import { FoliageSystem } from './FoliageSystem';
 import { OceanSurface } from './Ocean';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
+  BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
+  RADIO_TOWER_POS,
+  SHIPWRECK_POS,
+  STREET_BOUNDS,
   createIslandTerrainMesh,
   getDirtPathFactor,
   getTerrainHeight,
+  getTownFlatMask,
+  isInStreamChannel,
 } from './Terrain';
-import { TownProps } from './TownProps';
+import { TOWN_EXCLUSION_BOXES, TownProps } from './TownProps';
+import { ZoneLandmarks } from './ZoneLandmarks';
 
 interface SeabirdRig {
   orbitPivot: THREE.Group;
@@ -28,13 +35,63 @@ interface SeabirdRig {
   phaseOffset: number;
 }
 
-interface TreeSwayRig {
-  group: THREE.Group;
-  baseRotX: number;
-  baseRotZ: number;
-  phase: number;
-  speed: number;
-  amp: number;
+function mergeStaticGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const nonIndexed = parts.map((p) => (p.index ? p.toNonIndexed() : p));
+  let totalVertices = 0;
+  for (let i = 0; i < nonIndexed.length; i += 1) {
+    totalVertices += nonIndexed[i].attributes.position.count;
+  }
+
+  const positions = new Float32Array(totalVertices * 3);
+  const normals = new Float32Array(totalVertices * 3);
+  let offset = 0;
+
+  for (let i = 0; i < nonIndexed.length; i += 1) {
+    const geom = nonIndexed[i];
+    const pos = geom.attributes.position as THREE.BufferAttribute;
+    const norm = geom.attributes.normal as THREE.BufferAttribute;
+    positions.set(pos.array as Float32Array, offset * 3);
+    normals.set(norm.array as Float32Array, offset * 3);
+    offset += pos.count;
+    if (geom !== parts[i]) {
+      geom.dispose();
+    }
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  return merged;
+}
+
+function isInsideTownBuildings(x: number, z: number, margin = 1.4): boolean {
+  for (let i = 0; i < TOWN_EXCLUSION_BOXES.length; i += 1) {
+    const b = TOWN_EXCLUSION_BOXES[i];
+    if (
+      x >= b.minX - margin &&
+      x <= b.maxX + margin &&
+      z >= b.minZ - margin &&
+      z <= b.maxZ + margin
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isNearRoadOrPier(x: number, z: number, margin = 2.6): boolean {
+  const halfCorridor = STREET_BOUNDS.sidewalkOuterX + margin;
+  if (Math.abs(x) <= halfCorridor && z >= STREET_BOUNDS.nsMinZ - 2 && z <= 114) {
+    return true;
+  }
+  if (
+    Math.abs(z) <= halfCorridor &&
+    x >= STREET_BOUNDS.ewMinX - 2 &&
+    x <= STREET_BOUNDS.ewMaxX + 2
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export class IslandWorld {
@@ -45,6 +102,7 @@ export class IslandWorld {
   private atmosphere: AtmosphereSystem | null = null;
   private ocean: OceanSurface | null = null;
   private townProps: TownProps | null = null;
+  private landmarks: ZoneLandmarks | null = null;
   private foliage: FoliageSystem | null = null;
   private particles: AmbientParticles | null = null;
 
@@ -53,8 +111,9 @@ export class IslandWorld {
   private beaconCoreMaterial: THREE.MeshStandardMaterial | null = null;
   private beaconBeamMaterial: THREE.MeshBasicMaterial | null = null;
 
+  private readonly treeWindTimeUniform = { value: 0 };
   private readonly seabirds: SeabirdRig[] = [];
-  private readonly swayingTrees: TreeSwayRig[] = [];
+  private readonly instancedMeshes: THREE.InstancedMesh[] = [];
   private readonly geometriesToDispose: THREE.BufferGeometry[] = [];
   private readonly materialsToDispose: THREE.Material[] = [];
 
@@ -62,7 +121,7 @@ export class IslandWorld {
     this.collisionWorld.clear();
 
     this.rootGroup = new THREE.Group();
-    this.rootGroup.name = 'TengahWalkableWorld';
+    this.rootGroup.name = 'TengahOpenWorld';
     scene.add(this.rootGroup);
 
     this.textures = new ProceduralTextureLibrary(4);
@@ -90,6 +149,10 @@ export class IslandWorld {
     this.townProps = new TownProps(this.collisionWorld, this.textures);
     this.townProps.updateNightLighting(atmState.lampFactor, atmState.windowFactor, 0);
     this.rootGroup.add(this.townProps.group);
+
+    this.landmarks = new ZoneLandmarks(this.collisionWorld, this.textures);
+    this.landmarks.update(0, atmState);
+    this.rootGroup.add(this.landmarks.group);
 
     this.foliage = new FoliageSystem();
     this.rootGroup.add(this.foliage.group);
@@ -127,12 +190,15 @@ export class IslandWorld {
     elapsedSeconds: number,
     focusPos?: THREE.Vector3,
   ): void {
+    this.treeWindTimeUniform.value = elapsedSeconds;
+
     if (this.atmosphere) {
       this.atmosphere.update(deltaSeconds, elapsedSeconds, focusPos);
       const atm = this.atmosphere.state;
 
       this.ocean?.applyAtmosphere(atm);
       this.townProps?.updateNightLighting(atm.lampFactor, atm.windowFactor, elapsedSeconds);
+      this.landmarks?.update(elapsedSeconds, atm);
       this.particles?.update(elapsedSeconds, focusPos, atm.nightFactor);
 
       const beaconPulse = 0.88 + 0.12 * Math.sin(elapsedSeconds * 2.4);
@@ -145,9 +211,11 @@ export class IslandWorld {
           THREE.MathUtils.lerp(1.2, 4.4, lhFactor) * beaconPulse;
       }
       if (this.beaconBeamMaterial) {
-        const beamOpacity = THREE.MathUtils.lerp(0.02, 0.25, lhFactor) * beaconPulse;
-        this.beaconBeamMaterial.opacity = beamOpacity;
+        this.beaconBeamMaterial.opacity =
+          THREE.MathUtils.lerp(0.02, 0.25, lhFactor) * beaconPulse;
       }
+    } else {
+      this.landmarks?.update(elapsedSeconds, null);
     }
 
     this.ocean?.update(elapsedSeconds);
@@ -157,21 +225,13 @@ export class IslandWorld {
       this.beaconPivot.rotation.y += deltaSeconds * 0.85;
     }
 
-    for (let i = 0; i < this.swayingTrees.length; i += 1) {
-      const t = this.swayingTrees[i];
-      const sway = Math.sin(elapsedSeconds * t.speed + t.phase) * t.amp;
-      t.group.rotation.x = t.baseRotX + sway;
-      t.group.rotation.z =
-        t.baseRotZ + Math.cos(elapsedSeconds * (t.speed * 0.82) + t.phase) * t.amp * 0.7;
-    }
-
     for (let i = 0; i < this.seabirds.length; i += 1) {
       const bird = this.seabirds[i];
       const angle = elapsedSeconds * bird.orbitSpeed + bird.phaseOffset;
       bird.orbitPivot.rotation.y = angle;
       bird.bodyGroup.position.set(
         bird.baseRadius,
-        bird.baseHeight + Math.sin(elapsedSeconds * 1.1 + bird.phaseOffset) * 0.65,
+        bird.baseHeight + Math.sin(elapsedSeconds * 1.1 + bird.phaseOffset) * 0.85,
         0,
       );
 
@@ -191,12 +251,18 @@ export class IslandWorld {
     this.townProps?.dispose();
     this.townProps = null;
 
+    this.landmarks?.dispose();
+    this.landmarks = null;
+
     this.foliage?.dispose();
     this.foliage = null;
 
     this.particles?.dispose();
     this.particles = null;
 
+    for (let i = 0; i < this.instancedMeshes.length; i += 1) {
+      this.instancedMeshes[i].dispose();
+    }
     for (let i = 0; i < this.geometriesToDispose.length; i += 1) {
       this.geometriesToDispose[i].dispose();
     }
@@ -207,9 +273,9 @@ export class IslandWorld {
     this.textures?.dispose();
     this.textures = null;
 
+    this.instancedMeshes.length = 0;
     this.geometriesToDispose.length = 0;
     this.materialsToDispose.length = 0;
-    this.swayingTrees.length = 0;
     this.seabirds.length = 0;
     this.collisionWorld.clear();
 
@@ -232,6 +298,38 @@ export class IslandWorld {
   private trackMaterial<T extends THREE.Material>(material: T): T {
     this.materialsToDispose.push(material);
     return material;
+  }
+
+  private createTreeWindMaterial(options: {
+    color: number;
+    roughness: number;
+  }): THREE.MeshStandardMaterial {
+    const material = new THREE.MeshStandardMaterial({
+      color: options.color,
+      flatShading: true,
+      roughness: options.roughness,
+    });
+
+    material.customProgramCacheKey = (): string => 'tengah-tree-wind-v1';
+    material.onBeforeCompile = (shader): void => {
+      shader.uniforms.uWindTime = this.treeWindTimeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uWindTime;')
+        .replace(
+          '#include <begin_vertex>',
+          [
+            '#include <begin_vertex>',
+            '#ifdef USE_INSTANCING',
+            '  float swayH = pow( clamp( position.y / 5.2, 0.0, 1.0 ), 1.45 );',
+            '  float treeSeed = instanceMatrix[3].x * 0.19 + instanceMatrix[3].z * 0.23;',
+            '  transformed.x += sin( uWindTime * 1.15 + treeSeed ) * 0.22 * swayH;',
+            '  transformed.z += cos( uWindTime * 0.92 + treeSeed * 1.3 ) * 0.17 * swayH;',
+            '#endif',
+          ].join('\n'),
+        );
+    };
+
+    return this.trackMaterial(material);
   }
 
   private buildLighthouse(
@@ -320,10 +418,9 @@ export class IslandWorld {
       }),
     );
 
-    // Stone apron & foundation
-    const apronGeo = this.trackGeometry(new THREE.CylinderGeometry(3.2, 3.6, 0.45, 10));
+    const apronGeo = this.trackGeometry(new THREE.CylinderGeometry(3.4, 4.2, 2.45, 10));
     const apron = new THREE.Mesh(apronGeo, stoneMat);
-    apron.position.y = 0.22;
+    apron.position.y = -0.775;
     apron.receiveShadow = true;
     lighthouse.add(apron);
 
@@ -334,7 +431,6 @@ export class IslandWorld {
     foundation.receiveShadow = true;
     lighthouse.add(foundation);
 
-    // Tapered octagonal tower bands (base band features weathered moss near foundation)
     const band1Geo = this.trackGeometry(new THREE.CylinderGeometry(1.78, 2.02, 2.5, 8));
     const band1 = new THREE.Mesh(band1Geo, whiteWashBaseMat);
     band1.position.y = 2.95;
@@ -363,7 +459,6 @@ export class IslandWorld {
     band4.receiveShadow = true;
     lighthouse.add(band4);
 
-    // Observation gallery & railing
     const galleryGeo = this.trackGeometry(new THREE.CylinderGeometry(1.65, 1.42, 0.34, 8));
     const gallery = new THREE.Mesh(galleryGeo, darkIronMat);
     gallery.position.y = 10.55;
@@ -378,7 +473,6 @@ export class IslandWorld {
     railRing.position.y = 11.12;
     lighthouse.add(railRing);
 
-    // Lantern room
     const lanternY = 11.45;
     const beaconCoreGeo = this.trackGeometry(new THREE.CylinderGeometry(0.65, 0.65, 1.25, 8));
     const beaconCore = new THREE.Mesh(beaconCoreGeo, this.beaconCoreMaterial);
@@ -394,7 +488,6 @@ export class IslandWorld {
       lighthouse.add(mullion);
     }
 
-    // Oxidized teal cap & finial spire
     const roofGeo = this.trackGeometry(new THREE.ConeGeometry(1.38, 1.4, 8));
     const roof = new THREE.Mesh(roofGeo, oxidizedTealMat);
     roof.position.y = 12.82;
@@ -406,16 +499,15 @@ export class IslandWorld {
     spire.position.y = 13.9;
     lighthouse.add(spire);
 
-    this.beaconLight = new THREE.PointLight(0xffbe64, 9.0, 32, 1.7);
+    this.beaconLight = new THREE.PointLight(0xffbe64, 9.0, 36, 1.7);
     this.beaconLight.position.set(0, lanternY, 0);
     lighthouse.add(this.beaconLight);
 
-    // Rotating volumetric twin light beams
     this.beaconPivot = new THREE.Group();
     this.beaconPivot.position.set(0, lanternY, 0);
 
-    const beamGeo = this.trackGeometry(new THREE.ConeGeometry(3.2, 27.0, 16, 1, true));
-    beamGeo.translate(0, -13.5, 0);
+    const beamGeo = this.trackGeometry(new THREE.ConeGeometry(3.6, 32.0, 16, 1, true));
+    beamGeo.translate(0, -16.0, 0);
     beamGeo.rotateX(Math.PI / 2);
 
     this.beaconBeamMaterial = this.trackMaterial(
@@ -469,51 +561,71 @@ export class IslandWorld {
       return v - Math.floor(v);
     };
 
-    let placed = 0;
-    for (let i = 0; i < 65 && placed < 32; i += 1) {
-      const angle = (i / 65) * Math.PI * 2 + rand(i * 3 + 1) * 0.25;
-      const dist = 46 + rand(i * 3 + 2) * 38;
+    const transforms: THREE.Matrix4[] = [];
+    const dummy = new THREE.Object3D();
+
+    for (let i = 0; i < 290 && transforms.length < 140; i += 1) {
+      const angle = (i / 290) * Math.PI * 2 + rand(i * 3 + 1) * 0.18;
+      const dist = 54 + rand(i * 3 + 2) * 145;
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
 
-      // Keep pier, street corridor, lighthouse terrace, and dirt path clear
-      if (Math.abs(x) < 16 && z > -28 && z < 66) {
+      if (isNearRoadOrPier(x, z, 3.5) || isInsideTownBuildings(x, z, 2.0)) {
         continue;
       }
-      if (Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z) < 9.5) {
+      if (getTownFlatMask(x, z) > 0.2) {
         continue;
       }
-      if (getDirtPathFactor(x, z) > 0.08) {
+      if (Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z) < 10.5) {
+        continue;
+      }
+      if (Math.hypot(x - RADIO_TOWER_POS.x, z - RADIO_TOWER_POS.z) < 16.5) {
+        continue;
+      }
+      if (Math.hypot(x - SHIPWRECK_POS.x, z - SHIPWRECK_POS.z) < 15.5) {
+        continue;
+      }
+      if (
+        x >= BRIDGE_BOUNDS.minX - 5 &&
+        x <= BRIDGE_BOUNDS.maxX + 5 &&
+        Math.abs(z - BRIDGE_BOUNDS.centerZ) < 7
+      ) {
+        continue;
+      }
+      if (isInStreamChannel(x, z, 5.5) || getDirtPathFactor(x, z) > 0.08) {
         continue;
       }
 
       const y = getTerrainHeight(x, z);
-      if (y < -0.5 || y > 7.5) {
+      if (y < -0.55 || y > 22.0) {
         continue;
       }
 
-      const sx = 1.0 + rand(i * 5 + 1) * 1.5;
-      const sy = 0.7 + rand(i * 5 + 2) * 0.9;
-      const sz = 1.0 + rand(i * 5 + 3) * 1.4;
+      const sx = 1.0 + rand(i * 5 + 1) * 1.65;
+      const sy = 0.72 + rand(i * 5 + 2) * 0.95;
+      const sz = 1.0 + rand(i * 5 + 3) * 1.55;
       const rotY = rand(i * 5 + 4) * Math.PI * 2;
 
-      const rock = new THREE.Mesh(boulderGeo, boulderMat);
-      rock.position.set(x, y + sy * 0.25, z);
-      rock.scale.set(sx, sy, sz);
-      rock.rotation.set(rotY * 0.18, rotY, rotY * 0.14);
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      parent.add(rock);
+      dummy.position.set(x, y + sy * 0.25, z);
+      dummy.rotation.set(rotY * 0.18, rotY, rotY * 0.14);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      transforms.push(dummy.matrix.clone());
 
-      this.collisionWorld.addCircle(x, z, Math.max(sx, sz) * 0.82);
-      this.collisionWorld.addCameraCylinder(
-        x,
-        z,
-        Math.max(sx, sz) * 0.85,
-        y - 0.3,
-        y + sy * 1.15,
-      );
-      placed += 1;
+      this.collisionWorld.addCircle(x, z, Math.max(sx, sz) * 0.8);
+    }
+
+    if (transforms.length > 0) {
+      const boulders = new THREE.InstancedMesh(boulderGeo, boulderMat, transforms.length);
+      boulders.name = 'InstancedShorelineBoulders';
+      boulders.castShadow = true;
+      boulders.receiveShadow = true;
+      for (let i = 0; i < transforms.length; i += 1) {
+        boulders.setMatrixAt(i, transforms[i]);
+      }
+      boulders.instanceMatrix.needsUpdate = true;
+      this.instancedMeshes.push(boulders);
+      parent.add(boulders);
     }
   }
 
@@ -524,32 +636,35 @@ export class IslandWorld {
     const canopyTrunkGeo = this.trackGeometry(new THREE.CylinderGeometry(0.2, 0.34, 3.2, 7));
     canopyTrunkGeo.translate(0, 1.6, 0);
 
-    const frondClusterGeo = this.trackGeometry(new THREE.ConeGeometry(1.95, 1.35, 7));
-    const upperCrownGeo = this.trackGeometry(new THREE.DodecahedronGeometry(1.15, 0));
+    const frondClusterGeo = new THREE.ConeGeometry(1.95, 1.35, 7);
+    frondClusterGeo.scale(1.18, 0.68, 1.18);
+    frondClusterGeo.translate(0, 4.45, 0);
 
-    const trunkMat = this.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0x6f533b,
-        flatShading: true,
-        roughness: 0.92,
-      }),
-    );
+    const palmTopGeo = new THREE.DodecahedronGeometry(1.15, 0);
+    palmTopGeo.scale(1.15, 0.7, 1.15);
+    palmTopGeo.translate(0, 5.05, 0);
 
-    const foliageMatA = this.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0x3b5f31,
-        flatShading: true,
-        roughness: 0.86,
-      }),
-    );
+    const palmCrownGeo = this.trackGeometry(mergeStaticGeometries([frondClusterGeo, palmTopGeo]));
+    frondClusterGeo.dispose();
+    palmTopGeo.dispose();
 
-    const foliageMatB = this.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0x4c7138,
-        flatShading: true,
-        roughness: 0.86,
-      }),
-    );
+    const canopyMainGeo = new THREE.DodecahedronGeometry(1.15, 0);
+    canopyMainGeo.scale(1.8, 1.35, 1.8);
+    canopyMainGeo.translate(0, 3.8, 0);
+
+    const canopySubGeo = new THREE.DodecahedronGeometry(1.15, 0);
+    canopySubGeo.scale(1.25, 0.95, 1.25);
+    canopySubGeo.translate(0.85, 3.35, 0.4);
+
+    const canopyCrownGeo = this.trackGeometry(mergeStaticGeometries([canopyMainGeo, canopySubGeo]));
+    canopyMainGeo.dispose();
+    canopySubGeo.dispose();
+
+    const trunkMat = this.createTreeWindMaterial({ color: 0x6f533b, roughness: 0.92 });
+    const foliageMat = this.createTreeWindMaterial({ color: 0xffffff, roughness: 0.86 });
+
+    const palmLeafPalette = [0x3d6332, 0x4b7037, 0x355a2e];
+    const canopyLeafPalette = [0x385c2f, 0x486e37, 0x2f532a];
 
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 173.3 + 57.1) * 29481.7123;
@@ -557,36 +672,62 @@ export class IslandWorld {
     };
 
     const placedCoords: Array<[number, number]> = [];
+    const palmMatrices: THREE.Matrix4[] = [];
+    const palmColors: number[] = [];
+    const canopyMatrices: THREE.Matrix4[] = [];
+    const canopyColors: number[] = [];
+
+    const dummy = new THREE.Object3D();
     let seed = 10;
 
-    for (let attempt = 0; attempt < 180 && placedCoords.length < 52; attempt += 1) {
-      const angle = rand(seed++) * Math.PI * 2;
-      const radius = 17 + rand(seed++) * 58;
-      const x = Math.cos(angle) * radius;
-      const z = Math.sin(angle) * radius;
+    for (let attempt = 0; attempt < 950 && placedCoords.length < 280; attempt += 1) {
+      let x: number;
+      let z: number;
 
-      // Clear town street, sidewalks, shophouses & pier
-      if (Math.abs(x) < 15.2 && z > -27 && z < 66) {
+      // Bias extra density into eastern Rainforest Valley (first 240 attempts)
+      if (attempt < 240) {
+        x = 68 + rand(seed++) * 108;
+        z = -114 + rand(seed++) * 212;
+      } else {
+        const angle = rand(seed++) * Math.PI * 2;
+        const radius = 28 + Math.sqrt(rand(seed++)) * 172;
+        x = Math.cos(angle) * radius;
+        z = Math.sin(angle) * radius;
+      }
+
+      if (isNearRoadOrPier(x, z, 2.5) || isInsideTownBuildings(x, z, 1.8)) {
         continue;
       }
-      // Clear lighthouse apron & dirt path
-      if (Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z) < 7.5) {
+      if (Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z) < 10.0) {
         continue;
       }
-      if (getDirtPathFactor(x, z) > 0.1) {
+      if (Math.hypot(x - RADIO_TOWER_POS.x, z - RADIO_TOWER_POS.z) < 15.5) {
+        continue;
+      }
+      if (Math.hypot(x - SHIPWRECK_POS.x, z - SHIPWRECK_POS.z) < 15.0) {
+        continue;
+      }
+      if (
+        x >= BRIDGE_BOUNDS.minX - 4 &&
+        x <= BRIDGE_BOUNDS.maxX + 4 &&
+        Math.abs(z - BRIDGE_BOUNDS.centerZ) < 6.0
+      ) {
+        continue;
+      }
+      if (isInStreamChannel(x, z, 5.2) || getDirtPathFactor(x, z) > 0.1) {
         continue;
       }
 
       const groundY = getTerrainHeight(x, z);
-      if (groundY < 0.72) {
+      if (groundY < 0.8) {
         continue;
       }
 
-      // Minimum spacing between trees
+      const minSpacing = x > 68 ? 6.4 : 7.5;
       let tooClose = false;
       for (let j = 0; j < placedCoords.length; j += 1) {
         const [ox, oz] = placedCoords[j];
-        if (Math.hypot(x - ox, z - oz) < 6.2) {
+        if (Math.hypot(x - ox, z - oz) < minSpacing) {
           tooClose = true;
           break;
         }
@@ -596,92 +737,73 @@ export class IslandWorld {
       }
 
       placedCoords.push([x, z]);
-
       const idx = placedCoords.length;
-      const scale = 0.88 + rand(seed++) * 0.48;
-      const isPalm = idx % 3 !== 0;
-      const baseRotX = (rand(seed++) - 0.5) * 0.16;
-      const baseRotZ = (rand(seed++) - 0.5) * 0.16;
+      const scale = 0.88 + rand(seed++) * 0.52;
+      const baseRotX = (rand(seed++) - 0.5) * 0.14;
+      const baseRotY = rand(seed++) * Math.PI * 2;
+      const baseRotZ = (rand(seed++) - 0.5) * 0.14;
 
-      const treeGroup = new THREE.Group();
-      treeGroup.position.set(x, groundY - 0.14, z);
-      treeGroup.rotation.set(baseRotX, rand(seed++) * Math.PI * 2, baseRotZ);
-      treeGroup.scale.setScalar(scale);
+      dummy.position.set(x, groundY - 0.16, z);
+      dummy.rotation.set(baseRotX, baseRotY, baseRotZ);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
 
-      const leafMat = idx % 2 === 0 ? foliageMatA : foliageMatB;
-      const treeMeshes: THREE.Mesh[] = [];
-
+      // Rainforest favors lush canopy trees; coasts favor palms
+      const isPalm = x > 68 ? idx % 3 === 0 : idx % 3 !== 0;
       if (isPalm) {
-        const trunk = new THREE.Mesh(palmTrunkGeo, trunkMat);
-        trunk.castShadow = true;
-        trunk.receiveShadow = true;
-        treeGroup.add(trunk);
-
-        const lowerCrown = new THREE.Mesh(frondClusterGeo, leafMat);
-        lowerCrown.position.y = 4.45;
-        lowerCrown.scale.set(1.18, 0.68, 1.18);
-        lowerCrown.castShadow = true;
-        lowerCrown.receiveShadow = true;
-        treeGroup.add(lowerCrown);
-
-        const topCrown = new THREE.Mesh(upperCrownGeo, leafMat);
-        topCrown.position.y = 5.05;
-        topCrown.scale.set(1.15, 0.7, 1.15);
-        topCrown.castShadow = true;
-        topCrown.receiveShadow = true;
-        treeGroup.add(topCrown);
-
-        treeMeshes.push(trunk, lowerCrown, topCrown);
+        palmMatrices.push(dummy.matrix.clone());
+        palmColors.push(palmLeafPalette[idx % palmLeafPalette.length]);
       } else {
-        const trunk = new THREE.Mesh(canopyTrunkGeo, trunkMat);
-        trunk.castShadow = true;
-        trunk.receiveShadow = true;
-        treeGroup.add(trunk);
-
-        const crownA = new THREE.Mesh(upperCrownGeo, leafMat);
-        crownA.position.set(0, 3.8, 0);
-        crownA.scale.set(1.8, 1.35, 1.8);
-        crownA.castShadow = true;
-        crownA.receiveShadow = true;
-        treeGroup.add(crownA);
-
-        const crownB = new THREE.Mesh(upperCrownGeo, leafMat);
-        crownB.position.set(0.85, 3.35, 0.4);
-        crownB.scale.set(1.25, 0.95, 1.25);
-        crownB.castShadow = true;
-        crownB.receiveShadow = true;
-        treeGroup.add(crownB);
-
-        treeMeshes.push(trunk, crownA, crownB);
+        canopyMatrices.push(dummy.matrix.clone());
+        canopyColors.push(canopyLeafPalette[idx % canopyLeafPalette.length]);
       }
 
-      parent.add(treeGroup);
-      this.collisionWorld.addCircle(x, z, 0.36 * scale);
-      this.collisionWorld.addFadeableCylinder(
-        treeMeshes,
-        x,
-        z,
-        0.52 * scale,
-        groundY - 0.15,
-        groundY + (isPalm ? 6.0 : 5.4) * scale,
-        groundY + (isPalm ? 3.5 : 2.6) * scale,
-        (isPalm ? 2.0 : 2.15) * scale,
-      );
-
-      this.swayingTrees.push({
-        group: treeGroup,
-        baseRotX,
-        baseRotZ,
-        phase: idx * 0.73,
-        speed: 1.05 + (idx % 4) * 0.18,
-        amp: 0.022 + (idx % 3) * 0.008,
-      });
+      this.collisionWorld.addCircle(x, z, 0.38 * scale);
     }
+
+    const createBatch = (
+      name: string,
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      matrices: THREE.Matrix4[],
+      colorsHex?: number[],
+    ): void => {
+      if (matrices.length === 0) return;
+      const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+      inst.name = name;
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      const color = new THREE.Color();
+      for (let i = 0; i < matrices.length; i += 1) {
+        inst.setMatrixAt(i, matrices[i]);
+        if (colorsHex) {
+          color.setHex(colorsHex[i]);
+          inst.setColorAt(i, color);
+        }
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) {
+        inst.instanceColor.needsUpdate = true;
+      }
+      this.instancedMeshes.push(inst);
+      parent.add(inst);
+    };
+
+    createBatch('InstancedPalmTrunks', palmTrunkGeo, trunkMat, palmMatrices);
+    createBatch('InstancedPalmCrowns', palmCrownGeo, foliageMat, palmMatrices, palmColors);
+    createBatch('InstancedCanopyTrunks', canopyTrunkGeo, trunkMat, canopyMatrices);
+    createBatch(
+      'InstancedCanopyCrowns',
+      canopyCrownGeo,
+      foliageMat,
+      canopyMatrices,
+      canopyColors,
+    );
   }
 
   private buildSeabirds(parent: THREE.Group): void {
-    const wingGeo = this.trackGeometry(new THREE.BoxGeometry(0.55, 0.04, 0.18));
-    wingGeo.translate(0.275, 0, 0);
+    const wingGeo = this.trackGeometry(new THREE.BoxGeometry(0.65, 0.04, 0.2));
+    wingGeo.translate(0.325, 0, 0);
 
     const birdMat = this.trackMaterial(
       new THREE.MeshBasicMaterial({
@@ -690,11 +812,12 @@ export class IslandWorld {
     );
 
     const specs: Array<[number, number, number, number]> = [
-      [34, 24, 0.11, 0.0],
-      [48, 28, 0.09, 1.8],
-      [26, 22, 0.13, 3.2],
-      [58, 31, 0.08, 4.7],
-      [41, 25, 0.10, 5.5],
+      [74, 30, 0.075, 0.0],
+      [118, 34, 0.06, 1.4],
+      [148, 38, 0.052, 2.7],
+      [96, 32, 0.068, 4.1],
+      [172, 42, 0.046, 5.2],
+      [132, 35, 0.056, 3.5],
     ];
 
     for (let i = 0; i < specs.length; i += 1) {

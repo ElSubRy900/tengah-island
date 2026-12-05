@@ -124,7 +124,8 @@ body,
 .hud-controls-hint {
   position: absolute;
   left: 50%;
-  top: calc(max(12px, env(safe-area-inset-top)) + 64px);
+  top: auto;
+  bottom: max(20px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   max-width: calc(100vw - 28px);
   padding: 7px 14px;
@@ -146,7 +147,185 @@ body,
 
 .hud-controls-hint.is-faded {
   opacity: 0;
-  transform: translate(-50%, -6px);
+  transform: translate(-50%, 6px);
+}
+
+/* Top-Center AAA Two-Row Compass Ribbon */
+.hud-compass {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: clamp(256px, 35vw, 364px);
+  height: 48px;
+  padding: 0 12px;
+  background: rgba(20, 16, 24, 0.54);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border: 1px solid rgba(255, 222, 184, 0.22);
+  border-radius: 14px;
+  box-shadow: 0 8px 26px rgba(8, 6, 12, 0.34);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hud-compass-caret {
+  position: absolute;
+  top: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid #ffd280;
+  filter: drop-shadow(0 0 4px rgba(255, 210, 128, 0.7));
+  z-index: 3;
+}
+
+.hud-compass-track {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 11%,
+    #000 89%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 11%,
+    #000 89%,
+    transparent 100%
+  );
+}
+
+.hud-compass-row-cardinals {
+  position: relative;
+  width: 100%;
+  height: 20px;
+  border-bottom: 1px solid rgba(255, 222, 184, 0.12);
+}
+
+.hud-compass-row-pois {
+  position: relative;
+  width: 100%;
+  height: 26px;
+}
+
+.hud-compass-cardinal {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  color: rgba(248, 240, 226, 0.80);
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+
+.hud-compass-cardinal.is-north {
+  color: #ffd07a;
+  text-shadow: 0 0 8px rgba(255, 200, 100, 0.48);
+}
+
+.hud-compass-tick {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  width: 1px;
+  height: 5px;
+  background: rgba(255, 226, 186, 0.42);
+  will-change: transform, opacity;
+}
+
+.hud-compass-poi {
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(12, 10, 18, 0.56);
+  border: 1px solid rgba(255, 218, 160, 0.24);
+  color: #ffe3aa;
+  box-shadow: 0 2px 8px rgba(6, 5, 10, 0.4);
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+
+.hud-compass-poi-icon {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.hud-compass-poi-dist {
+  font-family: 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: rgba(255, 236, 200, 0.96);
+}
+
+/* First-Visit Zone Discovery Banner */
+.hud-zone-banner {
+  position: absolute;
+  top: calc(max(12px, env(safe-area-inset-top)) + 66px);
+  left: 50%;
+  transform: translate(-50%, -8px);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 20px;
+  border-radius: 14px;
+  background: rgba(18, 14, 22, 0.56);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border: 1px solid rgba(255, 218, 162, 0.28);
+  box-shadow: 0 12px 32px rgba(8, 6, 12, 0.42);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.hud-zone-banner.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.hud-zone-banner-kicker {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #ffca78;
+  white-space: nowrap;
+}
+
+.hud-zone-banner-rule {
+  width: 44px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 214, 152, 0.72), transparent);
+}
+
+.hud-zone-banner-title {
+  font-size: clamp(13px, 3.2vw, 17px);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: rgba(255, 248, 238, 0.98);
+  white-space: nowrap;
 }
 
 /* Top-Right Atmosphere & Graphics Quick Pill */
@@ -420,6 +599,27 @@ body,
     0 0 22px rgba(255, 232, 164, 0.62);
 }
 
+/* Portrait mobile phones & narrow displays: place compass cleanly beneath top status row */
+@media (max-width: 859px) {
+  .hud-compass {
+    top: calc(max(12px, env(safe-area-inset-top)) + 64px);
+    width: min(304px, calc(100vw - 24px));
+    height: 44px;
+  }
+
+  .hud-compass-row-cardinals {
+    height: 18px;
+  }
+
+  .hud-compass-row-pois {
+    height: 24px;
+  }
+
+  .hud-zone-banner {
+    top: calc(max(12px, env(safe-area-inset-top)) + 116px);
+  }
+}
+
 /* Stack top-right pill cleanly on compact phones */
 @media (max-width: 540px) {
   .hud-quick-controls {
@@ -439,6 +639,14 @@ body,
     width: 100%;
     height: 1px;
   }
+
+  .hud-compass {
+    top: calc(max(12px, env(safe-area-inset-top)) + 68px);
+  }
+
+  .hud-zone-banner {
+    top: calc(max(12px, env(safe-area-inset-top)) + 120px);
+  }
 }
 
 /* Narrow folded Samsung Galaxy Z Fold 5 cover screen (~344px) */
@@ -451,7 +659,7 @@ body,
 
   .hud-title {
     font-size: 8.5px;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.05em;
   }
 
   .hud-zone,
@@ -468,8 +676,52 @@ body,
     padding: 4px 8px;
   }
 
+  .hud-compass {
+    top: calc(max(12px, env(safe-area-inset-top)) + 58px);
+    width: calc(100vw - 24px);
+    height: 40px;
+    padding: 0 9px;
+    border-radius: 12px;
+  }
+
+  .hud-compass-row-cardinals {
+    height: 16px;
+  }
+
+  .hud-compass-row-pois {
+    height: 22px;
+  }
+
+  .hud-compass-cardinal {
+    top: 4px;
+    font-size: 9px;
+  }
+
+  .hud-compass-tick {
+    top: 6px;
+  }
+
+  .hud-compass-poi {
+    top: 2px;
+    padding: 1px 5px;
+  }
+
+  .hud-compass-poi-icon {
+    width: 10px;
+    height: 10px;
+  }
+
+  .hud-compass-poi-dist {
+    font-size: 8px;
+  }
+
+  .hud-zone-banner {
+    top: calc(max(12px, env(safe-area-inset-top)) + 106px);
+    padding: 6px 14px;
+  }
+
   .hud-controls-hint {
-    top: calc(max(12px, env(safe-area-inset-top)) + 72px);
+    bottom: max(142px, calc(env(safe-area-inset-bottom) + 136px));
     padding: 5px 10px;
     font-size: 9.5px;
   }
@@ -528,18 +780,17 @@ body,
   }
 }
 
+/* Portrait smartphones (~391..680px): raise controls hint clear of thumbstick/buttons */
+@media (min-width: 391px) and (max-width: 680px) {
+  .hud-controls-hint {
+    bottom: max(168px, calc(env(safe-area-inset-bottom) + 160px));
+  }
+}
+
 /* Landscape phone & compact unfolded heights */
 @media (max-height: 460px) {
   .hud-controls-hint {
-    top: auto;
     bottom: max(14px, env(safe-area-inset-bottom));
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-  }
-
-  .hud-controls-hint.is-faded {
-    transform: translate(-50%, 6px);
   }
 
   .touch-joystick-zone {
@@ -561,11 +812,6 @@ body,
 /* Wide unfolded Z Fold 5 inner screen & desktop */
 @media (min-width: 720px) and (min-height: 520px) {
   .hud-controls-hint {
-    top: auto;
     bottom: max(22px, env(safe-area-inset-bottom));
-  }
-
-  .hud-controls-hint.is-faded {
-    transform: translate(-50%, 6px);
   }
 }
