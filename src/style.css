@@ -751,7 +751,7 @@ canvas,
   touch-action: none;
 }
 
-/* Bottom-left Virtual Analog Thumbstick */
+/* Bottom-left Floating Virtual Analog Thumbstick */
 .touch-joystick-zone {
   position: absolute;
   left: max(12px, env(safe-area-inset-left));
@@ -761,6 +761,8 @@ canvas,
   display: flex;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
+  overflow: visible;
 }
 
 .touch-joystick-base {
@@ -770,24 +772,35 @@ canvas,
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 50%,
-    rgba(24, 20, 30, 0.36) 0%,
-    rgba(16, 13, 21, 0.56) 100%
+    rgba(24, 20, 30, 0.34) 0%,
+    rgba(16, 13, 21, 0.52) 100%
   );
   backdrop-filter: blur(12px) saturate(130%);
   -webkit-backdrop-filter: blur(12px) saturate(130%);
-  border: 1.5px solid rgba(255, 224, 184, 0.24);
+  border: 1.5px solid rgba(255, 224, 184, 0.22);
   box-shadow:
-    0 10px 26px rgba(6, 5, 10, 0.38),
+    0 10px 26px rgba(6, 5, 10, 0.34),
     inset 0 0 18px rgba(255, 210, 155, 0.06);
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: none;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  pointer-events: auto;
+  opacity: 0.58;
+  will-change: transform;
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    opacity 0.18s ease;
 }
 
 .touch-joystick-base.is-active {
-  border-color: rgba(255, 216, 160, 0.52);
+  opacity: 1;
+  border-color: rgba(255, 216, 160, 0.56);
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    opacity 0.1s ease;
 }
 
 .touch-joystick-base.is-sprinting {

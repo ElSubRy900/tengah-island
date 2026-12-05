@@ -17,7 +17,7 @@ export class EnvironmentHdri {
   private disposed = false;
   private loadStarted = false;
   private hasLoadedEnv = false;
-  private currentIntensity = 0.95;
+  private currentIntensity = 0.18;
   private lastAppliedIntensity = -1;
 
   public load(
@@ -35,7 +35,7 @@ export class EnvironmentHdri {
   }
 
   public setIntensity(intensity: number): void {
-    const clamped = Math.max(0.04, Math.min(2.5, intensity));
+    const clamped = Math.max(0.01, Math.min(2.0, intensity));
     this.currentIntensity = clamped;
 
     if (!this.sceneRef || !this.hasLoadedEnv) {

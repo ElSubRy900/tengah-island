@@ -22,6 +22,7 @@ export class TouchControlsOverlay {
   private readonly jumpButton: HTMLButtonElement;
 
   private joystickPointerId: number | null = null;
+  private joystickCaptureEl: HTMLElement | null = null;
   private joystickCenterX = 0;
   private joystickCenterY = 0;
   private joystickMaxRadius = 48;
@@ -51,13 +52,13 @@ export class TouchControlsOverlay {
     this.container = document.createElement('div');
     this.container.className = 'touch-controls-layer';
 
-    // Bottom-left Virtual Analog Thumbstick
+    // Bottom-left Floating Virtual Analog Thumbstick anchor
     this.joystickZone = document.createElement('div');
-    this.joystickZone.className = 'touch-joystick-zone touch-control-interactive';
+    this.joystickZone.className = 'touch-joystick-zone';
     this.joystickZone.setAttribute('aria-label', 'Movement thumbstick');
 
     this.joystickBase = document.createElement('div');
-    this.joystickBase.className = 'touch-joystick-base';
+    this.joystickBase.className = 'touch-joystick-base touch-control-interactive';
 
     const ringElement = document.createElement('div');
     ringElement.className = 'touch-joystick-ring';
@@ -142,6 +143,55 @@ export class TouchControlsOverlay {
 
   public get isJumpHeld(): boolean {
     return this.jumpHeldValue;
+  }
+
+  public startFloatingJoystick(e: PointerEvent, captureTarget: HTMLElement): boolean {
+    if (this.joystickPointerId !== null) {
+      return false;
+    }
+    e.preventDefault();
+
+    this.joystickPointerId = e.pointerId;
+    this.joystickCaptureEl = captureTarget;
+    try {
+      captureTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic pointer events without capture support
+    }
+
+    const zoneRect = this.joystickZone.getBoundingClientRect();
+    const restX = zoneRect.left + zoneRect.width * 0.5;
+    const restY = zoneRect.top + zoneRect.height * 0.5;
+    const baseW = this.joystickBase.offsetWidth || 112;
+    this.joystickMaxRadius = Math.max(32, baseW * 0.42);
+
+    const vw = window.innerWidth || 1;
+    const vh = window.innerHeight || 1;
+    const pad = baseW * 0.5 + 8;
+    const visualX = Math.max(pad, Math.min(vw * 0.54, e.clientX));
+    const visualY = Math.max(pad, Math.min(vh - pad, e.clientY));
+
+    this.joystickCenterX = e.clientX;
+    this.joystickCenterY = e.clientY;
+
+    this.joystickBase.classList.add('is-active');
+    this.joystickBase.style.transform = `translate3d(${(visualX - restX).toFixed(1)}px, ${(visualY - restY).toFixed(1)}px, 0)`;
+    this.updateJoystickFromPointer(e.clientX, e.clientY);
+    return true;
+  }
+
+  public moveFloatingJoystick(e: PointerEvent): void {
+    if (e.pointerId !== this.joystickPointerId) {
+      return;
+    }
+    this.updateJoystickFromPointer(e.clientX, e.clientY);
+  }
+
+  public endFloatingJoystick(e: PointerEvent): void {
+    if (e.pointerId !== this.joystickPointerId) {
+      return;
+    }
+    this.releaseJoystick();
   }
 
   public consumeJumpQueued(): boolean {
@@ -233,11 +283,11 @@ export class TouchControlsOverlay {
   }
 
   public dispose(): void {
-    this.joystickZone.removeEventListener('pointerdown', this.onJoystickDown);
-    this.joystickZone.removeEventListener('pointermove', this.onJoystickMove);
-    this.joystickZone.removeEventListener('pointerup', this.onJoystickUp);
-    this.joystickZone.removeEventListener('pointercancel', this.onJoystickUp);
-    this.joystickZone.removeEventListener('lostpointercapture', this.onJoystickUp);
+    this.joystickBase.removeEventListener('pointerdown', this.onJoystickDown);
+    this.joystickBase.removeEventListener('pointermove', this.onJoystickMove);
+    this.joystickBase.removeEventListener('pointerup', this.onJoystickUp);
+    this.joystickBase.removeEventListener('pointercancel', this.onJoystickUp);
+    this.joystickBase.removeEventListener('lostpointercapture', this.onJoystickUp);
 
     this.interactButton.removeEventListener('pointerdown', this.onInteractDown);
     this.interactButton.removeEventListener('pointerup', this.onInteractUp);
@@ -263,11 +313,11 @@ export class TouchControlsOverlay {
   }
 
   private bindEvents(): void {
-    this.joystickZone.addEventListener('pointerdown', this.onJoystickDown);
-    this.joystickZone.addEventListener('pointermove', this.onJoystickMove, { passive: true });
-    this.joystickZone.addEventListener('pointerup', this.onJoystickUp, { passive: true });
-    this.joystickZone.addEventListener('pointercancel', this.onJoystickUp, { passive: true });
-    this.joystickZone.addEventListener('lostpointercapture', this.onJoystickUp, { passive: true });
+    this.joystickBase.addEventListener('pointerdown', this.onJoystickDown);
+    this.joystickBase.addEventListener('pointermove', this.onJoystickMove, { passive: true });
+    this.joystickBase.addEventListener('pointerup', this.onJoystickUp, { passive: true });
+    this.joystickBase.addEventListener('pointercancel', this.onJoystickUp, { passive: true });
+    this.joystickBase.addEventListener('lostpointercapture', this.onJoystickUp, { passive: true });
 
     this.interactButton.addEventListener('pointerdown', this.onInteractDown);
     this.interactButton.addEventListener('pointerup', this.onInteractUp);
@@ -321,20 +371,31 @@ export class TouchControlsOverlay {
     if (this.joystickPointerId !== null) {
       return;
     }
+    if (e.pointerType === 'mouse' && e.button !== 0) {
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
 
+    if (e.pointerType !== 'mouse') {
+      this.startFloatingJoystick(e, this.joystickBase);
+      return;
+    }
+
+    // Desktop mouse fallback: drag directly from the resting bottom-left widget
     this.joystickPointerId = e.pointerId;
+    this.joystickCaptureEl = this.joystickBase;
     try {
-      this.joystickZone.setPointerCapture(e.pointerId);
+      this.joystickBase.setPointerCapture(e.pointerId);
     } catch {
       // Synthetic pointer events without capture support
     }
 
-    const rect = this.joystickBase.getBoundingClientRect();
-    this.joystickCenterX = rect.left + rect.width * 0.5;
-    this.joystickCenterY = rect.top + rect.height * 0.5;
-    this.joystickMaxRadius = Math.max(32, rect.width * 0.42);
+    const zoneRect = this.joystickZone.getBoundingClientRect();
+    this.joystickCenterX = zoneRect.left + zoneRect.width * 0.5;
+    this.joystickCenterY = zoneRect.top + zoneRect.height * 0.5;
+    const baseW = this.joystickBase.offsetWidth || 112;
+    this.joystickMaxRadius = Math.max(32, baseW * 0.42);
 
     this.joystickBase.classList.add('is-active');
     this.updateJoystickFromPointer(e.clientX, e.clientY);
@@ -399,13 +460,27 @@ export class TouchControlsOverlay {
   }
 
   private releaseJoystick(): void {
+    const activeId = this.joystickPointerId;
+    const captureEl = this.joystickCaptureEl;
+    if (activeId !== null && captureEl) {
+      try {
+        if (captureEl.hasPointerCapture(activeId)) {
+          captureEl.releasePointerCapture(activeId);
+        }
+      } catch {
+        // Ignore already released capture
+      }
+    }
+
     this.joystickPointerId = null;
+    this.joystickCaptureEl = null;
     this.moveXValue = 0;
     this.moveYValue = 0;
     this.moveMagnitudeValue = 0;
     this.joystickKnob.style.transform = 'translate3d(0px, 0px, 0)';
     this.joystickSprintVisual = false;
     this.joystickBase.classList.remove('is-active', 'is-sprinting');
+    this.joystickBase.style.transform = 'translate3d(0px, 0px, 0)';
   }
 
   private readonly onTorchDown = (e: PointerEvent): void => {

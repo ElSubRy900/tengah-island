@@ -215,11 +215,7 @@ export class InputManager {
   }
 
   private readonly onLookPointerDown = (e: PointerEvent): void => {
-    if (
-      this.gameplayPaused ||
-      this.lookPointerId !== null ||
-      (!this.photoModeActive && e.pointerId === this.touchControls.activeJoystickPointerId)
-    ) {
+    if (this.gameplayPaused) {
       return;
     }
 
@@ -233,17 +229,21 @@ export class InputManager {
         return;
       }
 
-      // Reserve the lower-left thumbstick safety zone on touch screens so missed stick edges never jerk camera look
+      // Floating left-half zone (< 48% viewport width): snap dynamic joystick immediately to thumb origin
       if (e.pointerType !== 'mouse') {
-        const vw = window.innerWidth || 1;
-        const vh = window.innerHeight || 1;
-        if (
-          e.clientX < Math.min(vw * 0.32, 176) &&
-          e.clientY > vh - Math.min(vh * 0.35, 180)
-        ) {
+        const splitX = (window.innerWidth || 1) * 0.48;
+        if (e.clientX < splitX) {
+          this.touchControls.startFloatingJoystick(e, this.lookSurface);
           return;
         }
       }
+    }
+
+    if (
+      this.lookPointerId !== null ||
+      (!this.photoModeActive && e.pointerId === this.touchControls.activeJoystickPointerId)
+    ) {
+      return;
     }
 
     e.preventDefault();
@@ -263,7 +263,14 @@ export class InputManager {
   };
 
   private readonly onLookPointerMove = (e: PointerEvent): void => {
-    if (this.gameplayPaused || e.pointerId !== this.lookPointerId) {
+    if (this.gameplayPaused) {
+      return;
+    }
+    if (e.pointerId === this.touchControls.activeJoystickPointerId) {
+      this.touchControls.moveFloatingJoystick(e);
+      return;
+    }
+    if (e.pointerId !== this.lookPointerId) {
       return;
     }
     let dx = e.clientX - this.lastLookX;
@@ -287,6 +294,10 @@ export class InputManager {
   };
 
   private readonly onLookPointerUp = (e: PointerEvent): void => {
+    if (e.pointerId === this.touchControls.activeJoystickPointerId) {
+      this.touchControls.endFloatingJoystick(e);
+      return;
+    }
     if (e.pointerId !== this.lookPointerId) {
       return;
     }

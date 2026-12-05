@@ -411,31 +411,32 @@ export class TownProps {
     this.litWindowMatWarm = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x26252b,
-        emissive: 0xffae4a,
-        emissiveIntensity: 0.85,
-        roughness: 0.16,
-        metalness: 0.18,
-        envMapIntensity: 1.4,
+        emissive: 0xffb454,
+        emissiveIntensity: 0.45,
+        roughness: 0.24,
+        metalness: 0.12,
+        envMapIntensity: 0.45,
       }),
     );
 
     this.litWindowMatAmber = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x26252b,
-        emissive: 0xffc66e,
-        emissiveIntensity: 0.75,
-        roughness: 0.16,
-        metalness: 0.18,
-        envMapIntensity: 1.4,
+        emissive: 0xffc872,
+        emissiveIntensity: 0.4,
+        roughness: 0.24,
+        metalness: 0.12,
+        envMapIntensity: 0.45,
       }),
     );
 
     this.indoorLampMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xfff5e0,
-        emissive: 0xffd79b,
-        emissiveIntensity: 1.9,
-        roughness: 0.2,
+        color: 0xffecd0,
+        emissive: 0xffc87e,
+        emissiveIntensity: 0.72,
+        roughness: 0.35,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -506,7 +507,7 @@ export class TownProps {
     const effectiveLf = Math.min(1, lf + pwr * 0.42);
     const effectiveWf = Math.min(1, wf + pwr * 0.62);
     const lampPowerScale = 1 + pwr * 0.55;
-    const windowPowerScale = 1 + pwr * 0.85;
+    const windowPowerScale = 1 + pwr * 0.36;
     const wet = THREE.MathUtils.clamp(wetness, 0, 1);
     const flicker = 0.96 + 0.04 * Math.sin(elapsedSeconds * 3.7);
 
@@ -550,26 +551,26 @@ export class TownProps {
 
     const warmPulse = 0.97 + 0.03 * Math.sin(elapsedSeconds * 1.9 + 0.7);
     this.litWindowMatWarm.emissiveIntensity =
-      THREE.MathUtils.lerp(0.0, 2.35, effectiveWf) * warmPulse * windowPowerScale;
+      THREE.MathUtils.lerp(0.0, 1.05, effectiveWf) * warmPulse * windowPowerScale;
     this.litWindowMatAmber.emissiveIntensity =
-      THREE.MathUtils.lerp(0.0, 2.05, effectiveWf) * windowPowerScale;
+      THREE.MathUtils.lerp(0.0, 0.92, effectiveWf) * windowPowerScale;
     this.indoorLampMat.emissiveIntensity =
-      THREE.MathUtils.lerp(1.4, 2.8, effectiveLf) * flicker * (1 + pwr * 0.8);
+      THREE.MathUtils.lerp(0.42, 0.95, effectiveLf) * flicker * (1 + pwr * 0.35);
     this.interiorGlowMat.opacity =
-      THREE.MathUtils.lerp(0.14, 0.34, effectiveLf) * (1 + pwr * 0.65);
+      THREE.MathUtils.lerp(0.07, 0.17, effectiveLf) * (1 + pwr * 0.32);
 
-    const signEmissive = pwr * THREE.MathUtils.lerp(0.55, 1.35, Math.max(effectiveLf, effectiveWf));
+    const signEmissive = pwr * THREE.MathUtils.lerp(0.24, 0.62, Math.max(effectiveLf, effectiveWf));
     for (let i = 0; i < this.signboardMats.length; i += 1) {
       this.signboardMats[i].emissiveIntensity = signEmissive;
     }
     if (this.coolerGlowMat) {
-      this.coolerGlowMat.emissiveIntensity = 0.65 + pwr * 1.15;
+      this.coolerGlowMat.emissiveIntensity = 0.35 + pwr * 0.42;
     }
     if (this.martCeilingMat) {
-      this.martCeilingMat.emissiveIntensity = 0.3 + pwr * 0.48;
+      this.martCeilingMat.emissiveIntensity = 0.14 + pwr * 0.18;
     }
     if (this.cafeCeilingMat) {
-      this.cafeCeilingMat.emissiveIntensity = 0.34 + pwr * 0.5;
+      this.cafeCeilingMat.emissiveIntensity = 0.16 + pwr * 0.2;
     }
 
     const spillFactor = THREE.MathUtils.smoothstep(
@@ -579,7 +580,7 @@ export class TownProps {
     );
     const spillOpacity = THREE.MathUtils.lerp(
       0.0,
-      0.2 * (1 + wet * 0.45) * (1 + pwr * 0.85),
+      0.14 * (1 + wet * 0.35) * (1 + pwr * 0.45),
       spillFactor,
     );
     this.windowSpillMat.opacity = spillOpacity;
@@ -680,21 +681,21 @@ export class TownProps {
     this.wetSurfaces.push(
       {
         material: deckMat,
-        dryRoughness: 1.0,
-        wetRoughness: 0.18,
-        dryMetalness: 0.04,
-        wetMetalness: 0.14,
-        dryEnvMapIntensity: 0.42,
-        wetEnvMapIntensity: 1.65,
+        dryRoughness: 0.94,
+        wetRoughness: 0.4,
+        dryMetalness: 0.0,
+        wetMetalness: 0.05,
+        dryEnvMapIntensity: 0.28,
+        wetEnvMapIntensity: 0.68,
         dryColorHex: 0xffffff,
         wetColorHex: 0x9c9892,
       },
       {
         material: timberMat,
-        dryRoughness: 1.0,
-        wetRoughness: 0.24,
-        dryEnvMapIntensity: 0.35,
-        wetEnvMapIntensity: 1.25,
+        dryRoughness: 0.96,
+        wetRoughness: 0.42,
+        dryEnvMapIntensity: 0.24,
+        wetEnvMapIntensity: 0.58,
         dryColorHex: 0x564333,
         wetColorHex: 0x3b2d22,
       },
@@ -866,8 +867,9 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         map: textures.road.map,
         roughnessMap: textures.road.roughnessMap,
-        roughness: 1.0,
-        metalness: 0.02,
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.25,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
@@ -878,8 +880,9 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         map: textures.asphaltPlain.map,
         roughnessMap: textures.asphaltPlain.roughnessMap,
-        roughness: 1.0,
-        metalness: 0.02,
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.25,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
@@ -975,7 +978,9 @@ export class TownProps {
     const stripeMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xddd4bf,
-        roughness: 0.92,
+        roughness: 0.84,
+        metalness: 0.0,
+        envMapIntensity: 0.2,
         transparent: true,
         opacity: 0.84,
         depthWrite: false,
@@ -1040,8 +1045,9 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         map: textures.sidewalk.map,
         roughnessMap: textures.sidewalk.roughnessMap,
-        roughness: 1.0,
-        metalness: 0.02,
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.22,
       }),
     );
 
@@ -1093,45 +1099,45 @@ export class TownProps {
     this.wetSurfaces.push(
       {
         material: roadMat,
-        dryRoughness: 1.0,
-        wetRoughness: 0.13,
-        dryMetalness: 0.02,
-        wetMetalness: 0.22,
-        dryEnvMapIntensity: 0.35,
-        wetEnvMapIntensity: 1.95,
+        dryRoughness: 0.92,
+        wetRoughness: 0.42,
+        dryMetalness: 0.0,
+        wetMetalness: 0.04,
+        dryEnvMapIntensity: 0.25,
+        wetEnvMapIntensity: 0.6,
         dryColorHex: 0xffffff,
         wetColorHex: 0x9aa4b0,
       },
       {
         material: plainAsphaltMat,
-        dryRoughness: 1.0,
-        wetRoughness: 0.13,
-        dryMetalness: 0.02,
-        wetMetalness: 0.22,
-        dryEnvMapIntensity: 0.35,
-        wetEnvMapIntensity: 1.95,
+        dryRoughness: 0.92,
+        wetRoughness: 0.42,
+        dryMetalness: 0.0,
+        wetMetalness: 0.04,
+        dryEnvMapIntensity: 0.25,
+        wetEnvMapIntensity: 0.6,
         dryColorHex: 0xffffff,
         wetColorHex: 0x9aa4b0,
       },
       {
         material: stripeMat,
-        dryRoughness: 0.92,
-        wetRoughness: 0.2,
+        dryRoughness: 0.84,
+        wetRoughness: 0.38,
         dryMetalness: 0.0,
-        wetMetalness: 0.12,
-        dryEnvMapIntensity: 0.38,
-        wetEnvMapIntensity: 1.5,
+        wetMetalness: 0.03,
+        dryEnvMapIntensity: 0.2,
+        wetEnvMapIntensity: 0.48,
         dryColorHex: 0xddd4bf,
         wetColorHex: 0xb0a999,
       },
       {
         material: sidewalkMat,
-        dryRoughness: 1.0,
-        wetRoughness: 0.18,
-        dryMetalness: 0.02,
-        wetMetalness: 0.15,
-        dryEnvMapIntensity: 0.4,
-        wetEnvMapIntensity: 1.65,
+        dryRoughness: 0.92,
+        wetRoughness: 0.43,
+        dryMetalness: 0.0,
+        wetMetalness: 0.03,
+        dryEnvMapIntensity: 0.22,
+        wetEnvMapIntensity: 0.52,
         dryColorHex: 0xffffff,
         wetColorHex: 0xa8afb6,
       },
@@ -1406,7 +1412,8 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         map: textures.sidewalk.map,
         roughnessMap: textures.sidewalk.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.94,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1415,6 +1422,7 @@ export class TownProps {
         color: 0x2c363c,
         roughness: 0.72,
         metalness: 0.35,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1422,7 +1430,8 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x356968,
         roughness: 0.78,
-        metalness: 0.15,
+        metalness: 0.12,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1431,7 +1440,8 @@ export class TownProps {
         color: 0xd6cab6,
         map: textures.plasterWeathered.map,
         roughnessMap: textures.plasterWeathered.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.95,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1440,7 +1450,8 @@ export class TownProps {
         color: 0x6b4e38,
         map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.96,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1448,6 +1459,7 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x874d3b,
         roughness: 0.85,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1575,23 +1587,23 @@ export class TownProps {
     this.wetSurfaces.push(
       {
         material: concreteMat,
-        dryRoughness: 1.0,
-        wetRoughness: 0.22,
+        dryRoughness: 0.94,
+        wetRoughness: 0.56,
         dryMetalness: 0.0,
-        wetMetalness: 0.1,
-        dryEnvMapIntensity: 0.35,
-        wetEnvMapIntensity: 1.45,
+        wetMetalness: 0.0,
+        dryEnvMapIntensity: 0.03,
+        wetEnvMapIntensity: 0.03,
         dryColorHex: 0xffffff,
         wetColorHex: 0xabb2b8,
       },
       {
         material: tealCanopyMat,
         dryRoughness: 0.78,
-        wetRoughness: 0.18,
-        dryMetalness: 0.15,
-        wetMetalness: 0.28,
-        dryEnvMapIntensity: 0.45,
-        wetEnvMapIntensity: 1.65,
+        wetRoughness: 0.42,
+        dryMetalness: 0.12,
+        wetMetalness: 0.15,
+        dryEnvMapIntensity: 0.03,
+        wetEnvMapIntensity: 0.08,
         dryColorHex: 0x356968,
         wetColorHex: 0x264e4d,
       },
@@ -1620,7 +1632,8 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         map: textures.sidewalk.map,
         roughnessMap: textures.sidewalk.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.95,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1629,7 +1642,8 @@ export class TownProps {
         color: 0xe2dbce,
         map: textures.plasterWeathered.map,
         roughnessMap: textures.plasterWeathered.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.95,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1638,7 +1652,8 @@ export class TownProps {
         color: 0xddd4c6,
         map: textures.plasterStucco.map,
         roughnessMap: textures.plasterStucco.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.95,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1646,6 +1661,7 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xc26c53,
         roughness: 0.78,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1653,6 +1669,7 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x2f6b69,
         roughness: 0.76,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1805,6 +1822,7 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x3b4844,
         roughness: 0.85,
+        envMapIntensity: 0.03,
         polygonOffset: true,
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -4,
@@ -1929,7 +1947,8 @@ export class TownProps {
         color: 0xd8d3c8,
         map: textures.sidewalk.map,
         roughnessMap: textures.sidewalk.roughnessMap,
-        roughness: 0.85,
+        roughness: 0.9,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1938,29 +1957,33 @@ export class TownProps {
         color: 0xe6dfd0,
         map: textures.plasterWeathered.map,
         roughnessMap: textures.plasterWeathered.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.95,
+        envMapIntensity: 0.03,
       }),
     );
 
     const stripeGreenMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x2d6b57,
-        roughness: 0.72,
+        roughness: 0.78,
+        envMapIntensity: 0.03,
       }),
     );
 
     const accentOrangeMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xd6743b,
-        roughness: 0.72,
+        roughness: 0.78,
+        envMapIntensity: 0.03,
       }),
     );
 
     const metalMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x525a61,
-        roughness: 0.55,
-        metalness: 0.45,
+        roughness: 0.58,
+        metalness: 0.42,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -1968,10 +1991,10 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x9ec4cc,
         transparent: true,
-        opacity: 0.38,
-        roughness: 0.08,
-        metalness: 0.25,
-        envMapIntensity: 1.85,
+        opacity: 0.34,
+        roughness: 0.18,
+        metalness: 0.18,
+        envMapIntensity: 0.55,
       }),
     );
 
@@ -1979,8 +2002,9 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xbff0f5,
         emissive: 0x62d4e8,
-        emissiveIntensity: 0.65,
-        roughness: 0.3,
+        emissiveIntensity: 0.35,
+        roughness: 0.36,
+        envMapIntensity: 0.03,
       }),
     );
     this.coolerGlowMat = coolerGlowMat;
@@ -2007,9 +2031,10 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xf0eadc,
         emissive: 0xfff0d8,
-        emissiveIntensity: 0.3,
+        emissiveIntensity: 0.14,
         roughness: 0.92,
         metalness: 0.0,
+        envMapIntensity: 0.03,
         side: THREE.DoubleSide,
       }),
     );
@@ -2214,6 +2239,7 @@ export class TownProps {
         emissiveIntensity: 0,
         roughness: 0.78,
         metalness: 0.08,
+        envMapIntensity: 0.03,
       }),
     );
     this.signboardMats.push(martFaceMat);
@@ -2405,10 +2431,10 @@ export class TownProps {
 
     this.wetSurfaces.push({
       material: stripeGreenMat,
-      dryRoughness: 0.72,
-      wetRoughness: 0.2,
-      dryEnvMapIntensity: 0.38,
-      wetEnvMapIntensity: 1.5,
+      dryRoughness: 0.78,
+      wetRoughness: 0.42,
+      dryEnvMapIntensity: 0.03,
+      wetEnvMapIntensity: 0.06,
       dryColorHex: 0x2d6b57,
       wetColorHex: 0x204f40,
     });
@@ -2442,7 +2468,8 @@ export class TownProps {
         color: 0x8e6b4a,
         map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.96,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -2451,14 +2478,16 @@ export class TownProps {
         color: 0xe8d9be,
         map: textures.plasterWeathered.map,
         roughnessMap: textures.plasterWeathered.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.95,
+        envMapIntensity: 0.03,
       }),
     );
 
     const tealTrimMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x2e6461,
-        roughness: 0.76,
+        roughness: 0.78,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -2466,6 +2495,7 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x994a36,
         roughness: 0.8,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -2475,6 +2505,7 @@ export class TownProps {
         map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 0.9,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -2482,14 +2513,16 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x222927,
         roughness: 0.92,
+        envMapIntensity: 0.03,
       }),
     );
 
     const steelMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xaab4bc,
-        roughness: 0.36,
-        metalness: 0.65,
+        roughness: 0.42,
+        metalness: 0.55,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -2689,9 +2722,10 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xf1e5cf,
         emissive: 0xffe4bc,
-        emissiveIntensity: 0.34,
+        emissiveIntensity: 0.16,
         roughness: 0.92,
         metalness: 0.0,
+        envMapIntensity: 0.03,
         side: THREE.DoubleSide,
       }),
     );
@@ -2713,6 +2747,7 @@ export class TownProps {
         emissiveIntensity: 0,
         roughness: 0.8,
         metalness: 0.06,
+        envMapIntensity: 0.03,
       }),
     );
     this.signboardMats.push(cafeFaceMat);
@@ -2914,11 +2949,11 @@ export class TownProps {
     this.wetSurfaces.push({
       material: roofClayMat,
       dryRoughness: 0.8,
-      wetRoughness: 0.18,
+      wetRoughness: 0.42,
       dryMetalness: 0.0,
-      wetMetalness: 0.14,
-      dryEnvMapIntensity: 0.38,
-      wetEnvMapIntensity: 1.5,
+      wetMetalness: 0.04,
+      dryEnvMapIntensity: 0.03,
+      wetEnvMapIntensity: 0.1,
       dryColorHex: 0x994a36,
       wetColorHex: 0x703425,
     });
@@ -2935,7 +2970,8 @@ export class TownProps {
         color: 0xffffff,
         map: textures.plasterWeathered.map,
         roughnessMap: textures.plasterWeathered.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.95,
+        envMapIntensity: 0.03,
         vertexColors: true,
       }),
     );
@@ -2944,7 +2980,8 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughnessMap: textures.sidewalk.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.94,
+        envMapIntensity: 0.03,
         vertexColors: true,
       }),
     );
@@ -2953,6 +2990,7 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.82,
+        envMapIntensity: 0.03,
         vertexColors: true,
       }),
     );
@@ -2961,6 +2999,7 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.85,
+        envMapIntensity: 0.03,
         vertexColors: true,
       }),
     );
@@ -2969,6 +3008,7 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x1b191d,
         roughness: 0.95,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -2976,6 +3016,7 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x3c5d30,
         roughness: 0.9,
+        envMapIntensity: 0.03,
       }),
     );
 
@@ -3263,6 +3304,7 @@ export class TownProps {
           emissiveIntensity: 0,
           roughness: 0.8,
           metalness: 0.05,
+          envMapIntensity: 0.03,
         }),
       );
       this.signboardMats.push(signFaceMat);
@@ -3418,11 +3460,11 @@ export class TownProps {
     this.wetSurfaces.push({
       material: roofBatchMat,
       dryRoughness: 0.82,
-      wetRoughness: 0.18,
+      wetRoughness: 0.4,
       dryMetalness: 0.0,
-      wetMetalness: 0.14,
-      dryEnvMapIntensity: 0.38,
-      wetEnvMapIntensity: 1.5,
+      wetMetalness: 0.05,
+      dryEnvMapIntensity: 0.03,
+      wetEnvMapIntensity: 0.14,
       dryColorHex: 0xffffff,
       wetColorHex: 0xa6a29e,
     });
@@ -3490,15 +3532,17 @@ export class TownProps {
       const acMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: 0xd0cec4,
-          roughness: 0.62,
-          metalness: 0.28,
+          roughness: 0.68,
+          metalness: 0.22,
+          envMapIntensity: 0.12,
         }),
       );
       const acGrilleMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: 0x202428,
-          roughness: 0.72,
-          metalness: 0.35,
+          roughness: 0.74,
+          metalness: 0.3,
+          envMapIntensity: 0.12,
         }),
       );
 
@@ -3567,14 +3611,16 @@ export class TownProps {
         color: 0x875f3d,
         map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.96,
+        envMapIntensity: 0.05,
       }),
     );
     const benchIronMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x24292e,
-        roughness: 0.56,
-        metalness: 0.52,
+        roughness: 0.6,
+        metalness: 0.45,
+        envMapIntensity: 0.05,
       }),
     );
 
@@ -3697,7 +3743,8 @@ export class TownProps {
         color: 0x8d6c49,
         map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
-        roughness: 1.0,
+        roughness: 0.96,
+        envMapIntensity: 0.05,
       }),
     );
 
@@ -3705,8 +3752,9 @@ export class TownProps {
     const drumMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.58,
-        metalness: 0.42,
+        roughness: 0.62,
+        metalness: 0.36,
+        envMapIntensity: 0.08,
       }),
     );
 
