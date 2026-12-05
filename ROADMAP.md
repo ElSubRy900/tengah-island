@@ -60,6 +60,8 @@
   - Floating golden dust motes by day/sunset transitioning into softly pulsing green-gold fireflies at night (`THREE.Points`).
 - **Mobile-Optimized Rendering & Post-Processing (`src/core/PostProcessing.ts`, `src/ui/HudOverlay.ts`)**:
   - Single-pass `FX: FAST` default rendering with smart tablet DPR capping for 80–120 FPS performance, optional half-resolution `FX: BLOOM` (`EffectComposer` + `RenderPass` + `UnrealBloomPass` + `OutputPass`), Galaxy Z Fold 5 fold/unfold resize handling, and top-right HUD pill for time cycling and graphics toggle.
+- **Spring-Arm Camera Collision & Thin-Prop Occlusion Fade (`src/player/ThirdPersonCamera.ts`, `src/world/CollisionWorld.ts`)**:
+  - Fast analytical 3D spring-arm collision with asymmetric pull-in / ease-out damping against solid structures (shophouses, roofs/verandas, lighthouse, boulders) plus smooth sightline opacity fading for thin streetlamps, bus shelter, and trees without camera whiplash.
 
 ---
 

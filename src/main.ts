@@ -98,7 +98,12 @@ const gameWorld: WorldScene = {
       islandWorld.collisionWorld,
     );
 
-    thirdPersonCamera?.update(deltaSeconds, player.position, frameInput);
+    thirdPersonCamera?.update(
+      deltaSeconds,
+      player.position,
+      frameInput,
+      islandWorld.collisionWorld,
+    );
     islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
 
     const atmAfter = islandWorld.getAtmosphereState();

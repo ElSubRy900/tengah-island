@@ -444,6 +444,7 @@ export class IslandWorld {
     parent.add(lighthouse);
 
     this.collisionWorld.addCircle(lx, lz, 2.55);
+    this.collisionWorld.addCameraCylinder(lx, lz, 2.45, baseHeight, baseHeight + 13.8);
   }
 
   private buildShorelineBoulders(
@@ -505,6 +506,13 @@ export class IslandWorld {
       parent.add(rock);
 
       this.collisionWorld.addCircle(x, z, Math.max(sx, sz) * 0.82);
+      this.collisionWorld.addCameraCylinder(
+        x,
+        z,
+        Math.max(sx, sz) * 0.85,
+        y - 0.3,
+        y + sy * 1.15,
+      );
       placed += 1;
     }
   }
@@ -601,6 +609,7 @@ export class IslandWorld {
       treeGroup.scale.setScalar(scale);
 
       const leafMat = idx % 2 === 0 ? foliageMatA : foliageMatB;
+      const treeMeshes: THREE.Mesh[] = [];
 
       if (isPalm) {
         const trunk = new THREE.Mesh(palmTrunkGeo, trunkMat);
@@ -621,6 +630,8 @@ export class IslandWorld {
         topCrown.castShadow = true;
         topCrown.receiveShadow = true;
         treeGroup.add(topCrown);
+
+        treeMeshes.push(trunk, lowerCrown, topCrown);
       } else {
         const trunk = new THREE.Mesh(canopyTrunkGeo, trunkMat);
         trunk.castShadow = true;
@@ -640,10 +651,22 @@ export class IslandWorld {
         crownB.castShadow = true;
         crownB.receiveShadow = true;
         treeGroup.add(crownB);
+
+        treeMeshes.push(trunk, crownA, crownB);
       }
 
       parent.add(treeGroup);
       this.collisionWorld.addCircle(x, z, 0.36 * scale);
+      this.collisionWorld.addFadeableCylinder(
+        treeMeshes,
+        x,
+        z,
+        0.52 * scale,
+        groundY - 0.15,
+        groundY + (isPalm ? 6.0 : 5.4) * scale,
+        groundY + (isPalm ? 3.5 : 2.6) * scale,
+        (isPalm ? 2.0 : 2.15) * scale,
+      );
 
       this.swayingTrees.push({
         group: treeGroup,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { InputState } from '../input/InputState';
+import type { CollisionWorld } from '../world/CollisionWorld';
 import {
   WATER_LEVEL,
   getTerrainHeight,
@@ -13,10 +14,17 @@ const MIN_ZOOM_OFFSET = -1.3;
 const MAX_ZOOM_OFFSET = 2.6;
 const TERRAIN_CLEARANCE = 0.7;
 
+const CAMERA_COLLISION_MARGIN = 0.35;
+const MIN_CAMERA_DISTANCE = 1.1;
+const SPRING_PULL_IN_SPEED = 26.0;
+const SPRING_EASE_OUT_SPEED = 6.5;
+
 export class ThirdPersonCamera {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly smoothedTarget = new THREE.Vector3();
   private readonly desiredTarget = new THREE.Vector3();
+  private readonly desiredCamPos = new THREE.Vector3();
+  private readonly finalCamPos = new THREE.Vector3();
 
   private targetYaw = 0;
   private currentYaw = 0;
@@ -25,7 +33,8 @@ export class ThirdPersonCamera {
 
   private baseDistance = 5.4;
   private zoomOffset = 0;
-  private currentDistance = 5.4;
+  private desiredDistance = 5.4;
+  private springDistance = 5.4;
   private hasInitialized = false;
 
   constructor(camera: THREE.PerspectiveCamera, initialPlayerPos: THREE.Vector3) {
@@ -35,7 +44,7 @@ export class ThirdPersonCamera {
       initialPlayerPos.y + 1.48,
       initialPlayerPos.z,
     );
-    this.applyCameraTransform(this.smoothedTarget);
+    this.applyCameraTransform(this.smoothedTarget, this.springDistance);
     this.hasInitialized = true;
   }
 
@@ -61,6 +70,7 @@ export class ThirdPersonCamera {
     deltaSeconds: number,
     playerPos: THREE.Vector3,
     input: InputState,
+    collisionWorld?: CollisionWorld,
   ): void {
     if (input.lookDeltaX !== 0 || input.lookDeltaY !== 0) {
       this.targetYaw -= input.lookDeltaX * LOOK_SENSITIVITY_X;
@@ -87,8 +97,8 @@ export class ThirdPersonCamera {
     this.currentYaw += (this.targetYaw - this.currentYaw) * angleBlend;
     this.currentPitch += (this.targetPitch - this.currentPitch) * angleBlend;
 
-    const targetDist = this.baseDistance + this.zoomOffset;
-    this.currentDistance += (targetDist - this.currentDistance) * distBlend;
+    const targetDesiredDist = this.baseDistance + this.zoomOffset;
+    this.desiredDistance += (targetDesiredDist - this.desiredDistance) * distBlend;
 
     this.desiredTarget.set(playerPos.x, playerPos.y + 1.48, playerPos.z);
     if (!this.hasInitialized) {
@@ -98,18 +108,79 @@ export class ThirdPersonCamera {
       this.smoothedTarget.lerp(this.desiredTarget, targetBlend);
     }
 
-    this.applyCameraTransform(this.smoothedTarget);
+    this.computeOrbitPosition(this.smoothedTarget, this.desiredDistance, this.desiredCamPos);
+
+    const hitFraction = collisionWorld
+      ? collisionWorld.castCameraSpringArm(
+          this.smoothedTarget,
+          this.desiredCamPos,
+          CAMERA_COLLISION_MARGIN,
+        )
+      : 1;
+
+    const targetSpringDist = Math.max(
+      MIN_CAMERA_DISTANCE,
+      hitFraction * this.desiredDistance,
+    );
+
+    if (targetSpringDist < this.springDistance) {
+      this.springDistance = Math.min(
+        THREE.MathUtils.damp(
+          this.springDistance,
+          targetSpringDist,
+          SPRING_PULL_IN_SPEED,
+          dt,
+        ),
+        targetSpringDist + 0.12,
+      );
+    } else {
+      this.springDistance = THREE.MathUtils.damp(
+        this.springDistance,
+        targetSpringDist,
+        SPRING_EASE_OUT_SPEED,
+        dt,
+      );
+    }
+
+    const frac = this.desiredDistance > 1e-4 ? this.springDistance / this.desiredDistance : 1;
+    this.finalCamPos
+      .copy(this.desiredCamPos)
+      .sub(this.smoothedTarget)
+      .multiplyScalar(frac)
+      .add(this.smoothedTarget);
+
+    const minFinalY =
+      Math.max(
+        getTerrainHeight(this.finalCamPos.x, this.finalCamPos.z),
+        WATER_LEVEL + 0.1,
+      ) + TERRAIN_CLEARANCE;
+    if (this.finalCamPos.y < minFinalY) {
+      this.finalCamPos.y = minFinalY;
+    }
+
+    this.camera.position.copy(this.finalCamPos);
+    this.camera.lookAt(this.smoothedTarget);
+
+    collisionWorld?.updateCameraOcclusionFade(
+      this.smoothedTarget,
+      this.camera.position,
+      dt,
+    );
   }
 
-  private applyCameraTransform(focus: THREE.Vector3): void {
+  private computeOrbitPosition(
+    focus: THREE.Vector3,
+    distance: number,
+    out: THREE.Vector3,
+  ): void {
     const cosPitch = Math.cos(this.currentPitch);
     const sinPitch = Math.sin(this.currentPitch);
     const sinYaw = Math.sin(this.currentYaw);
     const cosYaw = Math.cos(this.currentYaw);
 
-    const camX = focus.x + sinYaw * cosPitch * this.currentDistance;
-    let camY = focus.y + sinPitch * this.currentDistance;
-    const camZ = focus.z + cosYaw * cosPitch * this.currentDistance;
+    const camX = focus.x + sinYaw * cosPitch * distance;
+    let camY = focus.y + sinPitch * distance;
+    const camZ = focus.z + cosYaw * cosPitch * distance;
 
     const minCamY =
       Math.max(getTerrainHeight(camX, camZ), WATER_LEVEL + 0.1) + TERRAIN_CLEARANCE;
@@ -117,7 +188,12 @@ export class ThirdPersonCamera {
       camY = minCamY;
     }
 
-    this.camera.position.set(camX, camY, camZ);
+    out.set(camX, camY, camZ);
+  }
+
+  private applyCameraTransform(focus: THREE.Vector3, distance: number): void {
+    this.computeOrbitPosition(focus, distance, this.finalCamPos);
+    this.camera.position.copy(this.finalCamPos);
     this.camera.lookAt(focus);
   }
 }

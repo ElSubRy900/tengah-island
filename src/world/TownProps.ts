@@ -458,6 +458,14 @@ export class TownProps {
     this.groundPools.push(pierPool);
 
     collisionWorld.addCircle(lampX, lampZ, 0.22);
+    collisionWorld.addFadeableCylinder(
+      [post, bulb, cap],
+      lampX,
+      lampZ,
+      0.55,
+      PIER_BOUNDS.deckY,
+      PIER_BOUNDS.deckY + 3.25,
+    );
   }
 
   private buildRoadAndSidewalks(textures: ProceduralTextureLibrary): void {
@@ -613,6 +621,14 @@ export class TownProps {
 
       this.group.add(lamp);
       collisionWorld.addCircle(x, z, 0.22);
+      collisionWorld.addFadeableCylinder(
+        [base, pole, arm, hood, bulb],
+        x + armDir * 0.25,
+        z,
+        0.65,
+        baseY,
+        baseY + 4.35,
+      );
 
       // Warm additive ground light pools on road and adjacent sidewalk
       const roadPool = new THREE.Mesh(glowResources.poolGeo, glowResources.roadPoolMat);
@@ -696,6 +712,8 @@ export class TownProps {
       }),
     );
 
+    const shelterMeshes: THREE.Mesh[] = [];
+
     // 4 upright shelter posts
     const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 2.35, 6));
     const postCoords: Array<[number, number, number]> = [
@@ -712,6 +730,7 @@ export class TownProps {
       post.castShadow = true;
       post.receiveShadow = true;
       shelter.add(post);
+      shelterMeshes.push(post);
     }
 
     // Back wall panel
@@ -721,12 +740,14 @@ export class TownProps {
     backWall.castShadow = true;
     backWall.receiveShadow = true;
     shelter.add(backWall);
+    shelterMeshes.push(backWall);
 
     // Faded coastal transit board mounted on the back wall
     const placardGeo = this.trackGeo(new THREE.BoxGeometry(0.06, 0.72, 1.35));
     const placard = new THREE.Mesh(placardGeo, rustTrimMat);
     placard.position.set(-0.65, 1.38, -0.45);
     shelter.add(placard);
+    shelterMeshes.push(placard);
 
     // Sloped corrugated teal roof canopy
     const roofGeo = this.trackGeo(new THREE.BoxGeometry(2.05, 0.1, 4.15));
@@ -736,6 +757,7 @@ export class TownProps {
     roof.castShadow = true;
     roof.receiveShadow = true;
     shelter.add(roof);
+    shelterMeshes.push(roof);
 
     // Empty slatted wooden bench
     const seatGeo = this.trackGeo(new THREE.BoxGeometry(0.52, 0.08, 2.5));
@@ -744,12 +766,14 @@ export class TownProps {
     seat.castShadow = true;
     seat.receiveShadow = true;
     shelter.add(seat);
+    shelterMeshes.push(seat);
 
     const legGeo = this.trackGeo(new THREE.BoxGeometry(0.42, 0.45, 0.1));
     for (const lz of [-0.9, 0.15, 1.2]) {
       const leg = new THREE.Mesh(legGeo, frameMat);
       leg.position.set(-0.34, 0.225, lz);
       shelter.add(leg);
+      shelterMeshes.push(leg);
     }
 
     // Standalone bus-stop sign beside the shelter
@@ -758,6 +782,7 @@ export class TownProps {
     signPole.position.set(0.95, 1.3, 2.5);
     signPole.castShadow = true;
     shelter.add(signPole);
+    shelterMeshes.push(signPole);
 
     const signDiscGeo = this.trackGeo(new THREE.CylinderGeometry(0.28, 0.28, 0.05, 12));
     signDiscGeo.rotateZ(Math.PI / 2);
@@ -765,12 +790,22 @@ export class TownProps {
     signDisc.position.set(0.95, 2.48, 2.5);
     signDisc.castShadow = true;
     shelter.add(signDisc);
+    shelterMeshes.push(signDisc);
 
     this.group.add(shelter);
 
-    // Colliders for shelter back wall/bench and sign pole
+    // Colliders for shelter back wall/bench and sign pole + fadeable shelter bounds
     collisionWorld.addBox(cx - 0.46, cz, 0.88, 3.7, 0);
     collisionWorld.addCircle(cx + 0.95, cz + 2.5, 0.2);
+    collisionWorld.addFadeableBox(
+      shelterMeshes,
+      cx - 1.05,
+      baseY,
+      cz - 2.15,
+      cx + 1.25,
+      baseY + 2.75,
+      cz + 2.85,
+    );
   }
 
   private buildShophouses(
@@ -987,7 +1022,7 @@ export class TownProps {
 
       this.group.add(house);
 
-      // Register main building box collider & veranda crate collider
+      // Register main building box collider, veranda crate collider & 3D camera wall boxes
       collisionWorld.addBox(s.cx, s.cz, s.widthX, s.depthZ, 0);
       collisionWorld.addBox(
         s.cx + frontX + s.facingDir * 0.65,
@@ -995,6 +1030,27 @@ export class TownProps {
         0.82,
         0.82,
         0.25 + i * 0.3,
+      );
+
+      collisionWorld.addCameraBox(
+        s.cx - s.widthX * 0.5,
+        baseY,
+        s.cz - s.depthZ * 0.5,
+        s.cx + s.widthX * 0.5,
+        baseY + 0.25 + totalH + 2.0,
+        s.cz + s.depthZ * 0.5,
+      );
+
+      const awningMinX = s.facingDir > 0 ? s.cx + frontX : s.cx + frontX - awningDepth;
+      const awningMaxX = s.facingDir > 0 ? s.cx + frontX + awningDepth : s.cx + frontX;
+      const awningTopY = s.stories === 2 && s.hasBalcony ? baseY + 3.8 : baseY + 3.0;
+      collisionWorld.addCameraBox(
+        awningMinX,
+        baseY + 2.45,
+        s.cz - s.depthZ * 0.5 - 0.1,
+        awningMaxX,
+        awningTopY,
+        s.cz + s.depthZ * 0.5 + 0.1,
       );
     }
   }
