@@ -153,13 +153,13 @@ export interface StreamQueryResult {
   waterY: number;
 }
 
-interface PathPoint {
-  x: number;
-  z: number;
+export interface TrailPoint {
+  readonly x: number;
+  readonly z: number;
 }
 
 interface DirtTrail {
-  points: PathPoint[];
+  points: TrailPoint[];
   minX: number;
   maxX: number;
   minZ: number;
@@ -197,7 +197,7 @@ function distSqPointToSegment(
 }
 
 function buildPolylineTrail(
-  waypoints: readonly PathPoint[],
+  waypoints: readonly TrailPoint[],
   samplesPerSeg: number,
   halfWidth: number,
 ): DirtTrail {
@@ -208,7 +208,7 @@ function buildPolylineTrail(
     0.45,
   );
   const totalSteps = Math.max(8, (waypoints.length - 1) * samplesPerSeg);
-  const points: PathPoint[] = [];
+  const points: TrailPoint[] = [];
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -292,6 +292,10 @@ const DIRT_TRAILS: readonly DirtTrail[] = [
     2.3,
   ),
 ];
+
+export const DIRT_TRAIL_POLYLINES: readonly (readonly TrailPoint[])[] = DIRT_TRAILS.map(
+  (trail) => trail.points,
+);
 
 export const STREAM_SAMPLES: readonly StreamSample[] = (() => {
   const curve = new THREE.CatmullRomCurve3(

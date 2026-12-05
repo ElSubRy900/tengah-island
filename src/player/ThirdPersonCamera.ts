@@ -32,6 +32,7 @@ export class ThirdPersonCamera {
   private baseDistance = 5.4;
   private zoomOffset = 0;
   private springDistance = 5.4;
+  private lookSensitivity = 1.0;
 
   constructor(camera: THREE.PerspectiveCamera, initialPlayerPos: THREE.Vector3) {
     this.camera = camera;
@@ -49,6 +50,17 @@ export class ThirdPersonCamera {
 
   public get pitch(): number {
     return this.currentPitch;
+  }
+
+  public getLookSensitivity(): number {
+    return this.lookSensitivity;
+  }
+
+  public setLookSensitivity(scale: number): void {
+    if (!Number.isFinite(scale)) {
+      return;
+    }
+    this.lookSensitivity = THREE.MathUtils.clamp(scale, 0.5, 2.0);
   }
 
   public handleResize(aspect: number): void {
@@ -86,11 +98,21 @@ export class ThirdPersonCamera {
     this.camera.lookAt(this.pivot);
   }
 
+  public computeTargetPose(
+    playerPos: THREE.Vector3,
+    collisionWorld: CollisionWorld | undefined,
+    outPos: THREE.Vector3,
+    outLook: THREE.Vector3,
+  ): void {
+    outLook.set(playerPos.x, playerPos.y + SHOULDER_HEIGHT, playerPos.z);
+    this.computeOrbitPosition(outLook, this.springDistance, outPos, collisionWorld);
+  }
+
   public applyLookInput(input: InputState): void {
     if (input.lookDeltaX !== 0 || input.lookDeltaY !== 0) {
-      this.currentYaw -= input.lookDeltaX * LOOK_SENSITIVITY_X;
+      this.currentYaw -= input.lookDeltaX * LOOK_SENSITIVITY_X * this.lookSensitivity;
       this.currentPitch = THREE.MathUtils.clamp(
-        this.currentPitch + input.lookDeltaY * LOOK_SENSITIVITY_Y,
+        this.currentPitch + input.lookDeltaY * LOOK_SENSITIVITY_Y * this.lookSensitivity,
         MIN_PITCH,
         MAX_PITCH,
       );

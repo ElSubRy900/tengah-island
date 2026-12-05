@@ -1,10 +1,11 @@
 import type { TimePreset } from '../world/AtmosphereSystem';
-import { PLAYER_SPAWN, type ZoneName } from '../world/Terrain';
+import { PLAYER_SPAWN, type ZoneName, getZoneName } from '../world/Terrain';
 import type { WeatherMode } from '../world/WeatherSystem';
 import {
   clearSavedGame,
   loadSavedGame,
   type SavedGameData,
+  type WaypointCoords,
   writeSavedGame,
 } from './SaveSystem';
 import {
@@ -64,6 +65,7 @@ export class SurvivalState {
 
   public isSprintExhausted = false;
   public audioMuted = false;
+  public hasLoadedSave = false;
 
   public playerX: number = PLAYER_SPAWN.x;
   public playerZ: number = PLAYER_SPAWN.z;
@@ -73,6 +75,7 @@ export class SurvivalState {
   public timePreset: TimePreset = 'sunset';
   public timeOfDay = 0.5;
   public weatherMode: WeatherMode = 'clear';
+  public waypoint: WaypointCoords | null = null;
 
   public readonly inventory: Record<ConsumableType, number> = {
     water: 0,
@@ -94,9 +97,12 @@ export class SurvivalState {
   public loadFromStorage(): void {
     const saved = loadSavedGame();
     if (!saved) {
+      this.hasLoadedSave = false;
+      this.waypoint = null;
       return;
     }
 
+    this.hasLoadedSave = true;
     this.stamina = saved.stamina;
     this.hydration = saved.hydration;
     this.energy = saved.energy;
@@ -123,6 +129,7 @@ export class SurvivalState {
     this.timePreset = saved.timePreset ?? 'sunset';
     this.timeOfDay = saved.timeOfDay ?? 0.5;
     this.weatherMode = saved.weatherMode ?? 'clear';
+    this.waypoint = saved.waypoint ? { x: saved.waypoint.x, z: saved.waypoint.z } : null;
 
     this.inventory.water = saved.inventory.water;
     this.inventory.ration = saved.inventory.ration;
@@ -177,9 +184,16 @@ export class SurvivalState {
       timePreset: this.timePreset,
       timeOfDay: Math.round(this.timeOfDay * 10000) / 10000,
       weatherMode: this.weatherMode,
+      waypoint: this.waypoint
+        ? {
+            x: Math.round(this.waypoint.x * 10) / 10,
+            z: Math.round(this.waypoint.z * 10) / 10,
+          }
+        : null,
     };
 
     writeSavedGame(payload);
+    this.hasLoadedSave = true;
     this.lastSavedX = this.playerX;
     this.lastSavedZ = this.playerZ;
     this.positionSaveTimer = 0;
@@ -387,6 +401,29 @@ export class SurvivalState {
     this.saveNow();
   }
 
+  public setWaypoint(x: number, z: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      return;
+    }
+    this.waypoint = {
+      x: Math.max(-240, Math.min(240, x)),
+      z: Math.max(-240, Math.min(240, z)),
+    };
+    this.saveNow();
+  }
+
+  public clearWaypoint(): void {
+    if (this.waypoint === null) {
+      return;
+    }
+    this.waypoint = null;
+    this.saveNow();
+  }
+
+  public getSavedZoneName(): ZoneName {
+    return getZoneName(this.playerX, this.playerZ);
+  }
+
   public resetProgress(): void {
     clearSavedGame();
     this.stamina = DEFAULT_STAMINA;
@@ -405,6 +442,7 @@ export class SurvivalState {
     this.timePreset = 'sunset';
     this.timeOfDay = 0.5;
     this.weatherMode = 'clear';
+    this.waypoint = null;
 
     this.inventory.water = 0;
     this.inventory.ration = 0;

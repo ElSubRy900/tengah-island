@@ -1,8 +1,21 @@
+import type { FxMode } from '../core/Engine';
 import type { TimePreset } from '../world/AtmosphereSystem';
 import type { WeatherMode } from '../world/WeatherSystem';
 import type { ConsumableType } from './SurvivalTypes';
 
 export const SAVE_KEY = 'tengah_save_v06';
+export const SETTINGS_KEY = 'tengah_settings_v08';
+
+export interface WaypointCoords {
+  x: number;
+  z: number;
+}
+
+export interface GameSettingsData {
+  lookSensitivity: number;
+  audioMuted: boolean;
+  fxMode: FxMode;
+}
 
 export interface SavedGameData {
   version: 1;
@@ -22,6 +35,7 @@ export interface SavedGameData {
   timePreset?: TimePreset;
   timeOfDay?: number;
   weatherMode?: WeatherMode;
+  waypoint?: WaypointCoords | null;
 }
 
 const VALID_TIME_PRESETS: ReadonlySet<string> = new Set<TimePreset>([
@@ -38,6 +52,12 @@ const VALID_WEATHER_MODES: ReadonlySet<string> = new Set<WeatherMode>([
   'rain',
   'storm',
   'auto',
+]);
+
+const VALID_FX_MODES: ReadonlySet<string> = new Set<FxMode>([
+  '120hz',
+  'ultra',
+  'bloom',
 ]);
 
 function clampPercent(value: unknown, fallback: number): number {
@@ -138,10 +158,32 @@ export function loadSavedGame(): SavedGameData | null {
       data.weatherMode = record.weatherMode as WeatherMode;
     }
 
+    if (typeof record.waypoint === 'object' && record.waypoint !== null) {
+      const wp = record.waypoint as Record<string, unknown>;
+      if (
+        typeof wp.x === 'number' &&
+        Number.isFinite(wp.x) &&
+        typeof wp.z === 'number' &&
+        Number.isFinite(wp.z) &&
+        Math.abs(wp.x) <= 245 &&
+        Math.abs(wp.z) <= 245
+      ) {
+        data.waypoint = { x: wp.x, z: wp.z };
+      } else {
+        data.waypoint = null;
+      }
+    } else {
+      data.waypoint = null;
+    }
+
     return data;
   } catch {
     return null;
   }
+}
+
+export function hasSavedGame(): boolean {
+  return loadSavedGame() !== null;
 }
 
 export function writeSavedGame(data: SavedGameData): void {
@@ -157,5 +199,58 @@ export function clearSavedGame(): void {
     window.localStorage.removeItem(SAVE_KEY);
   } catch {
     // Ignore storage errors
+  }
+}
+
+export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
+  const defaults: GameSettingsData = {
+    lookSensitivity: 1.0,
+    audioMuted: fallbackAudioMuted,
+    fxMode: '120hz',
+  };
+
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (!raw) {
+      return defaults;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) {
+      return defaults;
+    }
+    const record = parsed as Record<string, unknown>;
+
+    const lookSensitivity =
+      typeof record.lookSensitivity === 'number' && Number.isFinite(record.lookSensitivity)
+        ? Math.max(0.5, Math.min(2.0, Math.round(record.lookSensitivity * 20) / 20))
+        : defaults.lookSensitivity;
+
+    const audioMuted =
+      typeof record.audioMuted === 'boolean' ? record.audioMuted : defaults.audioMuted;
+
+    const fxMode =
+      typeof record.fxMode === 'string' && VALID_FX_MODES.has(record.fxMode)
+        ? (record.fxMode as FxMode)
+        : defaults.fxMode;
+
+    return { lookSensitivity, audioMuted, fxMode };
+  } catch {
+    return defaults;
+  }
+}
+
+export function writeGameSettings(settings: GameSettingsData): void {
+  try {
+    const payload: GameSettingsData = {
+      lookSensitivity: Math.max(
+        0.5,
+        Math.min(2.0, Math.round(settings.lookSensitivity * 20) / 20),
+      ),
+      audioMuted: settings.audioMuted === true,
+      fxMode: VALID_FX_MODES.has(settings.fxMode) ? settings.fxMode : '120hz',
+    };
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or private-mode security failures
   }
 }

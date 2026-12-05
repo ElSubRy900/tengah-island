@@ -342,6 +342,23 @@ export class SoundSystem {
     }
   }
 
+  public playWaypointPinChime(): void {
+    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    this.playTone(783.99, now, 0.11, 0.06, 'sine');
+  }
+
+  public playWaypointArrivedChime(): void {
+    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    this.playTone(659.25, now, 0.14, 0.075, 'sine');
+    this.playTone(987.77, now + 0.07, 0.24, 0.075, 'triangle');
+  }
+
   public dispose(): void {
     if (this.isDisposed) {
       return;
@@ -380,7 +397,7 @@ export class SoundSystem {
     this.pinkNoiseBuffer = null;
   }
 
-  private unlock(): void {
+  public unlock(): void {
     if (this.isDisposed || (this.ctx && this.ctx.state === 'running')) {
       return;
     }

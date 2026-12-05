@@ -9,6 +9,8 @@ export interface HudCallbacks {
   onToggleFx?: () => void;
   onToggleMute?: () => void;
   onOpenBackpack?: () => void;
+  onOpenMap?: () => void;
+  onOpenSettings?: () => void;
   onZoneDiscovered?: (zone: ZoneName) => void;
 }
 
@@ -46,6 +48,15 @@ interface BarDomState {
   lastLow: boolean;
 }
 
+interface FullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+}
+
+interface FullscreenElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
 export class HudOverlay {
   private readonly topLeftContainer: HTMLDivElement;
   private readonly badgeElement: HTMLElement;
@@ -55,6 +66,8 @@ export class HudOverlay {
   private readonly bagButton: HTMLButtonElement;
   private readonly bagSuppliesText: HTMLSpanElement;
   private readonly bagNotesBadge: HTMLSpanElement;
+  private readonly mapButton: HTMLButtonElement;
+  private readonly mapPinDot: HTMLSpanElement;
   private readonly shelterTagElement: HTMLSpanElement;
 
   private readonly staminaBar: BarDomState;
@@ -68,6 +81,8 @@ export class HudOverlay {
   private readonly weatherButton: HTMLButtonElement;
   private readonly fxButton: HTMLButtonElement;
   private readonly muteButton: HTMLButtonElement;
+  private readonly fullscreenButton: HTMLButtonElement;
+  private readonly settingsButton: HTMLButtonElement;
 
   private readonly zoneBannerElement: HTMLElement;
   private readonly zoneBannerKicker: HTMLSpanElement;
@@ -83,11 +98,13 @@ export class HudOverlay {
   private lastShelteredVisible = false;
   private lastFxMode: FxMode = '120hz';
   private lastAudioMuted = false;
+  private lastHasWaypoint = false;
   private lastBagSupplies = 0;
   private lastBagNotesRead = 0;
   private lastBagNotesTotal = 6;
   private lastNotesComplete = false;
   private lastStatsUpdateSec = -1;
+  private hintStarted = false;
   private hintFadeTimeoutId: number | null = null;
   private zoneBannerTimeoutId: number | null = null;
 
@@ -104,7 +121,7 @@ export class HudOverlay {
 
     const titleElement = document.createElement('h1');
     titleElement.className = 'hud-title';
-    titleElement.textContent = 'TENGAH ISLAND • v0.7.0 LIVING ISLAND';
+    titleElement.textContent = 'TENGAH ISLAND • v0.8.0';
 
     const metaRow = document.createElement('div');
     metaRow.className = 'hud-meta-row';
@@ -155,7 +172,7 @@ export class HudOverlay {
       this.batteryBar.item,
     );
 
-    // Compact Backpack & Journal toggle button + subtle Roof Shelter indicator
+    // Compact Backpack, World Map & Roof Shelter indicator
     const bagRow = document.createElement('div');
     bagRow.className = 'hud-bag-row';
 
@@ -180,23 +197,39 @@ export class HudOverlay {
 
     this.bagButton.append(this.bagSuppliesText, bagSep, this.bagNotesBadge);
 
+    this.mapButton = document.createElement('button');
+    this.mapButton.id = 'hud-map-btn';
+    this.mapButton.type = 'button';
+    this.mapButton.className = 'hud-bag-btn hud-map-btn touch-control-interactive';
+    this.mapButton.setAttribute('aria-label', 'Open interactive island map (M)');
+
+    const mapText = document.createElement('span');
+    mapText.textContent = '🗺️ MAP';
+
+    this.mapPinDot = document.createElement('span');
+    this.mapPinDot.className = 'hud-map-pin-dot';
+    this.mapPinDot.textContent = '📍';
+    this.mapPinDot.hidden = true;
+
+    this.mapButton.append(mapText, this.mapPinDot);
+
     this.shelterTagElement = document.createElement('span');
     this.shelterTagElement.id = 'hud-shelter-tag';
     this.shelterTagElement.className = 'hud-shelter-tag';
     this.shelterTagElement.setAttribute('aria-live', 'polite');
     this.shelterTagElement.textContent = '🏠 Sheltered';
 
-    bagRow.append(this.bagButton, this.shelterTagElement);
+    bagRow.append(this.bagButton, this.mapButton, this.shelterTagElement);
 
     this.topLeftContainer.append(this.badgeElement, this.survivalPanel, bagRow);
 
-    // Top-right Atmosphere, Weather, Graphics & Audio Mute Quick Pill
+    // Top-right Atmosphere, Weather, Graphics & Icon Quick Pill
     this.quickControlsElement = document.createElement('nav');
     this.quickControlsElement.id = 'hud-quick-controls';
     this.quickControlsElement.className = 'hud-quick-controls';
     this.quickControlsElement.setAttribute(
       'aria-label',
-      'Atmosphere, weather, graphics, and audio controls',
+      'Atmosphere, weather, graphics, audio, fullscreen, and settings controls',
     );
 
     this.timeButton = document.createElement('button');
@@ -233,13 +266,35 @@ export class HudOverlay {
     pillDivider2.className = 'hud-pill-divider';
     pillDivider2.setAttribute('aria-hidden', 'true');
 
+    const iconGroup = document.createElement('div');
+    iconGroup.className = 'hud-pill-icon-group';
+
     this.muteButton = document.createElement('button');
     this.muteButton.id = 'hud-mute-btn';
     this.muteButton.type = 'button';
-    this.muteButton.className = 'hud-pill-btn hud-mute-btn touch-control-interactive';
+    this.muteButton.className = 'hud-pill-btn hud-pill-icon-btn hud-mute-btn touch-control-interactive';
     this.muteButton.setAttribute('aria-label', 'Toggle audio mute');
     this.muteButton.setAttribute('aria-pressed', 'false');
     this.muteButton.textContent = '🔊';
+
+    this.fullscreenButton = document.createElement('button');
+    this.fullscreenButton.id = 'hud-fullscreen-btn';
+    this.fullscreenButton.type = 'button';
+    this.fullscreenButton.className =
+      'hud-pill-btn hud-pill-icon-btn hud-fullscreen-btn touch-control-interactive';
+    this.fullscreenButton.setAttribute('aria-label', 'Toggle fullscreen display');
+    this.fullscreenButton.setAttribute('aria-pressed', 'false');
+    this.fullscreenButton.textContent = '⛶';
+
+    this.settingsButton = document.createElement('button');
+    this.settingsButton.id = 'hud-settings-btn';
+    this.settingsButton.type = 'button';
+    this.settingsButton.className =
+      'hud-pill-btn hud-pill-icon-btn hud-settings-btn touch-control-interactive';
+    this.settingsButton.setAttribute('aria-label', 'Open game settings');
+    this.settingsButton.textContent = '⚙️';
+
+    iconGroup.append(this.muteButton, this.fullscreenButton, this.settingsButton);
 
     this.quickControlsElement.append(
       this.timeButton,
@@ -248,7 +303,7 @@ export class HudOverlay {
       pillDivider1,
       this.fxButton,
       pillDivider2,
-      this.muteButton,
+      iconGroup,
     );
 
     // First-visit zone discovery banner
@@ -275,7 +330,7 @@ export class HudOverlay {
     this.hintElement.id = 'hud-controls-hint';
     this.hintElement.className = 'hud-controls-hint';
     this.hintElement.textContent =
-      'Left thumb: Move • Right drag: Look • E Interact • B Bag • F Torch';
+      'Left thumb: Move • Right drag: Look • E Interact • M Map • B Bag • F Torch';
 
     root.append(
       this.topLeftContainer,
@@ -292,13 +347,50 @@ export class HudOverlay {
     this.fxButton.addEventListener('keydown', this.onFxKeyDown);
     this.muteButton.addEventListener('pointerdown', this.onMutePointerDown);
     this.muteButton.addEventListener('keydown', this.onMuteKeyDown);
+    this.fullscreenButton.addEventListener('pointerdown', this.onFullscreenPointerDown);
+    this.fullscreenButton.addEventListener('keydown', this.onFullscreenKeyDown);
+    this.settingsButton.addEventListener('pointerdown', this.onSettingsPointerDown);
+    this.settingsButton.addEventListener('keydown', this.onSettingsKeyDown);
     this.bagButton.addEventListener('pointerdown', this.onBagPointerDown);
     this.bagButton.addEventListener('keydown', this.onBagKeyDown);
+    this.mapButton.addEventListener('pointerdown', this.onMapPointerDown);
+    this.mapButton.addEventListener('keydown', this.onMapKeyDown);
 
+    document.addEventListener('fullscreenchange', this.onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.onFullscreenChange);
+    this.onFullscreenChange();
+  }
+
+  public setVisible(visible: boolean): void {
+    const hidden = !visible;
+    this.topLeftContainer.classList.toggle('is-hud-hidden', hidden);
+    this.quickControlsElement.classList.toggle('is-hud-hidden', hidden);
+    this.zoneBannerElement.classList.toggle('is-hud-hidden', hidden);
+    this.hintElement.classList.toggle('is-hud-hidden', hidden);
+  }
+
+  public startControlsHint(): void {
+    if (this.hintStarted) {
+      return;
+    }
+    this.hintStarted = true;
+    this.hintElement.classList.remove('is-faded');
+    if (this.hintFadeTimeoutId !== null) {
+      window.clearTimeout(this.hintFadeTimeoutId);
+    }
     this.hintFadeTimeoutId = window.setTimeout(() => {
       this.hintElement.classList.add('is-faded');
       this.hintFadeTimeoutId = null;
     }, HINT_FADE_DELAY_MS);
+  }
+
+  public setHasWaypoint(active: boolean): void {
+    if (active === this.lastHasWaypoint) {
+      return;
+    }
+    this.lastHasWaypoint = active;
+    this.mapPinDot.hidden = !active;
+    this.mapButton.classList.toggle('has-waypoint', active);
   }
 
   public setFps(fps: number): void {
@@ -446,8 +538,17 @@ export class HudOverlay {
     this.fxButton.removeEventListener('keydown', this.onFxKeyDown);
     this.muteButton.removeEventListener('pointerdown', this.onMutePointerDown);
     this.muteButton.removeEventListener('keydown', this.onMuteKeyDown);
+    this.fullscreenButton.removeEventListener('pointerdown', this.onFullscreenPointerDown);
+    this.fullscreenButton.removeEventListener('keydown', this.onFullscreenKeyDown);
+    this.settingsButton.removeEventListener('pointerdown', this.onSettingsPointerDown);
+    this.settingsButton.removeEventListener('keydown', this.onSettingsKeyDown);
     this.bagButton.removeEventListener('pointerdown', this.onBagPointerDown);
     this.bagButton.removeEventListener('keydown', this.onBagKeyDown);
+    this.mapButton.removeEventListener('pointerdown', this.onMapPointerDown);
+    this.mapButton.removeEventListener('keydown', this.onMapKeyDown);
+
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.onFullscreenChange);
 
     this.topLeftContainer.remove();
     this.quickControlsElement.remove();
@@ -457,6 +558,35 @@ export class HudOverlay {
     this.lastRenderedFps = null;
     this.lastRenderedZone = null;
   }
+
+  private toggleFullscreen(): void {
+    const doc = document as FullscreenDocument;
+    const rootEl = document.documentElement as FullscreenElement;
+    const isFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+
+    try {
+      if (isFullscreen) {
+        if (typeof doc.exitFullscreen === 'function') {
+          void Promise.resolve(doc.exitFullscreen()).catch(() => {});
+        } else if (typeof doc.webkitExitFullscreen === 'function') {
+          void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+        }
+      } else if (typeof rootEl.requestFullscreen === 'function') {
+        void Promise.resolve(rootEl.requestFullscreen({ navigationUI: 'hide' })).catch(() => {});
+      } else if (typeof rootEl.webkitRequestFullscreen === 'function') {
+        void Promise.resolve(rootEl.webkitRequestFullscreen()).catch(() => {});
+      }
+    } catch {
+      // Ignore fullscreen rejection on unsupported browsers
+    }
+  }
+
+  private readonly onFullscreenChange = (): void => {
+    const doc = document as FullscreenDocument;
+    const isFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+    this.fullscreenButton.classList.toggle('is-active', isFullscreen);
+    this.fullscreenButton.setAttribute('aria-pressed', isFullscreen ? 'true' : 'false');
+  };
 
   private createBarItem(iconText: string, variantClass: string, label: string): BarDomState {
     const item = document.createElement('div');
@@ -571,6 +701,34 @@ export class HudOverlay {
     }
   };
 
+  private readonly onFullscreenPointerDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.toggleFullscreen();
+  };
+
+  private readonly onFullscreenKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.toggleFullscreen();
+    }
+  };
+
+  private readonly onSettingsPointerDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.callbacks.onOpenSettings?.();
+  };
+
+  private readonly onSettingsKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onOpenSettings?.();
+    }
+  };
+
   private readonly onBagPointerDown = (e: PointerEvent): void => {
     e.preventDefault();
     e.stopPropagation();
@@ -582,6 +740,20 @@ export class HudOverlay {
       e.preventDefault();
       e.stopPropagation();
       this.callbacks.onOpenBackpack?.();
+    }
+  };
+
+  private readonly onMapPointerDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.callbacks.onOpenMap?.();
+  };
+
+  private readonly onMapKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onOpenMap?.();
     }
   };
 }

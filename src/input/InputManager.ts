@@ -3,6 +3,7 @@ import type { InputState } from './InputState';
 
 export interface InputCallbacks {
   onToggleBackpack?: () => void;
+  onToggleMap?: () => void;
   onToggleMute?: () => void;
   onEscape?: () => void;
 }
@@ -264,6 +265,11 @@ export class InputManager {
         return;
       }
       if (e.code === 'KeyM') {
+        e.preventDefault();
+        this.callbacks.onToggleMap?.();
+        return;
+      }
+      if (e.code === 'KeyU') {
         this.callbacks.onToggleMute?.();
         return;
       }
