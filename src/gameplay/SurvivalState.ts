@@ -1,5 +1,6 @@
 import type { TimePreset } from '../world/AtmosphereSystem';
 import { PLAYER_SPAWN, type ZoneName } from '../world/Terrain';
+import type { WeatherMode } from '../world/WeatherSystem';
 import {
   clearSavedGame,
   loadSavedGame,
@@ -71,6 +72,7 @@ export class SurvivalState {
   public torchOn = false;
   public timePreset: TimePreset = 'sunset';
   public timeOfDay = 0.5;
+  public weatherMode: WeatherMode = 'clear';
 
   public readonly inventory: Record<ConsumableType, number> = {
     water: 0,
@@ -120,6 +122,7 @@ export class SurvivalState {
     this.torchOn = saved.torchOn ?? false;
     this.timePreset = saved.timePreset ?? 'sunset';
     this.timeOfDay = saved.timeOfDay ?? 0.5;
+    this.weatherMode = saved.weatherMode ?? 'clear';
 
     this.inventory.water = saved.inventory.water;
     this.inventory.ration = saved.inventory.ration;
@@ -173,6 +176,7 @@ export class SurvivalState {
       torchOn: this.torchOn,
       timePreset: this.timePreset,
       timeOfDay: Math.round(this.timeOfDay * 10000) / 10000,
+      weatherMode: this.weatherMode,
     };
 
     writeSavedGame(payload);
@@ -375,6 +379,14 @@ export class SurvivalState {
     this.saveNow();
   }
 
+  public setWeatherMode(mode: WeatherMode): void {
+    if (this.weatherMode === mode) {
+      return;
+    }
+    this.weatherMode = mode;
+    this.saveNow();
+  }
+
   public resetProgress(): void {
     clearSavedGame();
     this.stamina = DEFAULT_STAMINA;
@@ -392,6 +404,7 @@ export class SurvivalState {
     this.torchOn = false;
     this.timePreset = 'sunset';
     this.timeOfDay = 0.5;
+    this.weatherMode = 'clear';
 
     this.inventory.water = 0;
     this.inventory.ration = 0;

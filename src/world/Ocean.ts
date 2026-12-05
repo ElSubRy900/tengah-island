@@ -222,7 +222,9 @@ void main() {
   float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * distToCam * distToCam);
   color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-  gl_FragColor = vec4(color, 1.0);
+  float shallowAlpha = mix(0.46, 1.0, smoothstep(0.06, 2.2, waterDepth));
+  float waterAlpha = clamp(max(shallowAlpha, max(foamAmount * 0.9, fresnel * 0.85)), 0.46, 1.0);
+  gl_FragColor = vec4(color, waterAlpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -295,12 +297,15 @@ export class OceanSurface {
         uFogColor: this.fogColorUniform,
         uFogDensity: this.fogDensityUniform,
       },
+      transparent: true,
+      depthWrite: false,
       fog: false,
     });
 
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.name = 'TropicalOcean';
     this.mesh.position.y = 0;
+    this.mesh.renderOrder = 1;
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = false;
   }

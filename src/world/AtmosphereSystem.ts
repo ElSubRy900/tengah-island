@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { WeatherAtmosphereInput } from './WeatherSystem';
 
 export type TimePreset = 'sunset' | 'dusk' | 'night' | 'day' | 'auto';
 
@@ -373,6 +374,14 @@ export class AtmosphereSystem {
   private readonly lightUpScratch = new THREE.Vector3();
   private readonly focusScratch = new THREE.Vector3();
   private readonly snappedTargetScratch = new THREE.Vector3();
+  private readonly overcastZenithScratch = new THREE.Color();
+  private readonly overcastUpperScratch = new THREE.Color();
+  private readonly overcastMidScratch = new THREE.Color();
+  private readonly overcastHorizonScratch = new THREE.Color();
+  private readonly overcastFogScratch = new THREE.Color();
+  private readonly overcastHemiSkyScratch = new THREE.Color();
+  private readonly lightningHemiScratch = new THREE.Color(0xcfe4ff);
+  private readonly lightningSkyScratch = new THREE.Color(0xb8d4f5);
 
   private readonly skyZenithUniform = { value: new THREE.Color() };
   private readonly skyUpperUniform = { value: new THREE.Color() };
@@ -505,6 +514,7 @@ export class AtmosphereSystem {
     deltaSeconds: number,
     elapsedSeconds: number,
     focusPos?: THREE.Vector3,
+    weather?: WeatherAtmosphereInput,
   ): void {
     const dt = Math.min(deltaSeconds, 0.1);
 
@@ -518,7 +528,7 @@ export class AtmosphereSystem {
       this.currentTime = (this.currentTime + diff * blend + 1) % 1;
     }
 
-    this.evaluateAtTime(this.currentTime, elapsedSeconds);
+    this.evaluateAtTime(this.currentTime, elapsedSeconds, weather);
 
     if (focusPos) {
       this.skyMesh.position.set(focusPos.x, 0, focusPos.z);
@@ -574,7 +584,11 @@ export class AtmosphereSystem {
       .addScaledVector(dir, 120);
   }
 
-  private evaluateAtTime(time: number, elapsedSeconds: number): void {
+  private evaluateAtTime(
+    time: number,
+    elapsedSeconds: number,
+    weather?: WeatherAtmosphereInput,
+  ): void {
     const tNorm = ((time % 1) + 1) % 1;
     this.state.timeOfDay = tNorm;
     this.skyTimeUniform.value = elapsedSeconds;
@@ -605,22 +619,8 @@ export class AtmosphereSystem {
     this.skySunTintUniform.value.copy(prev.sunTint).lerp(next.sunTint, s);
     this.skyHorizonGlowUniform.value.copy(prev.horizonGlow).lerp(next.horizonGlow, s);
 
-    this.state.skyZenithColor.copy(this.skyZenithUniform.value);
-    this.state.skyHorizonColor.copy(this.skyHorizonUniform.value);
-
     this.state.fogColor.copy(prev.fogColor).lerp(next.fogColor, s);
     this.state.fogDensity = THREE.MathUtils.lerp(prev.fogDensity, next.fogDensity, s);
-
-    if (this.fogRef) {
-      this.fogRef.color.copy(this.state.fogColor);
-      this.fogRef.density = this.state.fogDensity;
-    }
-    if (this.bgColorRef) {
-      this.bgColorRef.copy(this.state.fogColor);
-    }
-    if (this.sceneRef && this.sceneRef.background instanceof THREE.Color) {
-      this.sceneRef.background.copy(this.state.fogColor);
-    }
 
     this.state.keyLightColor.copy(prev.keyColor).lerp(next.keyColor, s);
     const baseKeyIntensity = THREE.MathUtils.lerp(prev.keyIntensity, next.keyIntensity, s);
@@ -734,6 +734,101 @@ export class AtmosphereSystem {
 
     this.keyLight.color.copy(this.state.keyLightColor);
     this.keyLight.intensity = baseKeyIntensity * Math.max(0.08, handoffAtten);
+
+    // Dynamic tropical weather & distant storm lightning modulation (zero new lights / zero shader recompiles)
+    if (weather) {
+      const cloudCover = THREE.MathUtils.clamp(weather.cloudCover, 0, 1);
+      const rain = THREE.MathUtils.clamp(weather.rainIntensity, 0, 1);
+      const storm = THREE.MathUtils.clamp(weather.stormIntensity, 0, 1);
+      const flash = THREE.MathUtils.clamp(weather.lightningFlash, 0, 1);
+
+      if (cloudCover > 0.001) {
+        const dayScale = THREE.MathUtils.lerp(1.0, 0.22, this.state.nightFactor);
+        const stormDark = THREE.MathUtils.lerp(1.0, 0.56, storm);
+        const skyScale = dayScale * stormDark;
+        const cloudBlend = THREE.MathUtils.clamp(cloudCover * (0.86 + storm * 0.08), 0, 0.96);
+
+        this.overcastZenithScratch.setRGB(0.20 * skyScale, 0.25 * skyScale, 0.32 * skyScale);
+        this.overcastUpperScratch.setRGB(0.26 * skyScale, 0.31 * skyScale, 0.38 * skyScale);
+        this.overcastMidScratch.setRGB(0.34 * skyScale, 0.39 * skyScale, 0.45 * skyScale);
+        this.overcastHorizonScratch.setRGB(0.45 * skyScale, 0.49 * skyScale, 0.54 * skyScale);
+        this.overcastFogScratch.setRGB(0.39 * skyScale, 0.43 * skyScale, 0.48 * skyScale);
+
+        this.skyZenithUniform.value.lerp(this.overcastZenithScratch, cloudBlend);
+        this.skyUpperUniform.value.lerp(this.overcastUpperScratch, cloudBlend);
+        this.skyMidUniform.value.lerp(this.overcastMidScratch, cloudBlend);
+        this.skyHorizonUniform.value.lerp(this.overcastHorizonScratch, cloudBlend);
+        this.skyNadirUniform.value.lerp(this.overcastMidScratch, cloudBlend * 0.9);
+        this.skySunTintUniform.value.lerp(this.overcastHorizonScratch, cloudBlend);
+        this.skyHorizonGlowUniform.value.lerp(this.overcastHorizonScratch, cloudBlend);
+        this.state.fogColor.lerp(this.overcastFogScratch, cloudBlend);
+
+        this.skySunIntensityUniform.value *= 1 - cloudCover * 0.92;
+        this.skyStarVisUniform.value *= 1 - cloudCover * 0.96;
+        this.skyMoonVisUniform.value *= 1 - cloudCover * 0.88;
+
+        this.state.fogDensity *= 1 + cloudCover * 0.45 + rain * 0.72 + storm * 0.52;
+        this.keyLight.intensity *= Math.max(0.18, 1 - cloudCover * 0.52 - storm * 0.14);
+        this.keyLight.color.lerp(this.overcastHorizonScratch, cloudCover * 0.38);
+        this.state.keyLightColor.copy(this.keyLight.color);
+
+        this.overcastHemiSkyScratch.setRGB(0.68 * dayScale, 0.74 * dayScale, 0.84 * dayScale);
+        this.hemiLight.color.lerp(this.overcastHemiSkyScratch, cloudCover * 0.45);
+        this.hemiLight.intensity *= Math.max(0.55, 1 - cloudCover * 0.18 - storm * 0.12);
+
+        this.state.oceanSpecColor.lerp(this.overcastHorizonScratch, cloudCover * 0.65);
+        this.state.oceanDeepColor.lerp(this.overcastZenithScratch, cloudCover * 0.32);
+        this.state.oceanShallowColor.lerp(this.overcastMidScratch, cloudCover * 0.28);
+        this.state.oceanAmbientScale = THREE.MathUtils.lerp(
+          this.state.oceanAmbientScale,
+          this.state.oceanAmbientScale * 0.76,
+          cloudCover,
+        );
+
+        this.state.lampFactor = Math.max(
+          this.state.lampFactor,
+          THREE.MathUtils.clamp(storm * 0.72 + rain * 0.42, 0, 1),
+        );
+        this.state.windowFactor = Math.max(
+          this.state.windowFactor,
+          THREE.MathUtils.clamp(storm * 0.65 + rain * 0.35, 0, 1),
+        );
+        this.state.lighthouseFactor = Math.max(
+          this.state.lighthouseFactor,
+          THREE.MathUtils.clamp(storm * 0.68 + rain * 0.36, 0, 1),
+        );
+      }
+
+      if (flash > 0.005) {
+        this.hemiLight.intensity += flash * 1.45;
+        this.hemiLight.color.lerp(
+          this.lightningHemiScratch,
+          THREE.MathUtils.clamp(flash * 0.72, 0, 1),
+        );
+
+        const skyFlash = THREE.MathUtils.clamp(flash * 0.5, 0, 0.65);
+        this.skyZenithUniform.value.lerp(this.lightningSkyScratch, skyFlash * 0.85);
+        this.skyUpperUniform.value.lerp(this.lightningSkyScratch, skyFlash * 0.95);
+        this.skyMidUniform.value.lerp(this.lightningSkyScratch, skyFlash);
+        this.skyHorizonUniform.value.lerp(this.lightningSkyScratch, skyFlash * 0.85);
+        this.skyNadirUniform.value.lerp(this.lightningSkyScratch, skyFlash * 0.65);
+        this.state.fogColor.lerp(this.lightningSkyScratch, skyFlash * 0.7);
+      }
+    }
+
+    this.state.skyZenithColor.copy(this.skyZenithUniform.value);
+    this.state.skyHorizonColor.copy(this.skyHorizonUniform.value);
+
+    if (this.fogRef) {
+      this.fogRef.color.copy(this.state.fogColor);
+      this.fogRef.density = this.state.fogDensity;
+    }
+    if (this.bgColorRef) {
+      this.bgColorRef.copy(this.state.fogColor);
+    }
+    if (this.sceneRef && this.sceneRef.background instanceof THREE.Color) {
+      this.sceneRef.background.copy(this.state.fogColor);
+    }
 
     // Semantic phase label & starry-night flag
     if (tNorm >= 0.10 && tNorm < 0.40) {

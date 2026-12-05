@@ -137,6 +137,39 @@ body,
   background: linear-gradient(90deg, #d94a3b, #ff8566);
 }
 
+.hud-bag-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-shelter-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(24, 34, 32, 0.72);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  border: 1px solid rgba(158, 240, 200, 0.45);
+  box-shadow: 0 6px 18px rgba(8, 6, 12, 0.28);
+  color: #cffae4;
+  font-size: clamp(10px, 2.3vw, 11px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate3d(-4px, 0, 0) scale(0.95);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.hud-shelter-tag.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
 .hud-bag-btn {
   appearance: none;
   display: inline-flex;
@@ -516,6 +549,22 @@ body,
 
 .hud-fx-btn.is-ultra {
   color: rgba(242, 246, 252, 0.94);
+}
+
+.hud-weather-btn.is-overcast {
+  color: #cdd8e6;
+}
+
+.hud-weather-btn.is-rain {
+  color: #8fd4ff;
+}
+
+.hud-weather-btn.is-storm {
+  color: #b7c4ff;
+}
+
+.hud-weather-btn.is-auto {
+  color: #ffe39c;
 }
 
 /* Multi-Touch Controls Layer */
@@ -1173,6 +1222,23 @@ body,
   color: #ffd592;
 }
 
+/* Medium landscape / unfolded Fold 5 widths: keep 4-button top-right pill clear of center compass */
+@media (min-width: 860px) and (max-width: 1120px) {
+  .hud-quick-controls {
+    padding: 3px;
+    gap: 1px;
+  }
+
+  .hud-pill-btn {
+    font-size: 10px;
+    padding: 5px 7px;
+  }
+
+  .hud-compass {
+    width: clamp(196px, 26vw, 272px);
+  }
+}
+
 /* Portrait mobile phones & narrow displays: place compass cleanly beneath top-left survival stack */
 @media (max-width: 859px) {
   .hud-survival-panel {
@@ -1221,11 +1287,11 @@ body,
   }
 
   .hud-compass {
-    top: calc(max(12px, env(safe-area-inset-top)) + 124px);
+    top: calc(max(12px, env(safe-area-inset-top)) + 134px);
   }
 
   .hud-zone-banner {
-    top: calc(max(12px, env(safe-area-inset-top)) + 176px);
+    top: calc(max(12px, env(safe-area-inset-top)) + 186px);
   }
 }
 
@@ -1258,9 +1324,18 @@ body,
     border-radius: 8px;
   }
 
+  .hud-bag-row {
+    gap: 4px;
+  }
+
   .hud-bag-btn {
     font-size: 9.5px;
     padding: 4px 9px;
+  }
+
+  .hud-shelter-tag {
+    font-size: 9px;
+    padding: 4px 8px;
   }
 
   .hud-quick-controls {
@@ -1273,11 +1348,16 @@ body,
   }
 
   .hud-compass {
-    top: calc(max(12px, env(safe-area-inset-top)) + 108px);
+    top: calc(max(12px, env(safe-area-inset-top)) + 116px);
     width: calc(100vw - 24px);
     height: 40px;
     padding: 0 9px;
     border-radius: 12px;
+  }
+
+  .hud-zone-banner {
+    top: calc(max(12px, env(safe-area-inset-top)) + 164px);
+    padding: 6px 14px;
   }
 
   .hud-compass-row-cardinals {
@@ -1309,11 +1389,6 @@ body,
 
   .hud-compass-poi-dist {
     font-size: 8px;
-  }
-
-  .hud-zone-banner {
-    top: calc(max(12px, env(safe-area-inset-top)) + 156px);
-    padding: 6px 14px;
   }
 
   .hud-controls-hint {

@@ -93,6 +93,7 @@ const flushSaveNow = (): void => {
   survivalState.playerYaw = player.getYaw();
   survivalState.torchOn = player.isTorchEnabled();
   survivalState.timePreset = islandWorld.getTimePreset();
+  survivalState.weatherMode = islandWorld.getWeatherMode();
   const atm = islandWorld.getAtmosphereState();
   if (atm) {
     survivalState.timeOfDay = atm.timeOfDay;
@@ -114,6 +115,7 @@ const survivalModal = new SurvivalModalOverlay(hudRoot, {
   onResetProgress: () => {
     survivalState.resetProgress();
     islandWorld.setTimePreset('sunset', true);
+    islandWorld.setWeatherMode('clear', true);
     wasStarryNight = false;
     player.setTorchEnabled(false);
     syncTorchUi(false);
@@ -133,6 +135,8 @@ const survivalModal = new SurvivalModalOverlay(hudRoot, {
     scavengeSystem.syncCollectedIds(survivalState.collectedIds);
     hud?.setDiscoveredZones(survivalState.discoveredZones);
     hud?.setTimePreset('sunset');
+    hud?.setWeatherMode('clear');
+    hud?.setSheltered(false);
     hud?.setZone(getZoneName(player.position.x, player.position.z));
     syncBagHud();
     syncHudSurvivalBars(true);
@@ -173,6 +177,11 @@ hud = new HudOverlay(hudRoot, {
       nextPreset,
       islandWorld.getAtmosphereState()?.timeOfDay,
     );
+  },
+  onCycleWeather: () => {
+    const nextWeather = islandWorld.cycleWeatherMode();
+    hud?.setWeatherMode(nextWeather);
+    survivalState.setWeatherMode(nextWeather);
   },
   onToggleFx: () => {
     if (!engine) {
@@ -217,6 +226,7 @@ const gameWorld: WorldScene = {
       true,
       survivalState.timeOfDay,
     );
+    islandWorld.setWeatherMode(survivalState.weatherMode, true);
 
     player.attachToScene(scene);
 
@@ -253,6 +263,7 @@ const gameWorld: WorldScene = {
     );
 
     hud?.setTimePreset(islandWorld.getTimePreset());
+    hud?.setWeatherMode(islandWorld.getWeatherMode());
     hud?.setZone(getZoneName(player.position.x, player.position.z));
   },
 
@@ -377,12 +388,22 @@ const gameWorld: WorldScene = {
 
     syncHudSurvivalBars(false);
 
+    const weatherState = islandWorld.getWeatherState();
+    const isSheltered = weatherState !== null && weatherState.isSheltered;
+    hud?.setSheltered(weatherState !== null && weatherState.isRaining && isSheltered);
+
+    const thunderIntensity = islandWorld.consumeThunderEvent();
+    if (thunderIntensity !== null) {
+      soundSystem.playThunderRumble(thunderIntensity, isSheltered);
+    }
+
     soundSystem.update(
       deltaSeconds,
       elapsedSeconds,
       player.position,
       atmAfter ? atmAfter.nightFactor : nightFactor,
       player.consumeFootstep(),
+      weatherState ?? undefined,
     );
   },
 

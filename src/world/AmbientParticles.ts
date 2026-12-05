@@ -134,6 +134,7 @@ export class AmbientParticles {
     this.mesh = new THREE.Points(this.geometry, this.material);
     this.mesh.name = 'AmbientMotesAndFireflies';
     this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 9;
   }
 
   public setPixelRatio(pixelRatio: number): void {

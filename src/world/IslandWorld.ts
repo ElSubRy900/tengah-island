@@ -23,6 +23,12 @@ import {
 } from './Terrain';
 import { TOWN_EXCLUSION_BOXES, TownProps } from './TownProps';
 import { TropicalFlora } from './TropicalFlora';
+import {
+  type WeatherMode,
+  type WeatherState,
+  WeatherSystem,
+} from './WeatherSystem';
+import { WildlifeSystem } from './WildlifeSystem';
 import { ZoneLandmarks } from './ZoneLandmarks';
 
 interface SeabirdRig {
@@ -78,6 +84,8 @@ export class IslandWorld {
   private foliage: FoliageSystem | null = null;
   private tropicalFlora: TropicalFlora | null = null;
   private particles: AmbientParticles | null = null;
+  private weather: WeatherSystem | null = null;
+  private wildlife: WildlifeSystem | null = null;
 
   private beaconPivot: THREE.Group | null = null;
   private beaconLight: THREE.PointLight | null = null;
@@ -135,6 +143,25 @@ export class IslandWorld {
     this.particles = new AmbientParticles();
     this.rootGroup.add(this.particles.mesh);
 
+    this.weather = new WeatherSystem();
+    this.weather.registerShelters(this.townProps.roofShelters);
+    this.weather.registerShelters(this.landmarks.roofShelters);
+    this.weather.registerWetSurfaces(this.townProps.wetSurfaces);
+    this.weather.registerWetSurfaces(this.landmarks.wetSurfaces);
+    this.weather.registerWetSurfaces([
+      {
+        material: terrainBuild.material,
+        dryRoughness: 1.0,
+        wetRoughness: 0.58,
+        dryColorHex: 0xffffff,
+        wetColorHex: 0xd8dcd8,
+      },
+    ]);
+    this.rootGroup.add(this.weather.group);
+
+    this.wildlife = new WildlifeSystem();
+    this.rootGroup.add(this.wildlife.group);
+
     this.buildLighthouse(this.rootGroup, this.textures);
     this.buildShorelineBoulders(this.rootGroup, this.textures);
     this.buildSeabirds(this.rootGroup);
@@ -157,10 +184,20 @@ export class IslandWorld {
     }
     this.atmosphere.setPreset(preset, instant, timeOfDay);
     if (instant) {
+      const wState = this.weather ? this.weather.state : undefined;
+      if (wState) {
+        this.atmosphere.update(0, 0, undefined, wState);
+      }
       const atm = this.atmosphere.state;
       this.ocean?.applyAtmosphere(atm);
-      this.townProps?.updateNightLighting(atm.lampFactor, atm.windowFactor, 0);
+      this.townProps?.updateNightLighting(
+        atm.lampFactor,
+        atm.windowFactor,
+        0,
+        wState ? wState.wetness : 0,
+      );
       this.landmarks?.update(0, atm);
+      this.weather?.syncRainTint(atm);
     }
   }
 
@@ -172,6 +209,46 @@ export class IslandWorld {
     return this.atmosphere ? this.atmosphere.state : null;
   }
 
+  public cycleWeatherMode(): WeatherMode {
+    if (!this.weather) {
+      return 'clear';
+    }
+    return this.weather.cycleMode();
+  }
+
+  public setWeatherMode(mode: WeatherMode, instant = false): void {
+    if (!this.weather) {
+      return;
+    }
+    this.weather.setMode(mode, instant);
+    if (instant && this.atmosphere) {
+      const wState = this.weather.state;
+      this.atmosphere.update(0, 0, undefined, wState);
+      const atm = this.atmosphere.state;
+      this.ocean?.applyAtmosphere(atm);
+      this.townProps?.updateNightLighting(
+        atm.lampFactor,
+        atm.windowFactor,
+        0,
+        wState.wetness,
+      );
+      this.landmarks?.update(0, atm);
+      this.weather.syncRainTint(atm);
+    }
+  }
+
+  public getWeatherMode(): WeatherMode {
+    return this.weather ? this.weather.getMode() : 'clear';
+  }
+
+  public getWeatherState(): WeatherState | null {
+    return this.weather ? this.weather.state : null;
+  }
+
+  public consumeThunderEvent(): number | null {
+    return this.weather ? this.weather.consumeThunderEvent() : null;
+  }
+
   public setPixelRatio(pixelRatio: number): void {
     this.particles?.setPixelRatio(pixelRatio);
   }
@@ -181,14 +258,37 @@ export class IslandWorld {
     elapsedSeconds: number,
     focusPos?: THREE.Vector3,
   ): void {
+    this.weather?.update(deltaSeconds, elapsedSeconds, focusPos);
+    const weatherState = this.weather ? this.weather.state : null;
+    const wetness = weatherState ? weatherState.wetness : 0;
+    const rainIntensity = weatherState ? weatherState.rainIntensity : 0;
+
     if (this.atmosphere) {
-      this.atmosphere.update(deltaSeconds, elapsedSeconds, focusPos);
+      this.atmosphere.update(
+        deltaSeconds,
+        elapsedSeconds,
+        focusPos,
+        weatherState ?? undefined,
+      );
       const atm = this.atmosphere.state;
 
       this.ocean?.applyAtmosphere(atm);
-      this.townProps?.updateNightLighting(atm.lampFactor, atm.windowFactor, elapsedSeconds);
+      this.townProps?.updateNightLighting(
+        atm.lampFactor,
+        atm.windowFactor,
+        elapsedSeconds,
+        wetness,
+      );
       this.landmarks?.update(elapsedSeconds, atm);
-      this.particles?.update(elapsedSeconds, focusPos, atm.nightFactor);
+      this.weather?.syncRainTint(atm);
+
+      if (this.particles) {
+        const showParticles = rainIntensity < 0.25;
+        this.particles.mesh.visible = showParticles;
+        if (showParticles) {
+          this.particles.update(elapsedSeconds, focusPos, atm.nightFactor);
+        }
+      }
 
       const beaconPulse = 0.88 + 0.12 * Math.sin(elapsedSeconds * 2.4);
       const lhFactor = atm.lighthouseFactor;
@@ -211,6 +311,7 @@ export class IslandWorld {
     this.foliage?.update(elapsedSeconds);
     this.tropicalFlora?.update(elapsedSeconds, focusPos);
     this.townProps?.updateDetailCulling(focusPos);
+    this.wildlife?.update(deltaSeconds, elapsedSeconds, focusPos, rainIntensity);
 
     if (this.beaconPivot) {
       this.beaconPivot.rotation.y += deltaSeconds * 0.85;
@@ -235,6 +336,12 @@ export class IslandWorld {
   public dispose(): void {
     this.atmosphere?.dispose();
     this.atmosphere = null;
+
+    this.weather?.dispose();
+    this.weather = null;
+
+    this.wildlife?.dispose();
+    this.wildlife = null;
 
     this.ocean?.dispose();
     this.ocean = null;
@@ -478,12 +585,14 @@ export class IslandWorld {
     const beamForward = new THREE.Mesh(beamGeo, this.beaconBeamMaterial);
     beamForward.position.z = 0.55;
     beamForward.rotation.x = 0.07;
+    beamForward.renderOrder = 11;
     this.beaconPivot.add(beamForward);
 
     const beamBackward = new THREE.Mesh(beamGeo, this.beaconBeamMaterial);
     beamBackward.rotation.y = Math.PI;
     beamBackward.position.z = -0.55;
     beamBackward.rotation.x = -0.07;
+    beamBackward.renderOrder = 11;
     this.beaconPivot.add(beamBackward);
 
     lighthouse.add(this.beaconPivot);
@@ -660,11 +769,11 @@ function createTerrainWithTracker(
   textures: ProceduralTextureLibrary,
   geometries: THREE.BufferGeometry[],
   materials: THREE.Material[],
-): { group: THREE.Group } {
+): { group: THREE.Group; material: THREE.MeshStandardMaterial } {
   const build = createIslandTerrainMesh(textures);
   for (let i = 0; i < build.geometries.length; i += 1) {
     geometries.push(build.geometries[i]);
   }
   materials.push(build.material);
-  return { group: build.group };
+  return { group: build.group, material: build.material };
 }
