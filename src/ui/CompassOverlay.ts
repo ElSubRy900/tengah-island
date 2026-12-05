@@ -77,6 +77,11 @@ export class CompassOverlay {
   private readonly acceptedPxScratch: number[] = [];
 
   private trackHalfWidth = 150;
+  private lastCompassUpdateSec = -1;
+  private lastDistUpdateSec = -1;
+  private lastYawApplied = Number.NaN;
+  private lastXApplied = Number.NaN;
+  private lastZApplied = Number.NaN;
 
   constructor(root: HTMLElement) {
     this.container = document.createElement('aside');
@@ -184,7 +189,37 @@ export class CompassOverlay {
     this.resizeObserver.observe(this.trackElement);
   }
 
-  public update(cameraYaw: number, playerX: number, playerZ: number): void {
+  public update(
+    cameraYaw: number,
+    playerX: number,
+    playerZ: number,
+    elapsedSeconds?: number,
+  ): void {
+    if (elapsedSeconds !== undefined) {
+      if (this.lastCompassUpdateSec >= 0 && elapsedSeconds - this.lastCompassUpdateSec < 0.05) {
+        return;
+      }
+      if (
+        !Number.isNaN(this.lastYawApplied) &&
+        Math.abs(cameraYaw - this.lastYawApplied) < 0.002 &&
+        Math.hypot(playerX - this.lastXApplied, playerZ - this.lastZApplied) < 0.15
+      ) {
+        return;
+      }
+      this.lastCompassUpdateSec = elapsedSeconds;
+      this.lastYawApplied = cameraYaw;
+      this.lastXApplied = playerX;
+      this.lastZApplied = playerZ;
+    }
+
+    const updateDistText =
+      elapsedSeconds === undefined ||
+      this.lastDistUpdateSec < 0 ||
+      elapsedSeconds - this.lastDistUpdateSec >= 0.1;
+    if (updateDistText && elapsedSeconds !== undefined) {
+      this.lastDistUpdateSec = elapsedSeconds;
+    }
+
     // Camera forward = (-sin(cameraYaw), -cos(cameraYaw)), so North (-Z) is cameraYaw = 0, East (+X) is -PI/2
     const cameraBearing = -cameraYaw;
     const halfW = this.trackHalfWidth;
@@ -208,7 +243,7 @@ export class CompassOverlay {
         m.visible = true;
       }
 
-      const px = Math.round(norm * halfW * 10) * 0.1;
+      const px = Math.round(norm * halfW * 2) * 0.5;
       if (px !== m.lastX) {
         m.lastX = px;
         m.el.style.transform = `translate3d(calc(-50% + ${px.toFixed(1)}px), 0, 0)`;
@@ -241,7 +276,7 @@ export class CompassOverlay {
         t.visible = true;
       }
 
-      const px = Math.round(norm * halfW * 10) * 0.1;
+      const px = Math.round(norm * halfW * 2) * 0.5;
       if (px !== t.lastX) {
         t.lastX = px;
         t.el.style.transform = `translate3d(calc(-50% + ${px.toFixed(1)}px), 0, 0)`;
@@ -279,7 +314,7 @@ export class CompassOverlay {
       }
 
       p.currentDist = dist;
-      p.currentPx = Math.round(norm * halfW * 10) * 0.1;
+      p.currentPx = Math.round(norm * halfW * 2) * 0.5;
       p.currentAbsNorm = absNorm;
       this.visiblePoiScratch.push(p);
     }
@@ -332,10 +367,12 @@ export class CompassOverlay {
         p.el.style.transform = `translate3d(calc(-50% + ${p.currentPx.toFixed(1)}px), 0, 0)`;
       }
 
-      const distRounded = Math.round(p.currentDist);
-      if (distRounded !== p.lastDistRounded) {
-        p.lastDistRounded = distRounded;
-        p.distEl.textContent = `${distRounded}m`;
+      if (updateDistText) {
+        const distRounded = Math.round(p.currentDist);
+        if (distRounded !== p.lastDistRounded) {
+          p.lastDistRounded = distRounded;
+          p.distEl.textContent = `${distRounded}m`;
+        }
       }
 
       const op =
@@ -356,6 +393,11 @@ export class CompassOverlay {
     this.pois.length = 0;
     this.visiblePoiScratch.length = 0;
     this.acceptedPxScratch.length = 0;
+    this.lastCompassUpdateSec = -1;
+    this.lastDistUpdateSec = -1;
+    this.lastYawApplied = Number.NaN;
+    this.lastXApplied = Number.NaN;
+    this.lastZApplied = Number.NaN;
   }
 
   private measureTrack(): void {

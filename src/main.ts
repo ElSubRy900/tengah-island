@@ -29,6 +29,7 @@ const inputManager = new InputManager(canvasMount, touchControls);
 
 let wasStarryNight = false;
 let lastTorchVisualState = false;
+let lastZoneCheckSeconds = -1;
 
 const syncTorchUi = (enabled: boolean): void => {
   if (enabled !== lastTorchVisualState) {
@@ -50,9 +51,8 @@ const hud = new HudOverlay(hudRoot, {
     if (!engine) {
       return;
     }
-    const nextBloom = !engine.isBloomEnabled();
-    engine.setBloomEnabled(nextBloom);
-    hud.setBloomEnabled(nextBloom);
+    const nextMode = engine.cycleFxMode();
+    hud.setFxMode(nextMode);
   },
 });
 
@@ -116,12 +116,12 @@ const gameWorld: WorldScene = {
     wasStarryNight = isStarryNight;
 
     syncTorchUi(player.isTorchEnabled());
-    compass.update(
-      thirdPersonCamera ? thirdPersonCamera.yaw : 0,
-      player.position.x,
-      player.position.z,
-    );
-    hud.setZone(getZoneName(player.position.x, player.position.z));
+    compass.update(camYaw, player.position.x, player.position.z, elapsedSeconds);
+
+    if (lastZoneCheckSeconds < 0 || elapsedSeconds - lastZoneCheckSeconds >= 0.1) {
+      lastZoneCheckSeconds = elapsedSeconds;
+      hud.setZone(getZoneName(player.position.x, player.position.z));
+    }
   },
 
   dispose(): void {
@@ -139,7 +139,7 @@ engine = new Engine({
   },
 });
 
-hud.setBloomEnabled(engine.isBloomEnabled());
+hud.setFxMode(engine.getFxMode());
 engine.start();
 
 if (import.meta.hot) {

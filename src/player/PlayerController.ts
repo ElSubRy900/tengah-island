@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AssetLoader } from '../core/AssetLoader';
 import type { InputState } from '../input/InputState';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import {
@@ -18,7 +19,7 @@ const GROUND_DECEL = 14.0;
 const AIR_ACCEL = 6.5;
 const GRAVITY = 22.0;
 const JUMP_VELOCITY = 8.2;
-const PLAYER_RADIUS = 0.38;
+const PLAYER_RADIUS = 0.42;
 const COYOTE_TIME = 0.12;
 const JUMP_BUFFER_TIME = 0.12;
 const STEP_SNAP_DOWN = 0.36;
@@ -29,10 +30,12 @@ export class PlayerController {
   public readonly position = new THREE.Vector3();
   public readonly velocity = new THREE.Vector3();
 
+  private readonly assetLoader = new AssetLoader();
   private yaw: number = PLAYER_SPAWN.yaw;
   private isGrounded = true;
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
+  private isDisposed = false;
 
   constructor() {
     this.mesh = new SurvivorMesh();
@@ -47,6 +50,7 @@ export class PlayerController {
   public attachToScene(scene: THREE.Scene): void {
     scene.add(this.mesh.root);
     this.torch.attachToScene(scene);
+    void this.loadExternalSurvivorIfConfigured();
   }
 
   public isTorchEnabled(): boolean {
@@ -184,6 +188,14 @@ export class PlayerController {
       animState = 'walk';
     }
 
+    // Compute camera-relative aim offsets for hand-held torch animation
+    const camLookYaw = Math.atan2(-sinCam, -cosCam);
+    let torchYawDiff = camLookYaw - this.yaw;
+    while (torchYawDiff > Math.PI) torchYawDiff -= Math.PI * 2;
+    while (torchYawDiff < -Math.PI) torchYawDiff += Math.PI * 2;
+    const clampedTorchYaw = THREE.MathUtils.clamp(torchYawDiff, -0.88, 0.88);
+    const torchAimPitch = THREE.MathUtils.clamp(-cameraPitch * 0.55 - 0.04, -0.45, 0.32);
+
     const justLanded = !wasGrounded && this.isGrounded && prevVelY < -2.4;
     this.mesh.updateAnimation(
       dt,
@@ -192,13 +204,35 @@ export class PlayerController {
       horizSpeed,
       this.velocity.y,
       justLanded,
+      this.torch.isEnabled,
+      clampedTorchYaw,
+      torchAimPitch,
     );
 
     this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor);
   }
 
   public dispose(): void {
+    this.isDisposed = true;
+    this.assetLoader.dispose();
     this.torch.dispose();
     this.mesh.dispose();
+  }
+
+  private async loadExternalSurvivorIfConfigured(): Promise<void> {
+    const result = await this.assetLoader.loadManifestSurvivor();
+    if (!result) {
+      return;
+    }
+    if (this.isDisposed) {
+      result.asset.dispose();
+      return;
+    }
+
+    this.mesh.attachGlbModel(result.asset, {
+      scale: result.manifest.survivorScale,
+      yOffset: result.manifest.survivorYOffset,
+      yawOffset: result.manifest.survivorYawOffset,
+    });
   }
 }

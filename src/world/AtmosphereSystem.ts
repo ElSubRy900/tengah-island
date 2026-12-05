@@ -59,7 +59,7 @@ interface AtmosphereKeyframe {
   moonVisibility: number;
 }
 
-const SHADOW_HALF_EXTENT = 47.5;
+const SHADOW_HALF_EXTENT = 34.0;
 const SHADOW_MAP_RES = 1024;
 const AUTO_DAY_DURATION_SECONDS = 120;
 
@@ -418,11 +418,11 @@ export class AtmosphereSystem {
     this.keyLight.shadow.camera.right = SHADOW_HALF_EXTENT;
     this.keyLight.shadow.camera.top = SHADOW_HALF_EXTENT;
     this.keyLight.shadow.camera.bottom = -SHADOW_HALF_EXTENT;
-    this.keyLight.shadow.camera.near = 10;
-    this.keyLight.shadow.camera.far = 260;
-    this.keyLight.shadow.bias = -0.0005;
-    this.keyLight.shadow.normalBias = 0.04;
-    this.keyLight.shadow.radius = 2.0;
+    this.keyLight.shadow.camera.near = 24;
+    this.keyLight.shadow.camera.far = 220;
+    this.keyLight.shadow.bias = -0.00045;
+    this.keyLight.shadow.normalBias = 0.035;
+    this.keyLight.shadow.radius = 1.75;
 
     // Single Hemisphere ambient fill
     this.hemiLight = new THREE.HemisphereLight(0xffd2a0, 0x6e5544, 1.48);

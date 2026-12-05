@@ -320,17 +320,17 @@ export const STREAM_SAMPLES: readonly StreamSample[] = (() => {
     const nx = -tangent.z;
     const nz = tangent.x;
 
-    // Smooth hydraulic profile: 4.5m highland spring -> 1.48m under bridge -> 0.04m estuary
+    // Smooth hydraulic profile: 5.2m highland spring -> 1.92m under bridge (2.85m deck) -> 0.02m estuary
     let waterY: number;
     if (t <= 0.43) {
       const k = smoothstep(0.0, 0.43, t);
-      waterY = THREE.MathUtils.lerp(4.45, 1.48, k);
+      waterY = THREE.MathUtils.lerp(5.2, 1.92, k);
     } else if (t <= 0.86) {
       const k = smoothstep(0.43, 0.86, t);
-      waterY = THREE.MathUtils.lerp(1.48, 0.06, k);
+      waterY = THREE.MathUtils.lerp(1.92, 0.28, k);
     } else {
       const k = smoothstep(0.86, 1.0, t);
-      waterY = THREE.MathUtils.lerp(0.06, 0.01, k);
+      waterY = THREE.MathUtils.lerp(0.28, 0.02, k);
     }
 
     samples.push({ x: p.x, z: p.z, nx, nz, t, waterY });
@@ -339,10 +339,10 @@ export const STREAM_SAMPLES: readonly StreamSample[] = (() => {
 })();
 
 const STREAM_BOUNDS = {
-  minX: 84,
-  maxX: 186,
-  minZ: -124,
-  maxZ: 142,
+  minX: 76,
+  maxX: 194,
+  minZ: -138,
+  maxZ: 154,
 } as const;
 
 export function sampleStreamChannel(x: number, z: number): StreamQueryResult | null {
@@ -558,30 +558,30 @@ export function getTerrainHeight(x: number, z: number): number {
     height = THREE.MathUtils.lerp(height, TOWN_ELEVATION, townMask);
   }
 
-  // 5. Carved Rainforest Freshwater Stream Riverbed & Banks
+  // 5. Gentle Rainforest Valley Meadow & Wide Shallow Brook (~0.32m wading depth)
   const streamSample = sampleStreamChannel(x, z);
-  if (streamSample !== null && streamSample.dist < 13.5) {
-    const bankT =
-      smoothstep(13.5, 5.5, streamSample.dist) *
-      smoothstep(3.0, 5.2, streamSample.dist) *
-      (1 - smoothstep(0.76, 0.92, streamSample.t));
-    if (bankT > 0) {
-      const bankFloor = streamSample.waterY + 0.65;
-      if (height < bankFloor) {
-        height = THREE.MathUtils.lerp(height, bankFloor, bankT);
-      }
+  if (streamSample !== null && streamSample.dist < 26.0) {
+    const estuaryFade = 1 - smoothstep(0.80, 0.96, streamSample.t);
+    const valleyMask = (1 - smoothstep(5.2, 26.0, streamSample.dist)) * estuaryFade;
+    if (valleyMask > 0) {
+      const meadowY =
+        streamSample.waterY +
+        0.45 +
+        smoothstep(5.2, 22.0, streamSample.dist) * 1.15;
+      height = THREE.MathUtils.lerp(height, meadowY, valleyMask * 0.88);
     }
 
-    const bedMask = 1 - smoothstep(2.8, 10.6, streamSample.dist);
+    const bedMask = 1 - smoothstep(4.2, 9.6, streamSample.dist);
     if (bedMask > 0) {
-      const targetBedY =
-        streamSample.dist < 3.4
-          ? streamSample.waterY - 0.65
-          : THREE.MathUtils.lerp(
-              streamSample.waterY - 0.65,
-              streamSample.waterY + 0.35,
-              smoothstep(3.4, 7.6, streamSample.dist),
-            );
+      let relY: number;
+      if (streamSample.dist <= 2.4) {
+        relY = -0.32;
+      } else if (streamSample.dist <= 5.6) {
+        relY = THREE.MathUtils.lerp(-0.32, 0.24, smoothstep(2.4, 5.6, streamSample.dist));
+      } else {
+        relY = THREE.MathUtils.lerp(0.24, 0.48, smoothstep(5.6, 9.2, streamSample.dist));
+      }
+      const targetBedY = Math.max(streamSample.waterY + relY, -0.34);
       height = THREE.MathUtils.lerp(height, targetBedY, bedMask);
     }
   }
@@ -709,34 +709,68 @@ export function getZoneName(x: number, z: number): ZoneName {
 }
 
 export interface IslandTerrainBuild {
-  mesh: THREE.Mesh;
-  geometry: THREE.BufferGeometry;
+  group: THREE.Group;
+  chunks: THREE.Mesh[];
+  geometries: THREE.BufferGeometry[];
   material: THREE.MeshStandardMaterial;
 }
 
 export function createIslandTerrainMesh(
   textures: ProceduralTextureLibrary,
 ): IslandTerrainBuild {
-  const segments = 240;
-  const geometry = new THREE.PlaneGeometry(
-    ISLAND_WORLD_SIZE,
-    ISLAND_WORLD_SIZE,
-    segments,
-    segments,
-  );
-  geometry.rotateX(-Math.PI / 2);
+  const gridChunks = 6;
+  const totalSegments = 240;
+  const chunkSegments = totalSegments / gridChunks; // 40 quads per chunk side
+  const vertsPerSide = totalSegments + 1; // 241
+  const chunkVerts = chunkSegments + 1; // 41
+  const halfWorld = ISLAND_WORLD_SIZE * 0.5;
+  const cellSize = ISLAND_WORLD_SIZE / totalSegments;
+  const totalVerts = vertsPerSide * vertsPerSide;
 
-  const posAttr = geometry.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < posAttr.count; i += 1) {
-    const x = posAttr.getX(i);
-    const z = posAttr.getZ(i);
-    posAttr.setY(i, getTerrainHeight(x, z));
+  // 1. Precompute global grid heights so chunk boundaries are bitwise-identical
+  const heights = new Float32Array(totalVerts);
+  for (let row = 0; row < vertsPerSide; row += 1) {
+    const z = -halfWorld + row * cellSize;
+    const rowOffset = row * vertsPerSide;
+    for (let col = 0; col < vertsPerSide; col += 1) {
+      const x = -halfWorld + col * cellSize;
+      heights[rowOffset + col] = getTerrainHeight(x, z);
+    }
   }
-  geometry.computeVertexNormals();
 
-  const normAttr = geometry.attributes.normal as THREE.BufferAttribute;
-  const colors = new Float32Array(posAttr.count * 3);
-  const sandWeights = new Float32Array(posAttr.count);
+  // 2. Precompute continuous shared central-difference normals across global grid
+  const normals = new Float32Array(totalVerts * 3);
+  for (let row = 0; row < vertsPerSide; row += 1) {
+    const rowU = row > 0 ? row - 1 : 0;
+    const rowD = row < totalSegments ? row + 1 : totalSegments;
+    const dz = (rowD - rowU) * cellSize;
+    const rowOffset = row * vertsPerSide;
+
+    for (let col = 0; col < vertsPerSide; col += 1) {
+      const colL = col > 0 ? col - 1 : 0;
+      const colR = col < totalSegments ? col + 1 : totalSegments;
+      const dx = (colR - colL) * cellSize;
+
+      const hL = heights[rowOffset + colL];
+      const hR = heights[rowOffset + colR];
+      const hU = heights[rowU * vertsPerSide + col];
+      const hD = heights[rowD * vertsPerSide + col];
+
+      const nx = -(hR - hL) / dx;
+      const ny = 1.0;
+      const nz = -(hD - hU) / dz;
+      const invLen = 1 / (Math.hypot(nx, ny, nz) || 1);
+
+      const nIdx = (rowOffset + col) * 3;
+      normals[nIdx] = nx * invLen;
+      normals[nIdx + 1] = ny * invLen;
+      normals[nIdx + 2] = nz * invLen;
+    }
+  }
+
+  // 3. Precompute global vertex colors & sand weights
+  const colors = new Float32Array(totalVerts * 3);
+  const sandWeights = new Float32Array(totalVerts);
 
   const submergedSand = new THREE.Color(0x7c6c52);
   const wetSand = new THREE.Color(0xc4a878);
@@ -745,96 +779,97 @@ export function createIslandTerrainMesh(
   const lushHillGrass = new THREE.Color(0x4b6e3b);
   const rainforestEmerald = new THREE.Color(0x3a6434);
   const cliffRock = new THREE.Color(0x7d746a);
-  const riverBedStone = new THREE.Color(0x555b52);
+  const riverBedStone = new THREE.Color(0x7c7d6d);
   const packedDirt = new THREE.Color(0xa3825c);
   const townVergeGrass = new THREE.Color(0x728a4c);
   const tempColor = new THREE.Color();
 
-  for (let i = 0; i < posAttr.count; i += 1) {
-    const x = posAttr.getX(i);
-    const y = posAttr.getY(i);
-    const z = posAttr.getZ(i);
-    const ny = normAttr.getY(i);
+  for (let row = 0; row < vertsPerSide; row += 1) {
+    const z = -halfWorld + row * cellSize;
+    const rowOffset = row * vertsPerSide;
 
-    let sandWeight = 1 - smoothstep(0.82, 1.55, y);
+    for (let col = 0; col < vertsPerSide; col += 1) {
+      const i = rowOffset + col;
+      const x = -halfWorld + col * cellSize;
+      const y = heights[i];
+      const ny = normals[i * 3 + 1];
 
-    if (y < -0.15) {
-      const t = smoothstep(-2.4, -0.15, y);
-      tempColor.copy(submergedSand).lerp(wetSand, t);
-    } else if (y < 0.38) {
-      const t = smoothstep(-0.15, 0.38, y);
-      tempColor.copy(wetSand).lerp(dryBeachSand, t);
-    } else if (y < 1.55) {
-      const t = smoothstep(0.95, 1.55, y);
-      tempColor.copy(dryBeachSand).lerp(coastalGrass, t);
-    } else {
-      const t = smoothstep(2.4, 14.0, y);
-      tempColor.copy(coastalGrass).lerp(lushHillGrass, t);
+      let sandWeight = 1 - smoothstep(0.82, 1.55, y);
+
+      if (y < -0.15) {
+        const t = smoothstep(-2.4, -0.15, y);
+        tempColor.copy(submergedSand).lerp(wetSand, t);
+      } else if (y < 0.38) {
+        const t = smoothstep(-0.15, 0.38, y);
+        tempColor.copy(wetSand).lerp(dryBeachSand, t);
+      } else if (y < 1.55) {
+        const t = smoothstep(0.95, 1.55, y);
+        tempColor.copy(dryBeachSand).lerp(coastalGrass, t);
+      } else {
+        const t = smoothstep(2.4, 14.0, y);
+        tempColor.copy(coastalGrass).lerp(lushHillGrass, t);
+      }
+
+      // Lush emerald ground tint in eastern Rainforest Valley
+      if (x > 78 && y > 1.2) {
+        const rfBlend = smoothstep(78, 114, x) * 0.55;
+        tempColor.lerp(rainforestEmerald, rfBlend);
+      }
+
+      // Warm verge grass beside Town Crossroads & Plaza
+      const townVerge = getTownFlatMask(x, z);
+      if (townVerge > 0.05 && y > 1.4) {
+        tempColor.lerp(townVergeGrass, townVerge * 0.42);
+      }
+
+      // Steep rocky cliffs
+      if (ny < 0.87 && y > 0.9) {
+        const rockT = smoothstep(0.87, 0.64, ny);
+        tempColor.lerp(cliffRock, rockT * 0.88);
+        sandWeight *= 1 - rockT * 0.88;
+      }
+
+      // Sunlit shallow pebble riverbed along brook channel
+      const streamSample = sampleStreamChannel(x, z);
+      if (streamSample !== null && streamSample.dist < 7.0) {
+        const bedColorT = 1 - smoothstep(3.2, 6.8, streamSample.dist);
+        tempColor.lerp(riverBedStone, bedColorT * 0.85);
+        sandWeight *= 1 - bedColorT * 0.7;
+      }
+
+      // Winding packed dirt trails connecting all zones
+      const pathT = getDirtPathFactor(x, z);
+      if (pathT > 0) {
+        tempColor.lerp(packedDirt, pathT * 0.86);
+        sandWeight *= 1 - pathT * 0.86;
+      }
+
+      const microTint =
+        1.0 +
+        0.035 * Math.sin(x * 0.31 + z * 0.27) +
+        0.02 * Math.cos(x * 0.73 - z * 0.67);
+
+      const cIdx = i * 3;
+      colors[cIdx] = THREE.MathUtils.clamp(tempColor.r * microTint, 0, 1);
+      colors[cIdx + 1] = THREE.MathUtils.clamp(tempColor.g * microTint, 0, 1);
+      colors[cIdx + 2] = THREE.MathUtils.clamp(tempColor.b * microTint, 0, 1);
+      sandWeights[i] = THREE.MathUtils.clamp(sandWeight, 0, 1);
     }
-
-    // Lush emerald ground tint in eastern Rainforest Valley
-    if (x > 78 && y > 1.2) {
-      const rfBlend = smoothstep(78, 114, x) * 0.55;
-      tempColor.lerp(rainforestEmerald, rfBlend);
-    }
-
-    // Warm verge grass beside Town Crossroads & Plaza
-    const townVerge = getTownFlatMask(x, z);
-    if (townVerge > 0.05 && y > 1.4) {
-      tempColor.lerp(townVergeGrass, townVerge * 0.42);
-    }
-
-    // Steep rocky cliffs
-    if (ny < 0.87 && y > 0.9) {
-      const rockT = smoothstep(0.87, 0.64, ny);
-      tempColor.lerp(cliffRock, rockT * 0.88);
-      sandWeight *= 1 - rockT * 0.88;
-    }
-
-    // Mossy stone riverbed along carved stream channel
-    const streamSample = sampleStreamChannel(x, z);
-    if (streamSample !== null && streamSample.dist < 6.4) {
-      const bedColorT = 1 - smoothstep(2.6, 6.2, streamSample.dist);
-      tempColor.lerp(riverBedStone, bedColorT * 0.85);
-      sandWeight *= 1 - bedColorT * 0.7;
-    }
-
-    // Winding packed dirt trails connecting all zones
-    const pathT = getDirtPathFactor(x, z);
-    if (pathT > 0) {
-      tempColor.lerp(packedDirt, pathT * 0.86);
-      sandWeight *= 1 - pathT * 0.86;
-    }
-
-    const microTint =
-      1.0 +
-      0.035 * Math.sin(x * 0.31 + z * 0.27) +
-      0.02 * Math.cos(x * 0.73 - z * 0.67);
-
-    colors[i * 3] = THREE.MathUtils.clamp(tempColor.r * microTint, 0, 1);
-    colors[i * 3 + 1] = THREE.MathUtils.clamp(tempColor.g * microTint, 0, 1);
-    colors[i * 3 + 2] = THREE.MathUtils.clamp(tempColor.b * microTint, 0, 1);
-    sandWeights[i] = THREE.MathUtils.clamp(sandWeight, 0, 1);
   }
 
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute('aSandWeight', new THREE.Float32BufferAttribute(sandWeights, 1));
-
+  // 4. Shared non-bump terrain PBR material (zero fragment derivatives for tile GPUs)
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: false,
     map: textures.terrainGrass.map,
-    bumpMap: textures.terrainGrass.bumpMap,
-    bumpScale: 0.14,
     roughnessMap: textures.terrainGrass.roughnessMap,
     roughness: 1.0,
     metalness: 0.02,
   });
 
-  material.customProgramCacheKey = (): string => 'tengah-terrain-pbr-v1';
+  material.customProgramCacheKey = (): string => 'tengah-terrain-pbr-v2';
   material.onBeforeCompile = (shader): void => {
     shader.uniforms.uSandMap = { value: textures.terrainSand.map };
-    shader.uniforms.uSandBumpMap = { value: textures.terrainSand.bumpMap };
     shader.uniforms.uSandRoughnessMap = { value: textures.terrainSand.roughnessMap };
 
     shader.vertexShader = shader.vertexShader
@@ -850,7 +885,6 @@ export function createIslandTerrainMesh(
         [
           '#include <map_pars_fragment>',
           'uniform sampler2D uSandMap;',
-          'uniform sampler2D uSandBumpMap;',
           'uniform sampler2D uSandRoughnessMap;',
           'varying float vSandWeight;',
         ].join('\n'),
@@ -875,43 +909,111 @@ export function createIslandTerrainMesh(
           '  roughnessFactor *= mix( texelGrassRoughness.g, texelSandRoughness.g, clamp( vSandWeight, 0.0, 1.0 ) );',
           '#endif',
         ].join('\n'),
-      )
-      .replace(
-        '#include <bumpmap_pars_fragment>',
-        [
-          '#ifdef USE_BUMPMAP',
-          '  uniform sampler2D bumpMap;',
-          '  uniform float bumpScale;',
-          '  vec2 dHdxy_fwd() {',
-          '    vec2 dSTdx = dFdx( vBumpMapUv );',
-          '    vec2 dSTdy = dFdy( vBumpMapUv );',
-          '    float sandMix = clamp( vSandWeight, 0.0, 1.0 );',
-          '    float Hll = bumpScale * mix( texture2D( bumpMap, vBumpMapUv ).x, texture2D( uSandBumpMap, vBumpMapUv ).x, sandMix );',
-          '    float dBx = bumpScale * mix( texture2D( bumpMap, vBumpMapUv + dSTdx ).x, texture2D( uSandBumpMap, vBumpMapUv + dSTdx ).x, sandMix ) - Hll;',
-          '    float dBy = bumpScale * mix( texture2D( bumpMap, vBumpMapUv + dSTdy ).x, texture2D( uSandBumpMap, vBumpMapUv + dSTdy ).x, sandMix ) - Hll;',
-          '    return vec2( dBx, dBy );',
-          '  }',
-          '  vec3 perturbNormalArb( vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection ) {',
-          '    vec3 vSigmaX = normalize( dFdx( surf_pos.xyz ) );',
-          '    vec3 vSigmaY = normalize( dFdy( surf_pos.xyz ) );',
-          '    vec3 vN = surf_norm;',
-          '    vec3 R1 = cross( vSigmaY, vN );',
-          '    vec3 R2 = cross( vN, vSigmaX );',
-          '    float fDet = dot( vSigmaX, R1 ) * faceDirection;',
-          '    vec3 vGrad = sign( fDet ) * ( dHdxy.x * R1 + dHdxy.y * R2 );',
-          '    return normalize( abs( fDet ) * surf_norm - vGrad );',
-          '  }',
-          '#endif',
-        ].join('\n'),
       );
   };
 
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = 'CoastalIslandTerrain';
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  // 5. Shared CCW upward index template for every 40x40 chunk
+  const templateIndices = new Uint16Array(chunkSegments * chunkSegments * 6);
+  let iPtr = 0;
+  for (let lr = 0; lr < chunkSegments; lr += 1) {
+    for (let lc = 0; lc < chunkSegments; lc += 1) {
+      const a = lr * chunkVerts + lc;
+      const b = a + 1;
+      const c = (lr + 1) * chunkVerts + lc;
+      const d = c + 1;
+      templateIndices[iPtr++] = a;
+      templateIndices[iPtr++] = c;
+      templateIndices[iPtr++] = b;
+      templateIndices[iPtr++] = b;
+      templateIndices[iPtr++] = c;
+      templateIndices[iPtr++] = d;
+    }
+  }
 
-  return { mesh, geometry, material };
+  // 6. Build 6x6 spatial terrain chunks (zero seam cracks, tight per-chunk culling)
+  const group = new THREE.Group();
+  group.name = 'CoastalIslandTerrainChunks';
+  const chunks: THREE.Mesh[] = [];
+  const geometries: THREE.BufferGeometry[] = [];
+  const chunkVertCount = chunkVerts * chunkVerts;
+
+  for (let cz = 0; cz < gridChunks; cz += 1) {
+    const startRow = cz * chunkSegments;
+    for (let cx = 0; cx < gridChunks; cx += 1) {
+      const startCol = cx * chunkSegments;
+
+      const cPos = new Float32Array(chunkVertCount * 3);
+      const cNorm = new Float32Array(chunkVertCount * 3);
+      const cUv = new Float32Array(chunkVertCount * 2);
+      const cCol = new Float32Array(chunkVertCount * 3);
+      const cSand = new Float32Array(chunkVertCount);
+
+      let chunkMaxY = -Infinity;
+      let vPtr = 0;
+
+      for (let lr = 0; lr < chunkVerts; lr += 1) {
+        const gRow = startRow + lr;
+        const z = -halfWorld + gRow * cellSize;
+        const uV = 1 - gRow / totalSegments;
+        const gRowOffset = gRow * vertsPerSide;
+
+        for (let lc = 0; lc < chunkVerts; lc += 1) {
+          const gCol = startCol + lc;
+          const gIdx = gRowOffset + gCol;
+          const gIdx3 = gIdx * 3;
+          const vPtr3 = vPtr * 3;
+          const vPtr2 = vPtr * 2;
+
+          const x = -halfWorld + gCol * cellSize;
+          const y = heights[gIdx];
+          if (y > chunkMaxY) {
+            chunkMaxY = y;
+          }
+
+          cPos[vPtr3] = x;
+          cPos[vPtr3 + 1] = y;
+          cPos[vPtr3 + 2] = z;
+
+          cNorm[vPtr3] = normals[gIdx3];
+          cNorm[vPtr3 + 1] = normals[gIdx3 + 1];
+          cNorm[vPtr3 + 2] = normals[gIdx3 + 2];
+
+          cUv[vPtr2] = gCol / totalSegments;
+          cUv[vPtr2 + 1] = uV;
+
+          cCol[vPtr3] = colors[gIdx3];
+          cCol[vPtr3 + 1] = colors[gIdx3 + 1];
+          cCol[vPtr3 + 2] = colors[gIdx3 + 2];
+
+          cSand[vPtr] = sandWeights[gIdx];
+          vPtr += 1;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(cPos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(cNorm, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(cUv, 2));
+      geo.setAttribute('color', new THREE.BufferAttribute(cCol, 3));
+      geo.setAttribute('aSandWeight', new THREE.Float32BufferAttribute(cSand, 1));
+      geo.setIndex(new THREE.Uint16BufferAttribute(new Uint16Array(templateIndices), 1));
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.name = `CoastalIslandTerrain_${cx}_${cz}`;
+      mesh.frustumCulled = true;
+      const aboveWater = chunkMaxY > 0.2;
+      mesh.castShadow = aboveWater;
+      mesh.receiveShadow = aboveWater;
+
+      geometries.push(geo);
+      chunks.push(mesh);
+      group.add(mesh);
+    }
+  }
+
+  return { group, chunks, geometries, material };
 }
 
 export function createTerrainHeightTexture(size = 256): THREE.DataTexture {

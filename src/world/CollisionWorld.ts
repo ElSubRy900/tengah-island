@@ -319,6 +319,25 @@ export class CollisionWorld {
     });
   }
 
+  public addBox3(
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    addCameraOccluder = false,
+  ): void {
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const width = Math.max(0.02, maxX - minX);
+    const depth = Math.max(0.02, maxZ - minZ);
+    this.addBox(cx, cz, width, depth, 0);
+    if (addCameraOccluder) {
+      this.addCameraBox(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+  }
+
   public addCameraBox(
     minX: number,
     minY: number,
@@ -646,12 +665,23 @@ export class CollisionWorld {
     target: THREE.Vector3,
     playerRadius: number,
   ): void {
-    target.x = THREE.MathUtils.clamp(target.x, -WORLD_WALK_LIMIT, WORLD_WALK_LIMIT);
-    target.z = THREE.MathUtils.clamp(target.z, -WORLD_WALK_LIMIT, WORLD_WALK_LIMIT);
+    const desiredX = THREE.MathUtils.clamp(target.x, -WORLD_WALK_LIMIT, WORLD_WALK_LIMIT);
+    const desiredZ = THREE.MathUtils.clamp(target.z, -WORLD_WALK_LIMIT, WORLD_WALK_LIMIT);
 
-    // Multi-iteration circle & OBB slide resolution
-    for (let iter = 0; iter < 3; iter += 1) {
-      this.resolveObstaclesPass(target, playerRadius);
+    // Continuous sub-stepped circle & OBB slide resolution (prevents sprinting tunneling)
+    const moveDist = Math.hypot(desiredX - prevX, desiredZ - prevZ);
+    const subSteps = Math.max(1, Math.min(8, Math.ceil(moveDist / 0.12)));
+    const stepX = (desiredX - prevX) / subSteps;
+    const stepZ = (desiredZ - prevZ) / subSteps;
+
+    target.x = prevX;
+    target.z = prevZ;
+    for (let s = 0; s < subSteps; s += 1) {
+      target.x += stepX;
+      target.z += stepZ;
+      for (let iter = 0; iter < 3; iter += 1) {
+        this.resolveObstaclesPass(target, playerRadius);
+      }
     }
 
     // Gentle shoreline wading depth clamp & pier/bridge boundary safety

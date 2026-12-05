@@ -505,7 +505,7 @@ export class FoliageSystem {
   }
 
   private buildInstancedBatch(
-    name: string,
+    baseName: string,
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
     items: readonly FoliageInstance[],
@@ -514,33 +514,67 @@ export class FoliageSystem {
       return;
     }
 
-    const mesh = new THREE.InstancedMesh(geometry, material, items.length);
-    mesh.name = name;
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
+    const buckets: Record<'NW' | 'NE' | 'SW' | 'SE', FoliageInstance[]> = {
+      NW: [],
+      NE: [],
+      SW: [],
+      SE: [],
+    };
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const quad =
+        item.z < 0
+          ? item.x < 0
+            ? 'NW'
+            : 'NE'
+          : item.x < 0
+            ? 'SW'
+            : 'SE';
+      buckets[quad].push(item);
+    }
 
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
+    const quadrantOrder: ReadonlyArray<'NW' | 'NE' | 'SW' | 'SE'> = ['NW', 'NE', 'SW', 'SE'];
 
-    for (let i = 0; i < items.length; i += 1) {
-      const item = items[i];
-      dummy.position.set(item.x, item.y, item.z);
-      dummy.rotation.set(item.tiltX, item.rotY, item.tiltZ);
-      dummy.scale.setScalar(item.scale);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
+    for (let q = 0; q < quadrantOrder.length; q += 1) {
+      const quadKey = quadrantOrder[q];
+      const qItems = buckets[quadKey];
+      if (qItems.length === 0) {
+        continue;
+      }
 
-      color.setHex(item.colorHex);
-      mesh.setColorAt(i, color);
+      const mesh = new THREE.InstancedMesh(geometry, material, qItems.length);
+      mesh.name = `${baseName}_${quadKey}`;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = true;
+
+      for (let i = 0; i < qItems.length; i += 1) {
+        const item = qItems[i];
+        dummy.position.set(item.x, item.y, item.z);
+        dummy.rotation.set(item.tiltX, item.rotY, item.tiltZ);
+        dummy.scale.setScalar(item.scale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+
+        color.setHex(item.colorHex);
+        mesh.setColorAt(i, color);
+      }
+
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) {
+        mesh.instanceColor.needsUpdate = true;
+      }
+      mesh.computeBoundingBox();
+      mesh.computeBoundingSphere();
+      if (mesh.boundingSphere) {
+        mesh.boundingSphere.radius += 0.35;
+      }
+
+      this.instancedMeshes.push(mesh);
+      this.group.add(mesh);
     }
-
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) {
-      mesh.instanceColor.needsUpdate = true;
-    }
-
-    this.instancedMeshes.push(mesh);
-    this.group.add(mesh);
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {

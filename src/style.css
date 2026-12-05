@@ -381,8 +381,12 @@ body,
   color: #ffd596;
 }
 
-.hud-fx-btn.is-fast {
-  color: rgba(242, 246, 252, 0.90);
+.hud-fx-btn.is-120hz {
+  color: #9ef0c8;
+}
+
+.hud-fx-btn.is-ultra {
+  color: rgba(242, 246, 252, 0.94);
 }
 
 /* Multi-Touch Controls Layer */

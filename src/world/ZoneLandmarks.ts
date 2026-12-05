@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { AtmosphereState } from './AtmosphereSystem';
 import type { CollisionWorld } from './CollisionWorld';
+import {
+  createFramedCrateGeometry,
+  createSteelDrumGeometry,
+  mergeAndDisposeParts,
+  pushTransformedPart,
+} from './GeometryUtils';
 import type { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
   BRIDGE_BOUNDS,
@@ -68,9 +74,9 @@ void main() {
   vec3 L = normalize(uSunDir);
   float lightTerm = uAmbientScale + (1.0 - uAmbientScale) * max(dot(N, L), 0.0);
 
-  vec3 baseWater = mix(uDeepColor, uShallowColor, 0.58 + ripple * 0.28) * lightTerm;
+  vec3 baseWater = mix(uDeepColor, uShallowColor, 0.62 + ripple * 0.28) * lightTerm;
   float edgeFoamMask = smoothstep(0.56, 0.90, ripple) * smoothstep(0.32, 0.86, across);
-  vec3 waterCol = mix(baseWater, uFoamColor * lightTerm, edgeFoamMask * 0.48);
+  vec3 waterCol = mix(baseWater, uFoamColor * lightTerm, edgeFoamMask * 0.38);
 
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
   waterCol += uSkyHorizonColor * (0.08 + 0.26 * fresnel) * mix(0.28, 0.85, uDaylightFactor);
@@ -83,7 +89,7 @@ void main() {
   float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * distToCam * distToCam);
   waterCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-  float alpha = mix(0.62, 0.78, 1.0 - across * 0.5) * bankFeather;
+  float alpha = mix(0.76, 0.52, smoothstep(0.0, 0.72, across)) * bankFeather;
   gl_FragColor = vec4(waterCol, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -239,7 +245,7 @@ export class ZoneLandmarks {
 
   private buildRainforestStream(_textures: ProceduralTextureLibrary): void {
     const crossCols = 5;
-    const halfWidth = 4.25;
+    const halfWidth = 4.65;
     const rows = STREAM_SAMPLES.length;
 
     const positions = new Float32Array(rows * crossCols * 3);
@@ -249,7 +255,7 @@ export class ZoneLandmarks {
     for (let r = 0; r < rows; r += 1) {
       const s = STREAM_SAMPLES[r];
       // Taper width slightly wider near sea estuary
-      const widthScale = 0.85 + s.t * 0.45;
+      const widthScale = 0.88 + s.t * 0.42;
       for (let c = 0; c < crossCols; c += 1) {
         const u = c / (crossCols - 1);
         const offset = (u - 0.5) * 2 * halfWidth * widthScale;
@@ -305,6 +311,8 @@ export class ZoneLandmarks {
     const streamMesh = new THREE.Mesh(geometry, material);
     streamMesh.name = 'RainforestFreshwaterStream';
     streamMesh.renderOrder = 4;
+    streamMesh.castShadow = false;
+    streamMesh.receiveShadow = false;
     this.group.add(streamMesh);
   }
 
@@ -318,8 +326,6 @@ export class ZoneLandmarks {
     const deckMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: textures.pierTimber.map,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -328,8 +334,7 @@ export class ZoneLandmarks {
     const timberMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x5c422f,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.03,
+        map: textures.pierTimber.map,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -338,8 +343,7 @@ export class ZoneLandmarks {
     const stoneMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x6f685f,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.04,
+        map: textures.sidewalk.map,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
       }),
@@ -361,8 +365,15 @@ export class ZoneLandmarks {
     const plankSteps = 22;
     const stepLen = span / plankSteps;
 
-    // Arched plank deck segments following exact getBridgeDeckY curve
-    const plankGeo = this.trackGeo(new THREE.BoxGeometry(stepLen + 0.06, 0.14, widthZ));
+    const dummy = new THREE.Object3D();
+    const deckParts: THREE.BufferGeometry[] = [];
+    const timberParts: THREE.BufferGeometry[] = [];
+    const stoneParts: THREE.BufferGeometry[] = [];
+    const ironParts: THREE.BufferGeometry[] = [];
+    const bulbParts: THREE.BufferGeometry[] = [];
+
+    // Arched plank deck segments following exact getBridgeDeckY curve (merged into 1 mesh)
+    const plankBase = new THREE.BoxGeometry(stepLen + 0.06, 0.14, widthZ);
     for (let i = 0; i < plankSteps; i += 1) {
       const x0 = startX + i * stepLen;
       const x1 = x0 + stepLen;
@@ -371,13 +382,21 @@ export class ZoneLandmarks {
       const y1 = getBridgeDeckY(x1);
       const yc = getBridgeDeckY(xc);
 
-      const plank = new THREE.Mesh(plankGeo, deckMat);
-      plank.position.set(xc, yc - 0.07, cz);
-      plank.rotation.z = Math.atan2(y1 - y0, stepLen);
-      plank.castShadow = true;
-      plank.receiveShadow = true;
-      bridge.add(plank);
+      dummy.position.set(xc, yc - 0.07, cz);
+      dummy.rotation.set(0, 0, Math.atan2(y1 - y0, stepLen));
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      pushTransformedPart(deckParts, plankBase, dummy.matrix);
     }
+    plankBase.dispose();
+
+    const deckMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(deckParts, { keepUv: true })),
+      deckMat,
+    );
+    deckMesh.castShadow = true;
+    deckMesh.receiveShadow = true;
+    bridge.add(deckMesh);
 
     // Register elevated walkable surface so crossing stream water is seamless
     collisionWorld.addWalkableSurface(
@@ -390,40 +409,51 @@ export class ZoneLandmarks {
       true,
     );
 
-    // Stone bank abutments seated deep into sloped stream banks
-    const abutGeo = this.trackGeo(new THREE.BoxGeometry(1.5, 2.4, widthZ + 0.65));
+    // Stone bank abutments seated deep into sloped stream banks (merged into 1 mesh)
+    const abutBase = new THREE.BoxGeometry(1.5, 2.4, widthZ + 0.65);
     for (const ax of [startX + 0.25, endX - 0.25]) {
-      const abut = new THREE.Mesh(abutGeo, stoneMat);
-      abut.position.set(ax, BRIDGE_BOUNDS.endY - 1.2, cz);
-      abut.castShadow = true;
-      abut.receiveShadow = true;
-      bridge.add(abut);
+      dummy.position.set(ax, BRIDGE_BOUNDS.endY - 1.2, cz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      pushTransformedPart(stoneParts, abutBase, dummy.matrix);
     }
+    abutBase.dispose();
 
-    // Support piers seated into the stream bed
-    const pierGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.17, 2.8, 7));
+    const abutMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(stoneParts, { keepUv: true })),
+      stoneMat,
+    );
+    abutMesh.castShadow = true;
+    abutMesh.receiveShadow = true;
+    bridge.add(abutMesh);
+
+    // Support piers seated into the stream bed + side railing posts & handrails (merged into 1 mesh)
+    const pierBase = new THREE.CylinderGeometry(0.14, 0.17, 2.8, 7);
     for (const px of [108.5, 115.5]) {
       for (const side of [-1, 1] as const) {
-        const pier = new THREE.Mesh(pierGeo, timberMat);
-        pier.position.set(px, 1.4, cz + side * (BRIDGE_BOUNDS.halfWidthZ - 0.22));
-        pier.castShadow = true;
-        bridge.add(pier);
+        dummy.position.set(px, 1.4, cz + side * (BRIDGE_BOUNDS.halfWidthZ - 0.22));
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        pushTransformedPart(timberParts, pierBase, dummy.matrix);
       }
     }
+    pierBase.dispose();
 
-    // Side railing posts + sloped hand rails on North & South bridge edges
-    const postGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 1.05, 0.14));
-    const railSegGeo = this.trackGeo(new THREE.BoxGeometry(span / 4 + 0.08, 0.09, 0.1));
+    const postBase = new THREE.BoxGeometry(0.14, 1.05, 0.14);
+    const railSegBase = new THREE.BoxGeometry(span / 4 + 0.08, 0.09, 0.1);
     const postCount = 5;
     for (const side of [-1, 1] as const) {
       const rz = cz + side * (BRIDGE_BOUNDS.halfWidthZ - 0.1);
       for (let i = 0; i < postCount; i += 1) {
         const px = startX + (i / (postCount - 1)) * span;
         const py = getBridgeDeckY(px);
-        const post = new THREE.Mesh(postGeo, timberMat);
-        post.position.set(px, py + 0.5, rz);
-        post.castShadow = true;
-        bridge.add(post);
+        dummy.position.set(px, py + 0.5, rz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        pushTransformedPart(timberParts, postBase, dummy.matrix);
 
         if (i < postCount - 1) {
           const nx = startX + ((i + 1) / (postCount - 1)) * span;
@@ -433,11 +463,11 @@ export class ZoneLandmarks {
           const slope = Math.atan2(ny - py, nx - px);
 
           for (const railHeight of [0.55, 0.94]) {
-            const rail = new THREE.Mesh(railSegGeo, timberMat);
-            rail.position.set(mx, my + railHeight, rz);
-            rail.rotation.z = slope;
-            rail.castShadow = true;
-            bridge.add(rail);
+            dummy.position.set(mx, my + railHeight, rz);
+            dummy.rotation.set(0, 0, slope);
+            dummy.scale.setScalar(1);
+            dummy.updateMatrix();
+            pushTransformedPart(timberParts, railSegBase, dummy.matrix);
           }
         }
       }
@@ -445,20 +475,33 @@ export class ZoneLandmarks {
       // Rail collider keeps player on deck
       collisionWorld.addBox(112, rz, span - 0.3, 0.26, 0);
     }
+    postBase.dispose();
+    railSegBase.dispose();
 
-    // Two trail lanterns at bridge entrances
-    const capGeo = this.trackGeo(new THREE.ConeGeometry(0.22, 0.16, 6));
-    const bulbGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.09, 0.24, 6));
+    const timberMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(timberParts, { keepUv: true })),
+      timberMat,
+    );
+    timberMesh.castShadow = true;
+    timberMesh.receiveShadow = true;
+    bridge.add(timberMesh);
+
+    // Two trail lanterns at bridge entrances (caps & bulbs merged by material)
+    const capBase = new THREE.ConeGeometry(0.22, 0.16, 6);
+    const bulbBase = new THREE.CylinderGeometry(0.11, 0.09, 0.24, 6);
     for (const lx of [startX + 0.1, endX - 0.1]) {
       const lz = cz - BRIDGE_BOUNDS.halfWidthZ + 0.1;
       const ly = getBridgeDeckY(lx) + 1.08;
-      const bulb = new THREE.Mesh(bulbGeo, this.bridgeLanternMat);
-      bulb.position.set(lx, ly + 0.14, lz);
-      bridge.add(bulb);
 
-      const cap = new THREE.Mesh(capGeo, ironMat);
-      cap.position.set(lx, ly + 0.32, lz);
-      bridge.add(cap);
+      dummy.position.set(lx, ly + 0.14, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      pushTransformedPart(bulbParts, bulbBase, dummy.matrix);
+
+      dummy.position.set(lx, ly + 0.32, lz);
+      dummy.updateMatrix();
+      pushTransformedPart(ironParts, capBase, dummy.matrix);
 
       const halo = new THREE.Sprite(this.bridgeHaloMat);
       halo.position.set(lx, ly + 0.14, lz);
@@ -468,6 +511,20 @@ export class ZoneLandmarks {
       bridge.add(halo);
       this.bridgeHalos.push(halo);
     }
+    capBase.dispose();
+    bulbBase.dispose();
+
+    const bulbMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(bulbParts, { keepUv: false })),
+      this.bridgeLanternMat,
+    );
+    bridge.add(bulbMesh);
+
+    const capMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(ironParts, { keepUv: false })),
+      ironMat,
+    );
+    bridge.add(capMesh);
 
     this.group.add(bridge);
   }
@@ -480,8 +537,6 @@ export class ZoneLandmarks {
     const boulderMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x5c6156,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.045,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
         flatShading: true,
@@ -503,7 +558,7 @@ export class ZoneLandmarks {
       );
       const sample = STREAM_SAMPLES[sIdx];
       const side = i % 2 === 0 ? -1 : 1;
-      const dist = 3.2 + rand(i * 4 + 2) * 3.8;
+      const dist = 4.3 + rand(i * 4 + 2) * 3.8;
       const bx = sample.x + sample.nx * side * dist;
       const bz = sample.z + sample.nz * side * dist;
 
@@ -534,12 +589,14 @@ export class ZoneLandmarks {
     if (transforms.length > 0) {
       const inst = new THREE.InstancedMesh(boulderGeo, boulderMat, transforms.length);
       inst.name = 'StreamBankBoulders';
-      inst.castShadow = true;
+      inst.castShadow = false;
       inst.receiveShadow = true;
       for (let i = 0; i < transforms.length; i += 1) {
         inst.setMatrixAt(i, transforms[i]);
       }
       inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingBox();
+      inst.computeBoundingSphere();
       this.instancedMeshes.push(inst);
       this.group.add(inst);
     }
@@ -560,8 +617,6 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0xa29c91,
         map: textures.sidewalk.map,
-        bumpMap: textures.sidewalk.bumpMap,
-        bumpScale: 0.04,
         roughnessMap: textures.sidewalk.roughnessMap,
         roughness: 1.0,
       }),
@@ -688,6 +743,8 @@ export class ZoneLandmarks {
       latticeMesh.setMatrixAt(i, strutMatrices[i]);
     }
     latticeMesh.instanceMatrix.needsUpdate = true;
+    latticeMesh.computeBoundingBox();
+    latticeMesh.computeBoundingSphere();
     this.instancedMeshes.push(latticeMesh);
     ridgeGroup.add(latticeMesh);
 
@@ -813,9 +870,8 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0x7c3428,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.04,
-        roughness: 0.88,
+        roughnessMap: textures.plasterWeathered.roughnessMap,
+        roughness: 0.9,
       }),
     );
 
@@ -823,9 +879,8 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0x344c4f,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.04,
-        roughness: 0.85,
+        roughnessMap: textures.plasterWeathered.roughnessMap,
+        roughness: 0.88,
       }),
     );
 
@@ -833,8 +888,6 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0x6e543b,
         map: textures.pierTimber.map,
-        bumpMap: textures.pierTimber.bumpMap,
-        bumpScale: 0.035,
         roughnessMap: textures.pierTimber.roughnessMap,
         roughness: 1.0,
       }),
@@ -844,9 +897,8 @@ export class ZoneLandmarks {
       new THREE.MeshStandardMaterial({
         color: 0xd9cdb8,
         map: textures.plasterWeathered.map,
-        bumpMap: textures.plasterWeathered.bumpMap,
-        bumpScale: 0.035,
-        roughness: 0.88,
+        roughnessMap: textures.plasterWeathered.roughnessMap,
+        roughness: 0.9,
       }),
     );
 
@@ -951,30 +1003,82 @@ export class ZoneLandmarks {
     collisionWorld.addBox(sx, sz, 17.6, 5.4, shipYaw);
     collisionWorld.addCameraBox(sx - 8.5, 0, sz - 7.5, sx + 8.5, 6.8, sz + 7.5);
 
-    // Scattered Cargo Crates & Driftwood Logs along Shipwreck Cove sand
-    const crateGeo = this.trackGeo(new THREE.BoxGeometry(0.95, 0.85, 0.95));
+    // Scattered Framed Cargo Crates, Coastal Steel Drums & Driftwood Logs along Shipwreck Cove sand
+    const drumDummy = new THREE.Object3D();
+    const crateGeo = this.trackGeo(createFramedCrateGeometry());
     const crateCoords: Array<[number, number, number, number]> = [
-      [-117.5, 92.8, 0.3, 1.0],
-      [-118.6, 93.7, 1.1, 0.85],
-      [-114.2, 87.5, 0.6, 1.15],
-      [-121.0, 86.2, 2.1, 0.92],
-      [-124.5, 83.4, 0.9, 1.05],
-      [-115.8, 97.6, 1.6, 0.88],
-      [-111.5, 91.2, 0.2, 0.95],
-      [-119.5, 102.0, 2.6, 0.9],
+      [-117.5, 92.8, 0.3, 1.08],
+      [-118.6, 93.7, 1.1, 0.92],
+      [-114.2, 87.5, 0.6, 1.2],
+      [-121.0, 86.2, 2.1, 0.98],
+      [-124.5, 83.4, 0.9, 1.1],
+      [-115.8, 97.6, 1.6, 0.94],
+      [-111.5, 91.2, 0.2, 1.02],
+      [-119.5, 102.0, 2.6, 0.96],
     ];
+    const coveCrates = new THREE.InstancedMesh(crateGeo, deckWoodMat, crateCoords.length);
+    coveCrates.name = 'ShipwreckCoveCrates';
+    coveCrates.castShadow = false;
+    coveCrates.receiveShadow = true;
     for (let i = 0; i < crateCoords.length; i += 1) {
       const [cx, cz, rot, sc] = crateCoords[i];
       const cy = getTerrainHeight(cx, cz);
-      const crate = new THREE.Mesh(crateGeo, deckWoodMat);
-      crate.position.set(cx, cy + 0.34 * sc, cz);
-      crate.rotation.set(0.08 * (i % 3 - 1), rot, 0.1 * ((i + 1) % 3 - 1));
-      crate.scale.setScalar(sc);
-      crate.castShadow = true;
-      crate.receiveShadow = true;
-      coveGroup.add(crate);
-      collisionWorld.addBox(cx, cz, 0.98 * sc, 0.98 * sc, rot);
+      drumDummy.position.set(cx, cy + 0.32 * sc, cz);
+      drumDummy.rotation.set(0.08 * ((i % 3) - 1), rot, 0.1 * (((i + 1) % 3) - 1));
+      drumDummy.scale.setScalar(sc);
+      drumDummy.updateMatrix();
+      coveCrates.setMatrixAt(i, drumDummy.matrix);
+      collisionWorld.addBox(cx, cz, 0.94 * sc, 0.94 * sc, rot);
     }
+    coveCrates.instanceMatrix.needsUpdate = true;
+    coveCrates.computeBoundingBox();
+    coveCrates.computeBoundingSphere();
+    this.instancedMeshes.push(coveCrates);
+    coveGroup.add(coveCrates);
+
+    const drumGeo = this.trackGeo(createSteelDrumGeometry());
+    const drumMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.68,
+        metalness: 0.38,
+      }),
+    );
+    const coveDrumSpecs: Array<[number, number, number, number, number, number]> = [
+      [-116.4, 92.4, 0.4, 0.12, -0.08, 0x8a422d],
+      [-120.2, 88.0, 1.2, -0.15, 0.18, 0x385e60],
+      [-113.2, 89.2, 2.1, 0.08, 0.1, 0x997332],
+      [-122.8, 84.8, 0.7, 1.48, 0.25, 0x7d3b29],
+      [-117.2, 99.1, 1.8, -0.1, -0.12, 0x3c5d56],
+      [-112.0, 94.8, 2.6, 0.14, -0.14, 0x8f6b36],
+    ];
+    const coveDrums = new THREE.InstancedMesh(drumGeo, drumMat, coveDrumSpecs.length);
+    coveDrums.name = 'ShipwreckCoveSteelDrums';
+    coveDrums.castShadow = false;
+    coveDrums.receiveShadow = true;
+
+    const drumColor = new THREE.Color();
+    for (let i = 0; i < coveDrumSpecs.length; i += 1) {
+      const [dx, dz, rotY, tiltX, tiltZ, hex] = coveDrumSpecs[i];
+      const dy = getTerrainHeight(dx, dz);
+      const isToppled = Math.abs(tiltX) > 1.0;
+      drumDummy.position.set(dx, dy + (isToppled ? 0.24 : 0.38), dz);
+      drumDummy.rotation.set(tiltX, rotY, tiltZ);
+      drumDummy.scale.setScalar(1);
+      drumDummy.updateMatrix();
+      coveDrums.setMatrixAt(i, drumDummy.matrix);
+      drumColor.setHex(hex);
+      coveDrums.setColorAt(i, drumColor);
+      collisionWorld.addCircle(dx, dz, isToppled ? 0.44 : 0.34);
+    }
+    coveDrums.instanceMatrix.needsUpdate = true;
+    if (coveDrums.instanceColor) {
+      coveDrums.instanceColor.needsUpdate = true;
+    }
+    coveDrums.computeBoundingBox();
+    coveDrums.computeBoundingSphere();
+    this.instancedMeshes.push(coveDrums);
+    coveGroup.add(coveDrums);
 
     const logGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.25, 3.4, 7));
     logGeo.rotateZ(Math.PI / 2);
@@ -985,23 +1089,31 @@ export class ZoneLandmarks {
       [-112.2, 99.5, 0.15],
       [-127.0, 84.5, 0.82],
     ];
+    const coveLogs = new THREE.InstancedMesh(logGeo, hullTealMat, driftLogs.length);
+    coveLogs.name = 'ShipwreckCoveDriftwood';
+    coveLogs.castShadow = false;
+    coveLogs.receiveShadow = true;
     for (let i = 0; i < driftLogs.length; i += 1) {
       const [lx, lz, rot] = driftLogs[i];
       const ly = getTerrainHeight(lx, lz);
-      const log = new THREE.Mesh(logGeo, hullTealMat);
-      log.position.set(lx, ly + 0.12, lz);
-      log.rotation.y = rot;
-      log.castShadow = true;
-      log.receiveShadow = true;
-      coveGroup.add(log);
+      drumDummy.position.set(lx, ly + 0.12, lz);
+      drumDummy.rotation.set(0, rot, 0);
+      drumDummy.scale.setScalar(1);
+      drumDummy.updateMatrix();
+      coveLogs.setMatrixAt(i, drumDummy.matrix);
     }
+    coveLogs.instanceMatrix.needsUpdate = true;
+    coveLogs.computeBoundingBox();
+    coveLogs.computeBoundingSphere();
+    this.instancedMeshes.push(coveLogs);
+    coveGroup.add(coveLogs);
 
     // Rusted Harbor Buoy half-buried in sand
     const buoyGeo = this.trackGeo(new THREE.SphereGeometry(0.85, 10, 8));
     const by = getTerrainHeight(-123.5, 91.5);
     const buoy = new THREE.Mesh(buoyGeo, hullRedMat);
     buoy.position.set(-123.5, by + 0.32, 91.5);
-    buoy.castShadow = true;
+    buoy.castShadow = false;
     buoy.receiveShadow = true;
     coveGroup.add(buoy);
     collisionWorld.addCircle(-123.5, 91.5, 0.88);
