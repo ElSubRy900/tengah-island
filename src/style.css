@@ -241,10 +241,10 @@ body,
 /* Bottom-right JUMP & SPRINT Action Arc */
 .touch-action-arc {
   position: absolute;
-  right: max(18px, env(safe-area-inset-right));
+  right: max(16px, env(safe-area-inset-right));
   bottom: max(18px, env(safe-area-inset-bottom));
-  width: 148px;
-  height: 148px;
+  width: 162px;
+  height: 152px;
   pointer-events: none;
 }
 
@@ -267,9 +267,10 @@ body,
   cursor: pointer;
   transition:
     transform 0.1s ease,
-    background-color 0.14s ease,
+    background 0.14s ease,
     border-color 0.14s ease,
-    box-shadow 0.14s ease;
+    box-shadow 0.14s ease,
+    color 0.14s ease;
 }
 
 .touch-btn-jump {
@@ -280,21 +281,29 @@ body,
 }
 
 .touch-btn-sprint {
-  right: 76px;
-  bottom: 66px;
-  width: 58px;
-  height: 58px;
+  right: 54px;
+  bottom: 84px;
+  width: 98px;
+  height: 44px;
+  border-radius: 999px;
+  flex-direction: row;
+  gap: 5px;
+  padding: 0 10px;
+  background: rgba(20, 16, 26, 0.48);
+  border-color: rgba(255, 222, 184, 0.24);
+  color: rgba(248, 240, 228, 0.80);
 }
 
 .touch-btn-icon {
   width: 22px;
   height: 22px;
+  flex-shrink: 0;
   pointer-events: none;
 }
 
 .touch-btn-sprint .touch-btn-icon {
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
 }
 
 .touch-btn-label {
@@ -302,7 +311,13 @@ body,
   font-weight: 700;
   letter-spacing: 0.08em;
   line-height: 1;
+  white-space: nowrap;
   pointer-events: none;
+}
+
+.touch-btn-sprint .touch-btn-label {
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
 }
 
 .touch-action-btn.is-active {
@@ -314,13 +329,17 @@ body,
     0 0 18px rgba(255, 192, 102, 0.36);
 }
 
+.touch-btn-sprint.is-pressed {
+  transform: scale(0.92);
+}
+
 .touch-btn-sprint.is-toggled {
-  background: rgba(255, 178, 76, 0.30);
-  border-color: rgba(255, 200, 114, 0.88);
-  color: #ffe6b8;
+  background: linear-gradient(135deg, rgba(255, 206, 104, 0.94), rgba(236, 148, 46, 0.88));
+  border-color: #ffe6a3;
+  color: #1d1308;
   box-shadow:
-    0 6px 18px rgba(8, 6, 12, 0.42),
-    0 0 16px rgba(255, 178, 76, 0.34);
+    0 6px 18px rgba(8, 6, 12, 0.44),
+    0 0 22px rgba(255, 184, 72, 0.56);
 }
 
 /* Narrow folded Samsung Galaxy Z Fold 5 cover screen (~344px) */
@@ -367,8 +386,8 @@ body,
   .touch-action-arc {
     right: max(10px, env(safe-area-inset-right));
     bottom: max(12px, env(safe-area-inset-bottom));
-    width: 126px;
-    height: 126px;
+    width: 142px;
+    height: 128px;
   }
 
   .touch-btn-jump {
@@ -377,10 +396,17 @@ body,
   }
 
   .touch-btn-sprint {
-    right: 64px;
-    bottom: 58px;
-    width: 52px;
-    height: 52px;
+    right: 48px;
+    bottom: 72px;
+    width: 86px;
+    height: 38px;
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .touch-btn-sprint .touch-btn-label {
+    font-size: 8.5px;
+    letter-spacing: 0.05em;
   }
 }
 

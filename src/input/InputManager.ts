@@ -70,10 +70,7 @@ export class InputManager {
     out.moveX = combinedX;
     out.moveY = combinedY;
     out.moveMagnitude = Math.min(1, combinedMag);
-    out.sprint =
-      kbSprint ||
-      this.touchControls.isSprintActive ||
-      this.touchControls.isFullTiltSprint;
+    out.sprint = kbSprint || this.touchControls.isSprintActive;
 
     const touchJumpQueued = this.touchControls.consumeJumpQueued();
     out.jumpQueued = this.kbJumpQueued || touchJumpQueued;

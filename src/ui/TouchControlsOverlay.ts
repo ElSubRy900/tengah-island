@@ -1,6 +1,4 @@
 const JOYSTICK_DEADZONE = 0.12;
-const FULL_TILT_SPRINT_THRESHOLD = 0.88;
-const SPRINT_TAP_MAX_MS = 260;
 
 export class TouchControlsOverlay {
   private readonly container: HTMLDivElement;
@@ -10,6 +8,7 @@ export class TouchControlsOverlay {
   private readonly joystickKnob: HTMLDivElement;
 
   private readonly sprintButton: HTMLButtonElement;
+  private readonly sprintLabel: HTMLSpanElement;
   private readonly jumpButton: HTMLButtonElement;
 
   private joystickPointerId: number | null = null;
@@ -22,9 +21,6 @@ export class TouchControlsOverlay {
   private moveMagnitudeValue = 0;
 
   private sprintPointerId: number | null = null;
-  private sprintDownTimeMs = 0;
-  private sprintWasToggledOnDown = false;
-  private sprintPressed = false;
   private sprintToggled = false;
 
   private jumpPointerId: number | null = null;
@@ -52,16 +48,22 @@ export class TouchControlsOverlay {
     this.joystickBase.append(ringElement, this.joystickKnob);
     this.joystickZone.append(this.joystickBase);
 
-    // Bottom-right Action Arc (SPRINT + JUMP)
+    // Bottom-right Action Arc (SPRINT Toggle + JUMP)
     const actionArc = document.createElement('div');
     actionArc.className = 'touch-action-arc';
 
     this.sprintButton = document.createElement('button');
     this.sprintButton.type = 'button';
     this.sprintButton.className = 'touch-action-btn touch-btn-sprint touch-control-interactive';
-    this.sprintButton.setAttribute('aria-label', 'Sprint');
+    this.sprintButton.setAttribute('aria-label', 'Toggle sprint');
+    this.sprintButton.setAttribute('aria-pressed', 'false');
     this.sprintButton.innerHTML =
-      '<svg class="touch-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4l5 8-5 8M6 4l5 8-5 8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="touch-btn-label">SPRINT</span>';
+      '<svg class="touch-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4l5 8-5 8M6 4l5 8-5 8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+    this.sprintLabel = document.createElement('span');
+    this.sprintLabel.className = 'touch-btn-label';
+    this.sprintLabel.textContent = 'SPRINT: OFF';
+    this.sprintButton.append(this.sprintLabel);
 
     this.jumpButton = document.createElement('button');
     this.jumpButton.type = 'button';
@@ -90,11 +92,7 @@ export class TouchControlsOverlay {
   }
 
   public get isSprintActive(): boolean {
-    return this.sprintPressed || this.sprintToggled;
-  }
-
-  public get isFullTiltSprint(): boolean {
-    return this.moveMagnitudeValue >= FULL_TILT_SPRINT_THRESHOLD;
+    return this.sprintToggled;
   }
 
   public get isJumpHeld(): boolean {
@@ -110,7 +108,8 @@ export class TouchControlsOverlay {
   public reset(): void {
     this.releaseJoystick();
     this.sprintPointerId = null;
-    this.sprintPressed = false;
+    this.sprintToggled = false;
+    this.sprintButton.classList.remove('is-pressed');
     this.updateSprintVisualState();
 
     this.jumpPointerId = null;
@@ -128,8 +127,8 @@ export class TouchControlsOverlay {
 
     this.sprintButton.removeEventListener('pointerdown', this.onSprintDown);
     this.sprintButton.removeEventListener('pointerup', this.onSprintUp);
-    this.sprintButton.removeEventListener('pointercancel', this.onSprintCancel);
-    this.sprintButton.removeEventListener('lostpointercapture', this.onSprintCancel);
+    this.sprintButton.removeEventListener('pointercancel', this.onSprintUp);
+    this.sprintButton.removeEventListener('lostpointercapture', this.onSprintUp);
 
     this.jumpButton.removeEventListener('pointerdown', this.onJumpDown);
     this.jumpButton.removeEventListener('pointerup', this.onJumpUp);
@@ -148,8 +147,8 @@ export class TouchControlsOverlay {
 
     this.sprintButton.addEventListener('pointerdown', this.onSprintDown);
     this.sprintButton.addEventListener('pointerup', this.onSprintUp);
-    this.sprintButton.addEventListener('pointercancel', this.onSprintCancel);
-    this.sprintButton.addEventListener('lostpointercapture', this.onSprintCancel);
+    this.sprintButton.addEventListener('pointercancel', this.onSprintUp);
+    this.sprintButton.addEventListener('lostpointercapture', this.onSprintUp);
 
     this.jumpButton.addEventListener('pointerdown', this.onJumpDown);
     this.jumpButton.addEventListener('pointerup', this.onJumpUp);
@@ -232,7 +231,7 @@ export class TouchControlsOverlay {
 
     this.joystickBase.classList.toggle(
       'is-sprinting',
-      this.moveMagnitudeValue >= FULL_TILT_SPRINT_THRESHOLD || this.isSprintActive,
+      this.sprintToggled && this.moveMagnitudeValue > 0,
     );
   }
 
@@ -253,9 +252,8 @@ export class TouchControlsOverlay {
     e.stopPropagation();
 
     this.sprintPointerId = e.pointerId;
-    this.sprintDownTimeMs = performance.now();
-    this.sprintWasToggledOnDown = this.sprintToggled;
-    this.sprintPressed = true;
+    this.sprintToggled = !this.sprintToggled;
+    this.sprintButton.classList.add('is-pressed');
 
     try {
       this.sprintButton.setPointerCapture(e.pointerId);
@@ -271,38 +269,18 @@ export class TouchControlsOverlay {
       return;
     }
     e.stopPropagation();
-    const holdDurationMs = performance.now() - this.sprintDownTimeMs;
     this.sprintPointerId = null;
-    this.sprintPressed = false;
-
-    if (holdDurationMs < SPRINT_TAP_MAX_MS) {
-      this.sprintToggled = !this.sprintWasToggledOnDown;
-    } else {
-      this.sprintToggled = false;
-    }
-    this.updateSprintVisualState();
-  };
-
-  private readonly onSprintCancel = (e: PointerEvent): void => {
-    if (e.pointerId !== this.sprintPointerId) {
-      return;
-    }
-    this.sprintPointerId = null;
-    this.sprintPressed = false;
-    this.updateSprintVisualState();
+    this.sprintButton.classList.remove('is-pressed');
   };
 
   private updateSprintVisualState(): void {
-    const active = this.isSprintActive;
-    this.sprintButton.classList.toggle('is-active', this.sprintPressed);
     this.sprintButton.classList.toggle('is-toggled', this.sprintToggled);
-    this.sprintButton.setAttribute('aria-pressed', active ? 'true' : 'false');
-    if (this.joystickPointerId !== null) {
-      this.joystickBase.classList.toggle(
-        'is-sprinting',
-        this.moveMagnitudeValue >= FULL_TILT_SPRINT_THRESHOLD || active,
-      );
-    }
+    this.sprintButton.setAttribute('aria-pressed', this.sprintToggled ? 'true' : 'false');
+    this.sprintLabel.textContent = this.sprintToggled ? 'SPRINT: ON' : 'SPRINT: OFF';
+    this.joystickBase.classList.toggle(
+      'is-sprinting',
+      this.sprintToggled && this.moveMagnitudeValue > 0,
+    );
   }
 
   private readonly onJumpDown = (e: PointerEvent): void => {

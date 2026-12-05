@@ -150,7 +150,7 @@ export class PlayerController {
     let animState: SurvivorAnimState = 'idle';
     if (!this.isGrounded) {
       animState = 'jump';
-    } else if (horizSpeed > 5.3) {
+    } else if (input.sprint && horizSpeed > 1.2) {
       animState = 'sprint';
     } else if (horizSpeed > 0.35) {
       animState = 'walk';
