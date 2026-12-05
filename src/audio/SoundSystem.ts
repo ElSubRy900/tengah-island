@@ -102,6 +102,7 @@ export interface WeatherAudioState {
 export class SoundSystem {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private sfxMasterGain: GainNode | null = null;
   private ambientBus: GainNode | null = null;
   private sfxBus: GainNode | null = null;
 
@@ -119,6 +120,8 @@ export class SoundSystem {
   private readonly loopingNodes: AudioScheduledSourceNode[] = [];
 
   private mutedValue = false;
+  private sfxVolumeValue = 0.85;
+  private onContextReadyCb: ((ctx: AudioContext, masterGain: GainNode) => void) | null = null;
   private isDisposed = false;
   private ambientTimer = 0;
   private cricketCooldown = 2.0;
@@ -141,13 +144,58 @@ export class SoundSystem {
     this.mutedValue = muted;
     if (this.ctx && this.masterGain) {
       const now = this.ctx.currentTime;
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.72, now, 0.04);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 1.0, now, 0.04);
     }
   }
 
   public toggleMuted(): boolean {
     this.setMuted(!this.mutedValue);
     return this.mutedValue;
+  }
+
+  public setSfxVolume(volume: number): void {
+    if (!Number.isFinite(volume)) {
+      return;
+    }
+    this.sfxVolumeValue = Math.max(0, Math.min(1, volume));
+    if (this.ctx && this.sfxMasterGain) {
+      this.sfxMasterGain.gain.setTargetAtTime(
+        0.72 * this.sfxVolumeValue,
+        this.ctx.currentTime,
+        0.04,
+      );
+    }
+  }
+
+  public getSfxVolume(): number {
+    return this.sfxVolumeValue;
+  }
+
+  public getAudioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  public getMasterGain(): GainNode | null {
+    return this.masterGain;
+  }
+
+  public setOnContextReady(
+    cb: ((ctx: AudioContext, masterGain: GainNode) => void) | null,
+  ): void {
+    this.onContextReadyCb = cb;
+    if (cb && this.ctx && this.masterGain && !this.isDisposed) {
+      cb(this.ctx, this.masterGain);
+    }
+  }
+
+  private canPlaySfx(): boolean {
+    return (
+      !this.isDisposed &&
+      this.ctx !== null &&
+      this.ctx.state === 'running' &&
+      !this.mutedValue &&
+      this.sfxVolumeValue > 0.001
+    );
   }
 
   public update(
@@ -183,7 +231,7 @@ export class SoundSystem {
     }
 
     // Subtle rooftop/eave water droplet texture during active rain
-    if (rainIntensity > 0.12 && !this.mutedValue) {
+    if (rainIntensity > 0.12 && !this.mutedValue && this.sfxVolumeValue > 0.001) {
       this.dripCooldown -= dt;
       if (this.dripCooldown <= 0) {
         this.playRainDrip(rainIntensity, isSheltered);
@@ -193,7 +241,12 @@ export class SoundSystem {
     }
 
     // Occasional soft tropical night crickets when Dusk/Night approaches (quieted by rain)
-    if (nightFactor > 0.25 && rainIntensity < 0.2 && !this.mutedValue) {
+    if (
+      nightFactor > 0.25 &&
+      rainIntensity < 0.2 &&
+      !this.mutedValue &&
+      this.sfxVolumeValue > 0.001
+    ) {
       this.cricketCooldown -= dt;
       if (this.cricketCooldown <= 0) {
         const onPier = isOnPier(playerPos.x, playerPos.z);
@@ -208,11 +261,10 @@ export class SoundSystem {
 
   public playThunderRumble(intensity = 0.85, isSheltered = false): void {
     if (
+      !this.canPlaySfx() ||
       !this.ctx ||
       !this.ambientBus ||
-      !this.pinkNoiseBuffer ||
-      this.mutedValue ||
-      this.ctx.state !== 'running'
+      !this.pinkNoiseBuffer
     ) {
       return;
     }
@@ -280,7 +332,7 @@ export class SoundSystem {
   }
 
   public playTorchClick(enabled: boolean): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -307,7 +359,7 @@ export class SoundSystem {
   }
 
   public playPickupChime(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -316,7 +368,7 @@ export class SoundSystem {
   }
 
   public playNoteChime(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -326,7 +378,7 @@ export class SoundSystem {
   }
 
   public playConsumeChime(type: ConsumableType): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -343,7 +395,7 @@ export class SoundSystem {
   }
 
   public playWaypointPinChime(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -351,7 +403,7 @@ export class SoundSystem {
   }
 
   public playWaypointArrivedChime(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -360,7 +412,7 @@ export class SoundSystem {
   }
 
   public playFusePickupChime(collectedCount: number): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -374,7 +426,7 @@ export class SoundSystem {
   }
 
   public playSubstationPowerUp(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -467,7 +519,7 @@ export class SoundSystem {
   }
 
   public playLighthouseCalibrate(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -500,7 +552,7 @@ export class SoundSystem {
   }
 
   public playWatchtowerRescueTransmit(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -553,7 +605,7 @@ export class SoundSystem {
   }
 
   public playDistantShipHorn(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx()) {
       return;
     }
     this.playShipHornBlast(0, 0.65, 1.8, 320);
@@ -561,7 +613,7 @@ export class SoundSystem {
   }
 
   public playLockedBuzz(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -570,7 +622,7 @@ export class SoundSystem {
   }
 
   public playRescueCompleteFanfare(): void {
-    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -680,6 +732,7 @@ export class SoundSystem {
       this.ctx = null;
     }
     this.masterGain = null;
+    this.sfxMasterGain = null;
     this.ambientBus = null;
     this.sfxBus = null;
     this.oceanGain = null;
@@ -692,6 +745,7 @@ export class SoundSystem {
     this.rainShelterFilter = null;
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
+    this.onContextReadyCb = null;
   }
 
   public unlock(): void {
@@ -718,16 +772,22 @@ export class SoundSystem {
     this.pinkNoiseBuffer = this.createNoiseBuffer(ctx, true);
 
     this.masterGain = ctx.createGain();
-    this.masterGain.gain.value = this.mutedValue ? 0 : 0.72;
+    this.masterGain.gain.value = this.mutedValue ? 0 : 1.0;
     this.masterGain.connect(ctx.destination);
+
+    this.sfxMasterGain = ctx.createGain();
+    this.sfxMasterGain.gain.value = 0.72 * this.sfxVolumeValue;
+    this.sfxMasterGain.connect(this.masterGain);
 
     this.ambientBus = ctx.createGain();
     this.ambientBus.gain.value = 0.85;
-    this.ambientBus.connect(this.masterGain);
+    this.ambientBus.connect(this.sfxMasterGain);
 
     this.sfxBus = ctx.createGain();
     this.sfxBus.gain.value = 0.9;
-    this.sfxBus.connect(this.masterGain);
+    this.sfxBus.connect(this.sfxMasterGain);
+
+    this.onContextReadyCb?.(ctx, this.masterGain);
 
     // 1. Ocean surf bed (pink noise -> gentle wave-modulated lowpass)
     const oceanSrc = ctx.createBufferSource();
@@ -1018,11 +1078,11 @@ export class SoundSystem {
     isLanding: boolean,
   ): void {
     if (
+      !this.canPlaySfx() ||
       !this.ctx ||
       !this.sfxBus ||
       !this.whiteNoiseBuffer ||
-      !this.pinkNoiseBuffer ||
-      this.mutedValue
+      !this.pinkNoiseBuffer
     ) {
       return;
     }

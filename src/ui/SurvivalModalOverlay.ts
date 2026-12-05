@@ -217,6 +217,10 @@ export class SurvivalModalOverlay {
     return this.bagOpen || this.loreOpen;
   }
 
+  public setToastHidden(hidden: boolean): void {
+    this.toastElement.classList.toggle('is-hud-hidden', hidden);
+  }
+
   public showToast(
     message: string,
     options?: { celebration?: boolean; durationMs?: number },

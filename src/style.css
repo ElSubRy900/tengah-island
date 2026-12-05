@@ -77,7 +77,8 @@ canvas,
 .hud-objective-bar {
   display: inline-flex;
   align-items: center;
-  max-width: min(252px, calc(100vw - 24px));
+  width: fit-content;
+  max-width: min(360px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   padding: 5px 11px;
   border-radius: 10px;
   background: rgba(14, 22, 28, 0.62);
@@ -373,6 +374,42 @@ canvas,
 }
 
 .hud-controls-hint.is-faded {
+  opacity: 0;
+  transform: translate(-50%, 6px);
+}
+
+.hud-photo-hint {
+  position: absolute;
+  left: 50%;
+  bottom: max(22px, env(safe-area-inset-bottom));
+  transform: translate(-50%, 6px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(16, 14, 22, 0.42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 226, 194, 0.14);
+  font-size: clamp(10px, 2.5vw, 11.5px);
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+  color: rgba(252, 244, 232, 0.84);
+  white-space: nowrap;
+  text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  touch-action: none;
+  transition: opacity 0.45s ease, transform 0.45s ease, visibility 0.45s ease;
+}
+
+.hud-photo-hint.is-visible {
+  opacity: 0.72;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.hud-photo-hint.is-visible.is-faded {
   opacity: 0;
   transform: translate(-50%, 6px);
 }
@@ -1907,7 +1944,8 @@ canvas,
   }
 
   .hud-objective-bar {
-    max-width: 205px;
+    width: fit-content;
+    max-width: min(290px, calc(100vw - 120px));
     padding: 4px 9px;
     border-radius: 8px;
   }
@@ -2138,7 +2176,8 @@ canvas,
   }
 
   .hud-objective-bar {
-    max-width: 190px;
+    width: fit-content;
+    max-width: min(230px, calc(100vw - 116px));
     padding: 3.5px 8px;
     border-radius: 8px;
   }
@@ -2183,7 +2222,8 @@ canvas,
   }
 
   .hud-pill-icon-btn {
-    padding: 4px 4px;
+    padding: 4px 3px;
+    min-width: 20px;
   }
 
   .hud-compass {

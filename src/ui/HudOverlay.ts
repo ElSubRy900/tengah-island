@@ -8,6 +8,7 @@ export interface HudCallbacks {
   onCycleWeather?: () => void;
   onToggleFx?: () => void;
   onToggleMute?: () => void;
+  onTogglePhotoMode?: () => void;
   onOpenBackpack?: () => void;
   onOpenMap?: () => void;
   onOpenSettings?: () => void;
@@ -15,6 +16,7 @@ export interface HudCallbacks {
 }
 
 const HINT_FADE_DELAY_MS = 5500;
+const PHOTO_HINT_FADE_DELAY_MS = 1500;
 const ZONE_BANNER_HOLD_MS = 1650;
 const TOTAL_NAMED_ZONES = 6;
 const SURVIVAL_HUD_INTERVAL_SEC = 0.1;
@@ -78,11 +80,13 @@ export class HudOverlay {
   private readonly batteryBar: BarDomState;
 
   private readonly hintElement: HTMLElement;
+  private readonly photoHintElement: HTMLElement;
   private readonly quickControlsElement: HTMLElement;
   private readonly timeButton: HTMLButtonElement;
   private readonly weatherButton: HTMLButtonElement;
   private readonly fxButton: HTMLButtonElement;
   private readonly muteButton: HTMLButtonElement;
+  private readonly photoButton: HTMLButtonElement;
   private readonly fullscreenButton: HTMLButtonElement;
   private readonly settingsButton: HTMLButtonElement;
 
@@ -110,6 +114,7 @@ export class HudOverlay {
   private lastStatsUpdateSec = -1;
   private hintStarted = false;
   private hintFadeTimeoutId: number | null = null;
+  private photoHintTimeoutId: number | null = null;
   private zoneBannerTimeoutId: number | null = null;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks = {}) {
@@ -125,7 +130,7 @@ export class HudOverlay {
 
     const titleElement = document.createElement('h1');
     titleElement.className = 'hud-title';
-    titleElement.textContent = 'TENGAH ISLAND • v0.9.0 RESCUE MISSION';
+    titleElement.textContent = 'TENGAH ISLAND • v1.0.0';
 
     const metaRow = document.createElement('div');
     metaRow.className = 'hud-meta-row';
@@ -298,6 +303,14 @@ export class HudOverlay {
     this.muteButton.setAttribute('aria-pressed', 'false');
     this.muteButton.textContent = '🔊';
 
+    this.photoButton = document.createElement('button');
+    this.photoButton.id = 'hud-photo-btn';
+    this.photoButton.type = 'button';
+    this.photoButton.className =
+      'hud-pill-btn hud-pill-icon-btn hud-photo-btn touch-control-interactive';
+    this.photoButton.setAttribute('aria-label', 'Enter Photo Mode (P)');
+    this.photoButton.textContent = '📷';
+
     this.fullscreenButton = document.createElement('button');
     this.fullscreenButton.id = 'hud-fullscreen-btn';
     this.fullscreenButton.type = 'button';
@@ -315,7 +328,12 @@ export class HudOverlay {
     this.settingsButton.setAttribute('aria-label', 'Open game settings');
     this.settingsButton.textContent = '⚙️';
 
-    iconGroup.append(this.muteButton, this.fullscreenButton, this.settingsButton);
+    iconGroup.append(
+      this.muteButton,
+      this.photoButton,
+      this.fullscreenButton,
+      this.settingsButton,
+    );
 
     this.quickControlsElement.append(
       this.timeButton,
@@ -351,13 +369,20 @@ export class HudOverlay {
     this.hintElement.id = 'hud-controls-hint';
     this.hintElement.className = 'hud-controls-hint';
     this.hintElement.textContent =
-      'Left thumb: Move • Right drag: Look • E Interact • M Map • B Bag • F Torch';
+      'Left thumb: Move • Right drag: Look • E Interact • M Map • B Bag • F Torch • P Photo';
+
+    this.photoHintElement = document.createElement('aside');
+    this.photoHintElement.id = 'hud-photo-hint';
+    this.photoHintElement.className = 'hud-photo-hint';
+    this.photoHintElement.setAttribute('aria-live', 'polite');
+    this.photoHintElement.textContent = 'Tap anywhere to exit Photo Mode';
 
     root.append(
       this.topLeftContainer,
       this.quickControlsElement,
       this.zoneBannerElement,
       this.hintElement,
+      this.photoHintElement,
     );
 
     this.timeButton.addEventListener('pointerdown', this.onTimePointerDown);
@@ -368,6 +393,8 @@ export class HudOverlay {
     this.fxButton.addEventListener('keydown', this.onFxKeyDown);
     this.muteButton.addEventListener('pointerdown', this.onMutePointerDown);
     this.muteButton.addEventListener('keydown', this.onMuteKeyDown);
+    this.photoButton.addEventListener('pointerdown', this.onPhotoPointerDown);
+    this.photoButton.addEventListener('keydown', this.onPhotoKeyDown);
     this.fullscreenButton.addEventListener('pointerdown', this.onFullscreenPointerDown);
     this.fullscreenButton.addEventListener('keydown', this.onFullscreenKeyDown);
     this.settingsButton.addEventListener('pointerdown', this.onSettingsPointerDown);
@@ -388,6 +415,25 @@ export class HudOverlay {
     this.quickControlsElement.classList.toggle('is-hud-hidden', hidden);
     this.zoneBannerElement.classList.toggle('is-hud-hidden', hidden);
     this.hintElement.classList.toggle('is-hud-hidden', hidden);
+  }
+
+  public setPhotoModeHintVisible(active: boolean): void {
+    if (this.photoHintTimeoutId !== null) {
+      window.clearTimeout(this.photoHintTimeoutId);
+      this.photoHintTimeoutId = null;
+    }
+
+    if (!active) {
+      this.photoHintElement.classList.remove('is-visible', 'is-faded');
+      return;
+    }
+
+    this.photoHintElement.classList.remove('is-faded');
+    this.photoHintElement.classList.add('is-visible');
+    this.photoHintTimeoutId = window.setTimeout(() => {
+      this.photoHintElement.classList.add('is-faded');
+      this.photoHintTimeoutId = null;
+    }, PHOTO_HINT_FADE_DELAY_MS);
   }
 
   public startControlsHint(): void {
@@ -557,6 +603,10 @@ export class HudOverlay {
       window.clearTimeout(this.hintFadeTimeoutId);
       this.hintFadeTimeoutId = null;
     }
+    if (this.photoHintTimeoutId !== null) {
+      window.clearTimeout(this.photoHintTimeoutId);
+      this.photoHintTimeoutId = null;
+    }
     if (this.zoneBannerTimeoutId !== null) {
       window.clearTimeout(this.zoneBannerTimeoutId);
       this.zoneBannerTimeoutId = null;
@@ -570,6 +620,8 @@ export class HudOverlay {
     this.fxButton.removeEventListener('keydown', this.onFxKeyDown);
     this.muteButton.removeEventListener('pointerdown', this.onMutePointerDown);
     this.muteButton.removeEventListener('keydown', this.onMuteKeyDown);
+    this.photoButton.removeEventListener('pointerdown', this.onPhotoPointerDown);
+    this.photoButton.removeEventListener('keydown', this.onPhotoKeyDown);
     this.fullscreenButton.removeEventListener('pointerdown', this.onFullscreenPointerDown);
     this.fullscreenButton.removeEventListener('keydown', this.onFullscreenKeyDown);
     this.settingsButton.removeEventListener('pointerdown', this.onSettingsPointerDown);
@@ -586,6 +638,7 @@ export class HudOverlay {
     this.quickControlsElement.remove();
     this.zoneBannerElement.remove();
     this.hintElement.remove();
+    this.photoHintElement.remove();
 
     this.lastRenderedFps = null;
     this.lastRenderedZone = null;
@@ -730,6 +783,20 @@ export class HudOverlay {
       e.preventDefault();
       e.stopPropagation();
       this.callbacks.onToggleMute?.();
+    }
+  };
+
+  private readonly onPhotoPointerDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.callbacks.onTogglePhotoMode?.();
+  };
+
+  private readonly onPhotoKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onTogglePhotoMode?.();
     }
   };
 

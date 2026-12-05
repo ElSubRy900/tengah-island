@@ -20,6 +20,8 @@ export interface WetSurfaceSpec {
   wetRoughness: number;
   dryMetalness?: number;
   wetMetalness?: number;
+  dryEnvMapIntensity?: number;
+  wetEnvMapIntensity?: number;
   dryColorHex: number;
   wetColorHex: number;
 }
@@ -29,6 +31,7 @@ export interface WeatherAtmosphereInput {
   rainIntensity: number;
   stormIntensity: number;
   lightningFlash: number;
+  wetness?: number;
 }
 
 export interface WeatherState extends WeatherAtmosphereInput {
@@ -47,6 +50,9 @@ interface WetSurfaceEntry {
   hasMetalness: boolean;
   dryMetalness: number;
   wetMetalness: number;
+  hasEnvIntensity: boolean;
+  dryEnvMapIntensity: number;
+  wetEnvMapIntensity: number;
   dryColor: THREE.Color;
   wetColor: THREE.Color;
 }
@@ -232,6 +238,9 @@ export class WeatherSystem {
       const spec = surfaces[i];
       const hasMetalness =
         spec.dryMetalness !== undefined && spec.wetMetalness !== undefined;
+      const hasEnvIntensity =
+        spec.dryEnvMapIntensity !== undefined || spec.wetEnvMapIntensity !== undefined;
+      const baseEnv = spec.material.envMapIntensity ?? 1.0;
       this.wetSurfaces.push({
         material: spec.material,
         dryRoughness: spec.dryRoughness,
@@ -239,6 +248,9 @@ export class WeatherSystem {
         hasMetalness,
         dryMetalness: spec.dryMetalness ?? spec.material.metalness,
         wetMetalness: spec.wetMetalness ?? spec.material.metalness,
+        hasEnvIntensity,
+        dryEnvMapIntensity: spec.dryEnvMapIntensity ?? baseEnv,
+        wetEnvMapIntensity: spec.wetEnvMapIntensity ?? baseEnv,
         dryColor: new THREE.Color(spec.dryColorHex),
         wetColor: new THREE.Color(spec.wetColorHex),
       });
@@ -457,6 +469,13 @@ export class WeatherSystem {
         entry.material.metalness = THREE.MathUtils.lerp(
           entry.dryMetalness,
           entry.wetMetalness,
+          w,
+        );
+      }
+      if (entry.hasEnvIntensity) {
+        entry.material.envMapIntensity = THREE.MathUtils.lerp(
+          entry.dryEnvMapIntensity,
+          entry.wetEnvMapIntensity,
           w,
         );
       }

@@ -5,7 +5,9 @@ import {
   AtmosphereSystem,
   type TimePreset,
 } from './AtmosphereSystem';
+import { CoastalBirds } from './CoastalBirds';
 import { CollisionWorld } from './CollisionWorld';
+import { EnvironmentHdri } from './EnvironmentHdri';
 import { FoliageSystem } from './FoliageSystem';
 import { OceanSurface } from './Ocean';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
@@ -88,6 +90,9 @@ export class IslandWorld {
   private weather: WeatherSystem | null = null;
   private wildlife: WildlifeSystem | null = null;
   private rescueFerry: RescueFerry | null = null;
+  private environmentHdri: EnvironmentHdri | null = null;
+  private coastalBirds: CoastalBirds | null = null;
+  private fallbackSeabirdsGroup: THREE.Group | null = null;
 
   private beaconPivot: THREE.Group | null = null;
   private beaconLight: THREE.PointLight | null = null;
@@ -109,7 +114,7 @@ export class IslandWorld {
   private readonly geometriesToDispose: THREE.BufferGeometry[] = [];
   private readonly materialsToDispose: THREE.Material[] = [];
 
-  public init(scene: THREE.Scene): void {
+  public init(scene: THREE.Scene, renderer?: THREE.WebGLRenderer): void {
     this.collisionWorld.clear();
     this.lighthouseCalibratedTarget = 0;
     this.lighthouseCalibratedLevel = 0;
@@ -124,6 +129,12 @@ export class IslandWorld {
     this.atmosphere.init(scene, this.rootGroup);
 
     const atmState = this.atmosphere.state;
+
+    this.environmentHdri = new EnvironmentHdri();
+    this.environmentHdri.setIntensity(atmState.envIntensity);
+    if (renderer) {
+      this.environmentHdri.load(scene, renderer);
+    }
 
     this.ocean = new OceanSurface({
       sunDir: atmState.keyLightDir,
@@ -167,6 +178,8 @@ export class IslandWorld {
         material: terrainBuild.material,
         dryRoughness: 1.0,
         wetRoughness: 0.58,
+        dryEnvMapIntensity: 0.25,
+        wetEnvMapIntensity: 0.72,
         dryColorHex: 0xffffff,
         wetColorHex: 0xd8dcd8,
       },
@@ -181,7 +194,19 @@ export class IslandWorld {
 
     this.buildLighthouse(this.rootGroup, this.textures);
     this.buildShorelineBoulders(this.rootGroup, this.textures);
-    this.buildSeabirds(this.rootGroup);
+
+    this.fallbackSeabirdsGroup = new THREE.Group();
+    this.fallbackSeabirdsGroup.name = 'FallbackProceduralSeabirds';
+    this.rootGroup.add(this.fallbackSeabirdsGroup);
+    this.buildSeabirds(this.fallbackSeabirdsGroup);
+
+    this.coastalBirds = new CoastalBirds();
+    this.rootGroup.add(this.coastalBirds.group);
+    this.coastalBirds.load(() => {
+      if (this.fallbackSeabirdsGroup) {
+        this.fallbackSeabirdsGroup.visible = false;
+      }
+    });
   }
 
   public getTextures(): ProceduralTextureLibrary | null {
@@ -245,6 +270,7 @@ export class IslandWorld {
         this.atmosphere.update(0, 0, undefined, wState);
       }
       const atm = this.atmosphere.state;
+      this.environmentHdri?.setIntensity(atm.envIntensity);
       this.ocean?.applyAtmosphere(atm);
       this.townProps?.updateNightLighting(
         atm.lampFactor,
@@ -282,6 +308,7 @@ export class IslandWorld {
       const wState = this.weather.state;
       this.atmosphere.update(0, 0, undefined, wState);
       const atm = this.atmosphere.state;
+      this.environmentHdri?.setIntensity(atm.envIntensity);
       this.ocean?.applyAtmosphere(atm);
       this.townProps?.updateNightLighting(
         atm.lampFactor,
@@ -339,6 +366,7 @@ export class IslandWorld {
       );
       const atm = this.atmosphere.state;
 
+      this.environmentHdri?.setIntensity(atm.envIntensity);
       this.ocean?.applyAtmosphere(atm);
       this.townProps?.updateNightLighting(
         atm.lampFactor,
@@ -409,29 +437,43 @@ export class IslandWorld {
     this.tropicalFlora?.update(elapsedSeconds, focusPos);
     this.townProps?.updateDetailCulling(focusPos);
     this.wildlife?.update(deltaSeconds, elapsedSeconds, focusPos, rainIntensity);
+    this.coastalBirds?.update(deltaSeconds, elapsedSeconds);
 
     if (this.beaconPivot) {
       this.beaconPivot.rotation.y += deltaSeconds * (0.85 + 0.37 * cal);
       this.beaconPivot.scale.set(1 + 0.32 * cal, 1 + 0.32 * cal, 1 + 0.55 * cal);
     }
 
-    for (let i = 0; i < this.seabirds.length; i += 1) {
-      const bird = this.seabirds[i];
-      const angle = elapsedSeconds * bird.orbitSpeed + bird.phaseOffset;
-      bird.orbitPivot.rotation.y = angle;
-      bird.bodyGroup.position.set(
-        bird.baseRadius,
-        bird.baseHeight + Math.sin(elapsedSeconds * 1.1 + bird.phaseOffset) * 0.85,
-        0,
-      );
+    if (!this.coastalBirds?.hasLoadedGlb()) {
+      for (let i = 0; i < this.seabirds.length; i += 1) {
+        const bird = this.seabirds[i];
+        const angle = elapsedSeconds * bird.orbitSpeed + bird.phaseOffset;
+        bird.orbitPivot.rotation.y = angle;
+        bird.bodyGroup.position.set(
+          bird.baseRadius,
+          bird.baseHeight + Math.sin(elapsedSeconds * 1.1 + bird.phaseOffset) * 0.85,
+          0,
+        );
 
-      const flap = Math.sin(elapsedSeconds * 5.0 + bird.phaseOffset * 2.0) * 0.36;
-      bird.leftWing.rotation.z = flap;
-      bird.rightWing.rotation.z = -flap;
+        const flap = Math.sin(elapsedSeconds * 5.0 + bird.phaseOffset * 2.0) * 0.36;
+        bird.leftWing.rotation.z = flap;
+        bird.rightWing.rotation.z = -flap;
+      }
     }
   }
 
   public dispose(): void {
+    this.environmentHdri?.dispose();
+    this.environmentHdri = null;
+
+    this.coastalBirds?.dispose();
+    this.coastalBirds = null;
+
+    if (this.fallbackSeabirdsGroup) {
+      this.fallbackSeabirdsGroup.removeFromParent();
+      this.fallbackSeabirdsGroup = null;
+    }
+
     this.atmosphere?.dispose();
     this.atmosphere = null;
 

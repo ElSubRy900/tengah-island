@@ -4,7 +4,11 @@ import { PostProcessingPipeline } from './PostProcessing';
 export type FxMode = '120hz' | 'ultra' | 'bloom';
 
 export interface WorldScene {
-  init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
+  init(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    renderer?: THREE.WebGLRenderer,
+  ): void;
   update(deltaSeconds: number, elapsedSeconds: number): void;
   onResize?(aspect: number, pixelRatio: number): void;
   dispose(): void;
@@ -102,7 +106,7 @@ export class Engine {
     });
     this.postProcessing.setEnabled(false);
 
-    this.world.init(this.scene, this.camera);
+    this.world.init(this.scene, this.camera, this.renderer);
     this.handleResize();
 
     this.resizeObserver = new ResizeObserver(this.boundHandleResize);

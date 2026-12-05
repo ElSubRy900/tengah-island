@@ -28,6 +28,7 @@ export interface AtmosphereState {
   windowFactor: number;
   lighthouseFactor: number;
   nightFactor: number;
+  envIntensity: number;
   isStarryNight: boolean;
 }
 
@@ -56,6 +57,7 @@ interface AtmosphereKeyframe {
   windowFactor: number;
   lighthouseFactor: number;
   nightFactor: number;
+  envIntensity: number;
   starVisibility: number;
   moonVisibility: number;
 }
@@ -227,6 +229,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       windowFactor: 0.45,
       lighthouseFactor: 0.75,
       nightFactor: 0.42,
+      envIntensity: 0.48,
       starVisibility: 0.35,
       moonVisibility: 0.35,
     },
@@ -256,6 +259,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       windowFactor: 0.0,
       lighthouseFactor: 0.14,
       nightFactor: 0.0,
+      envIntensity: 0.72,
       starVisibility: 0.0,
       moonVisibility: 0.0,
     },
@@ -285,6 +289,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       windowFactor: 0.34,
       lighthouseFactor: 0.58,
       nightFactor: 0.08,
+      envIntensity: 0.95,
       starVisibility: 0.06,
       moonVisibility: 0.08,
     },
@@ -314,6 +319,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       windowFactor: 0.84,
       lighthouseFactor: 0.86,
       nightFactor: 0.56,
+      envIntensity: 0.44,
       starVisibility: 0.45,
       moonVisibility: 0.55,
     },
@@ -343,6 +349,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       windowFactor: 1.0,
       lighthouseFactor: 1.0,
       nightFactor: 1.0,
+      envIntensity: 0.16,
       starVisibility: 1.0,
       moonVisibility: 1.0,
     },
@@ -415,6 +422,7 @@ export class AtmosphereSystem {
       windowFactor: 0.34,
       lighthouseFactor: 0.58,
       nightFactor: 0.08,
+      envIntensity: 0.95,
       isStarryNight: false,
     };
 
@@ -647,6 +655,7 @@ export class AtmosphereSystem {
       s,
     );
     this.state.nightFactor = THREE.MathUtils.lerp(prev.nightFactor, next.nightFactor, s);
+    this.state.envIntensity = THREE.MathUtils.lerp(prev.envIntensity, next.envIntensity, s);
     this.skyStarVisUniform.value = THREE.MathUtils.lerp(
       prev.starVisibility,
       next.starVisibility,
@@ -741,6 +750,7 @@ export class AtmosphereSystem {
       const rain = THREE.MathUtils.clamp(weather.rainIntensity, 0, 1);
       const storm = THREE.MathUtils.clamp(weather.stormIntensity, 0, 1);
       const flash = THREE.MathUtils.clamp(weather.lightningFlash, 0, 1);
+      const wetness = THREE.MathUtils.clamp(weather.wetness ?? 0, 0, 1);
 
       if (cloudCover > 0.001) {
         const dayScale = THREE.MathUtils.lerp(1.0, 0.22, this.state.nightFactor);
@@ -775,6 +785,7 @@ export class AtmosphereSystem {
         this.overcastHemiSkyScratch.setRGB(0.68 * dayScale, 0.74 * dayScale, 0.84 * dayScale);
         this.hemiLight.color.lerp(this.overcastHemiSkyScratch, cloudCover * 0.45);
         this.hemiLight.intensity *= Math.max(0.55, 1 - cloudCover * 0.18 - storm * 0.12);
+        this.state.envIntensity *= 1 - cloudCover * 0.24;
 
         this.state.oceanSpecColor.lerp(this.overcastHorizonScratch, cloudCover * 0.65);
         this.state.oceanDeepColor.lerp(this.overcastZenithScratch, cloudCover * 0.32);
@@ -799,12 +810,17 @@ export class AtmosphereSystem {
         );
       }
 
+      if (wetness > 0.001) {
+        this.state.envIntensity += wetness * 0.18;
+      }
+
       if (flash > 0.005) {
         this.hemiLight.intensity += flash * 1.45;
         this.hemiLight.color.lerp(
           this.lightningHemiScratch,
           THREE.MathUtils.clamp(flash * 0.72, 0, 1),
         );
+        this.state.envIntensity += flash * 0.65;
 
         const skyFlash = THREE.MathUtils.clamp(flash * 0.5, 0, 0.65);
         this.skyZenithUniform.value.lerp(this.lightningSkyScratch, skyFlash * 0.85);

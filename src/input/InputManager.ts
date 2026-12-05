@@ -5,6 +5,8 @@ export interface InputCallbacks {
   onToggleBackpack?: () => void;
   onToggleMap?: () => void;
   onToggleMute?: () => void;
+  onTogglePhotoMode?: () => void;
+  onPhotoModeTapExit?: () => void;
   onEscape?: () => void;
 }
 
@@ -18,11 +20,16 @@ export class InputManager {
   private kbTorchToggleQueued = false;
   private kbInteractQueued = false;
   private gameplayPaused = false;
+  private photoModeActive = false;
+  private photoEnteredAtMs = 0;
 
   private lookPointerId: number | null = null;
   private lookPointerType = '';
   private lastLookX = 0;
   private lastLookY = 0;
+  private lookDownTimeMs = 0;
+  private lookMovedDist = 0;
+  private lookStartedInPhotoMode = false;
   private pendingLookDeltaX = 0;
   private pendingLookDeltaY = 0;
   private pendingZoomDelta = 0;
@@ -60,6 +67,23 @@ export class InputManager {
     }
   }
 
+  public setPhotoMode(active: boolean): void {
+    if (this.photoModeActive === active) {
+      return;
+    }
+    this.photoModeActive = active;
+    if (active) {
+      this.photoEnteredAtMs = performance.now();
+      this.keysDown.clear();
+      this.kbJumpQueued = false;
+      this.kbTorchToggleQueued = false;
+      this.kbInteractQueued = false;
+      this.touchControls.reset();
+    } else {
+      this.lookStartedInPhotoMode = false;
+    }
+  }
+
   public updateAndRead(out: InputState): void {
     if (this.gameplayPaused) {
       this.kbJumpQueued = false;
@@ -83,6 +107,32 @@ export class InputManager {
       out.lookDeltaX = 0;
       out.lookDeltaY = 0;
       out.zoomDelta = 0;
+      return;
+    }
+
+    if (this.photoModeActive) {
+      this.kbJumpQueued = false;
+      this.kbTorchToggleQueued = false;
+      this.kbInteractQueued = false;
+      this.touchControls.consumeJumpQueued();
+      this.touchControls.consumeTorchToggleQueued();
+      this.touchControls.consumeInteractQueued();
+
+      out.moveX = 0;
+      out.moveY = 0;
+      out.moveMagnitude = 0;
+      out.sprint = false;
+      out.jumpQueued = false;
+      out.jumpHeld = false;
+      out.torchToggleQueued = false;
+      out.interactQueued = false;
+      out.lookDeltaX = this.pendingLookDeltaX;
+      out.lookDeltaY = this.pendingLookDeltaY;
+      out.zoomDelta = this.pendingZoomDelta;
+
+      this.pendingLookDeltaX = 0;
+      this.pendingLookDeltaY = 0;
+      this.pendingZoomDelta = 0;
       return;
     }
 
@@ -168,7 +218,7 @@ export class InputManager {
     if (
       this.gameplayPaused ||
       this.lookPointerId !== null ||
-      e.pointerId === this.touchControls.activeJoystickPointerId
+      (!this.photoModeActive && e.pointerId === this.touchControls.activeJoystickPointerId)
     ) {
       return;
     }
@@ -177,20 +227,22 @@ export class InputManager {
       return;
     }
 
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('.touch-control-interactive')) {
-      return;
-    }
-
-    // Reserve the lower-left thumbstick safety zone on touch screens so missed stick edges never jerk camera look
-    if (e.pointerType !== 'mouse') {
-      const vw = window.innerWidth || 1;
-      const vh = window.innerHeight || 1;
-      if (
-        e.clientX < Math.min(vw * 0.32, 176) &&
-        e.clientY > vh - Math.min(vh * 0.35, 180)
-      ) {
+    if (!this.photoModeActive) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.touch-control-interactive')) {
         return;
+      }
+
+      // Reserve the lower-left thumbstick safety zone on touch screens so missed stick edges never jerk camera look
+      if (e.pointerType !== 'mouse') {
+        const vw = window.innerWidth || 1;
+        const vh = window.innerHeight || 1;
+        if (
+          e.clientX < Math.min(vw * 0.32, 176) &&
+          e.clientY > vh - Math.min(vh * 0.35, 180)
+        ) {
+          return;
+        }
       }
     }
 
@@ -199,6 +251,9 @@ export class InputManager {
     this.lookPointerType = e.pointerType;
     this.lastLookX = e.clientX;
     this.lastLookY = e.clientY;
+    this.lookDownTimeMs = performance.now();
+    this.lookMovedDist = 0;
+    this.lookStartedInPhotoMode = this.photoModeActive;
 
     try {
       this.lookSurface.setPointerCapture(e.pointerId);
@@ -226,6 +281,7 @@ export class InputManager {
       dy = e.movementY;
     }
 
+    this.lookMovedDist += Math.hypot(dx, dy);
     this.pendingLookDeltaX += dx;
     this.pendingLookDeltaY += dy;
   };
@@ -234,8 +290,21 @@ export class InputManager {
     if (e.pointerId !== this.lookPointerId) {
       return;
     }
+    const wasTapInPhotoMode =
+      e.type === 'pointerup' &&
+      this.photoModeActive &&
+      this.lookStartedInPhotoMode &&
+      this.lookMovedDist <= 10 &&
+      performance.now() - this.lookDownTimeMs <= 420 &&
+      performance.now() - this.photoEnteredAtMs > 180;
+
     this.lookPointerId = null;
     this.lookPointerType = '';
+    this.lookStartedInPhotoMode = false;
+
+    if (wasTapInPhotoMode) {
+      this.callbacks.onPhotoModeTapExit?.();
+    }
   };
 
   private readonly onWheel = (e: WheelEvent): void => {
@@ -259,6 +328,11 @@ export class InputManager {
         this.callbacks.onEscape?.();
         return;
       }
+      if (e.code === 'KeyP') {
+        e.preventDefault();
+        this.callbacks.onTogglePhotoMode?.();
+        return;
+      }
       if (e.code === 'KeyB' || e.code === 'KeyI') {
         e.preventDefault();
         this.callbacks.onToggleBackpack?.();
@@ -275,7 +349,7 @@ export class InputManager {
       }
     }
 
-    if (this.gameplayPaused) {
+    if (this.gameplayPaused || this.photoModeActive) {
       return;
     }
 

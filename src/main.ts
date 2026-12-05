@@ -1,5 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
+import { MusicSystem } from './audio/MusicSystem';
 import { SoundSystem } from './audio/SoundSystem';
 import { Engine, type FxMode, type WorldScene } from './core/Engine';
 import {
@@ -70,11 +71,18 @@ const survivalState = new SurvivalState();
 const scavengeSystem = new ScavengeSystem();
 const missionSystem = new MissionSystem();
 const soundSystem = new SoundSystem();
+const musicSystem = new MusicSystem();
 
 survivalState.loadFromStorage();
 const gameSettings: GameSettingsData = loadGameSettings(survivalState.audioMuted);
 survivalState.audioMuted = gameSettings.audioMuted;
 soundSystem.setMuted(gameSettings.audioMuted);
+soundSystem.setSfxVolume(gameSettings.sfxVolume);
+musicSystem.setMuted(gameSettings.audioMuted);
+musicSystem.setVolume(gameSettings.musicVolume);
+soundSystem.setOnContextReady((ctx, masterGain) => {
+  musicSystem.attachAudioContext(ctx, masterGain);
+});
 
 let activeCamera: THREE.PerspectiveCamera | null = null;
 let thirdPersonCamera: ThirdPersonCamera | null = null;
@@ -86,6 +94,7 @@ const touchControls = new TouchControlsOverlay(hudRoot);
 const compass = new CompassOverlay(hudRoot);
 
 let appMode: AppMode = 'title';
+let photoModeActive = false;
 let aerialAngle = 0.52;
 let transitionElapsed = 0;
 
@@ -328,8 +337,43 @@ const enterGameplay = (isNewVoyage: boolean): void => {
   syncGameplayPaused();
 };
 
+const enterPhotoMode = (): void => {
+  if (appMode !== 'playing' || photoModeActive) {
+    return;
+  }
+  survivalModal.closeAll();
+  worldMapModal.close();
+  rescueModal.close();
+  titleScreen.closeSettings();
+  photoModeActive = true;
+  hud?.setVisible(false);
+  compass.setVisible(false);
+  touchControls.setVisible(false);
+  survivalModal.setToastHidden(true);
+  hud?.setPhotoModeHintVisible(true);
+  inputManager?.setPhotoMode(true);
+  syncGameplayPaused();
+};
+
+const exitPhotoMode = (): void => {
+  if (!photoModeActive) {
+    return;
+  }
+  photoModeActive = false;
+  hud?.setPhotoModeHintVisible(false);
+  inputManager?.setPhotoMode(false);
+  if (appMode !== 'title') {
+    hud?.setVisible(true);
+    compass.setVisible(true);
+    touchControls.setVisible(true);
+    survivalModal.setToastHidden(false);
+  }
+  syncGameplayPaused();
+};
+
 const returnToTitleScreen = (): void => {
   flushSaveNow();
+  exitPhotoMode();
   survivalModal.closeAll();
   worldMapModal.close();
   rescueModal.close();
@@ -356,6 +400,7 @@ const returnToTitleScreen = (): void => {
 
 const applyAudioMuteToggle = (): void => {
   const muted = soundSystem.toggleMuted();
+  musicSystem.setMuted(muted);
   gameSettings.audioMuted = muted;
   if (survivalState.hasLoadedSave) {
     survivalState.setAudioMuted(muted);
@@ -427,6 +472,16 @@ titleScreen = new TitleScreen(hudRoot, {
     persistSettings();
   },
   onToggleMute: applyAudioMuteToggle,
+  onMusicVolumeChange: (value) => {
+    gameSettings.musicVolume = value;
+    musicSystem.setVolume(value);
+    persistSettings();
+  },
+  onSfxVolumeChange: (value) => {
+    gameSettings.sfxVolume = value;
+    soundSystem.setSfxVolume(value);
+    persistSettings();
+  },
   onSelectFxMode: applyFxMode,
   onReturnToTitle: returnToTitleScreen,
   onSettingsPauseChange: () => {
@@ -461,7 +516,7 @@ rescueModal = new RescueModal(hudRoot, {
 
 inputManager = new InputManager(canvasMount, touchControls, {
   onToggleBackpack: () => {
-    if (appMode === 'title') {
+    if (appMode === 'title' || photoModeActive) {
       return;
     }
     worldMapModal.close();
@@ -471,7 +526,7 @@ inputManager = new InputManager(canvasMount, touchControls, {
     syncGameplayPaused();
   },
   onToggleMap: () => {
-    if (appMode === 'title') {
+    if (appMode === 'title' || photoModeActive) {
       return;
     }
     survivalModal.closeAll();
@@ -481,7 +536,19 @@ inputManager = new InputManager(canvasMount, touchControls, {
     syncGameplayPaused();
   },
   onToggleMute: applyAudioMuteToggle,
+  onTogglePhotoMode: () => {
+    if (photoModeActive) {
+      exitPhotoMode();
+    } else {
+      enterPhotoMode();
+    }
+  },
+  onPhotoModeTapExit: exitPhotoMode,
   onEscape: () => {
+    if (photoModeActive) {
+      exitPhotoMode();
+      return;
+    }
     if (titleScreen.closeSettings()) {
       syncGameplayPaused();
       return;
@@ -532,8 +599,15 @@ hud = new HudOverlay(hudRoot, {
     titleScreen.syncSettings(gameSettings);
   },
   onToggleMute: applyAudioMuteToggle,
+  onTogglePhotoMode: () => {
+    if (photoModeActive) {
+      exitPhotoMode();
+    } else {
+      enterPhotoMode();
+    }
+  },
   onOpenBackpack: () => {
-    if (appMode === 'title') {
+    if (appMode === 'title' || photoModeActive) {
       return;
     }
     worldMapModal.close();
@@ -543,7 +617,7 @@ hud = new HudOverlay(hudRoot, {
     syncGameplayPaused();
   },
   onOpenMap: () => {
-    if (appMode === 'title') {
+    if (appMode === 'title' || photoModeActive) {
       return;
     }
     survivalModal.closeAll();
@@ -599,9 +673,13 @@ const frameInput: InputState = {
 };
 
 const gameWorld: WorldScene = {
-  init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  init(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    renderer?: THREE.WebGLRenderer,
+  ): void {
     activeCamera = camera;
-    islandWorld.init(scene);
+    islandWorld.init(scene, renderer);
     islandWorld.setTimePreset(
       survivalState.timePreset,
       true,
@@ -702,6 +780,13 @@ const gameWorld: WorldScene = {
         activeCamera.lookAt(aerialLookTarget);
       }
       islandWorld.update(deltaSeconds, elapsedSeconds, titleFocusPos);
+      const atmTitle = islandWorld.getAtmosphereState();
+      const weatherTitle = islandWorld.getWeatherState();
+      musicSystem.update(
+        deltaSeconds,
+        atmTitle ? atmTitle.nightFactor : 0.08,
+        weatherTitle ? weatherTitle.stormIntensity : 0,
+      );
       return;
     }
 
@@ -742,6 +827,14 @@ const gameWorld: WorldScene = {
           islandWorld.isRescueFerryDocked(),
         );
 
+        const atmTrans = islandWorld.getAtmosphereState();
+        const weatherTrans = islandWorld.getWeatherState();
+        musicSystem.update(
+          deltaSeconds,
+          atmTrans ? atmTrans.nightFactor : 0.08,
+          weatherTrans ? weatherTrans.stormIntensity : 0,
+        );
+
         if (t >= 1) {
           appMode = 'playing';
         }
@@ -759,7 +852,7 @@ const gameWorld: WorldScene = {
       titleScreen.isSettingsOpen ||
       rescueModal.isOpen;
 
-    if (frameInput.interactQueued && !anyModalOpen) {
+    if (frameInput.interactQueued && !anyModalOpen && !photoModeActive) {
       if (nearestMissionInteract !== null) {
         const missionTarget = nearestMissionInteract;
         switch (missionTarget.action) {
@@ -930,7 +1023,7 @@ const gameWorld: WorldScene = {
       survivalState.setTorchOn(torchEnabled);
     }
 
-    if (!anyModalOpen) {
+    if (!anyModalOpen && !photoModeActive) {
       survivalUpdateScratch.isSprinting = player.isActuallySprinting;
       survivalUpdateScratch.isMoving = player.horizontalSpeed > 0.35;
       survivalUpdateScratch.torchOn = player.isTorchEnabled();
@@ -971,7 +1064,7 @@ const gameWorld: WorldScene = {
       ferryDocked,
     );
 
-    if (anyModalOpen) {
+    if (anyModalOpen || photoModeActive) {
       nearestMissionInteract = null;
       nearestInteractable = null;
     } else if (nearbyMission !== null) {
@@ -1066,13 +1159,19 @@ const gameWorld: WorldScene = {
       soundSystem.playThunderRumble(thunderIntensity, isSheltered);
     }
 
+    const activeNightFactor = atmAfter ? atmAfter.nightFactor : nightFactor;
     soundSystem.update(
       deltaSeconds,
       elapsedSeconds,
       player.position,
-      atmAfter ? atmAfter.nightFactor : nightFactor,
+      activeNightFactor,
       player.consumeFootstep(),
       weatherState ?? undefined,
+    );
+    musicSystem.update(
+      deltaSeconds,
+      activeNightFactor,
+      weatherState ? weatherState.stormIntensity : 0,
     );
   },
 
@@ -1121,6 +1220,7 @@ if (import.meta.hot) {
       flushSaveNow();
     }
     engine?.dispose();
+    musicSystem.dispose();
     soundSystem.dispose();
     inputManager?.dispose();
     titleScreen.dispose();

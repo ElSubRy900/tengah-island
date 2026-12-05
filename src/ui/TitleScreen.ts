@@ -11,6 +11,8 @@ export interface TitleSaveSummary {
 export interface SettingsSnapshot {
   lookSensitivity: number;
   audioMuted: boolean;
+  musicVolume: number;
+  sfxVolume: number;
   fxMode: FxMode;
 }
 
@@ -20,6 +22,8 @@ export interface TitleScreenCallbacks {
   onBeginFresh: () => void;
   onSensitivityChange: (value: number) => void;
   onToggleMute: () => void;
+  onMusicVolumeChange: (value: number) => void;
+  onSfxVolumeChange: (value: number) => void;
   onSelectFxMode: (mode: FxMode) => void;
   onReturnToTitle: () => void;
   onSettingsPauseChange: (open: boolean) => void;
@@ -47,6 +51,10 @@ export class TitleScreen {
   private readonly sensitivitySlider: HTMLInputElement;
   private readonly sensitivityValueEl: HTMLSpanElement;
   private readonly settingsMuteBtn: HTMLButtonElement;
+  private readonly musicSlider: HTMLInputElement;
+  private readonly musicValueEl: HTMLSpanElement;
+  private readonly sfxSlider: HTMLInputElement;
+  private readonly sfxValueEl: HTMLSpanElement;
   private readonly fxButtons = new Map<FxMode, HTMLButtonElement>();
   private readonly returnToTitleBtn: HTMLButtonElement;
 
@@ -80,7 +88,7 @@ export class TitleScreen {
 
     const versionPill = document.createElement('span');
     versionPill.className = 'title-version-pill';
-    versionPill.textContent = 'v0.9.0 • RESCUE MISSION';
+    versionPill.textContent = 'TENGAH ISLAND • v1.0.0';
 
     const actions = document.createElement('div');
     actions.className = 'title-actions';
@@ -198,6 +206,64 @@ export class TitleScreen {
 
     audioGroup.append(audioLabel, this.settingsMuteBtn);
 
+    // Music Volume Slider (0–100%)
+    const musicGroup = document.createElement('div');
+    musicGroup.className = 'settings-group';
+
+    const musicLabelRow = document.createElement('div');
+    musicLabelRow.className = 'settings-label-row';
+
+    const musicLabel = document.createElement('label');
+    musicLabel.className = 'settings-label';
+    musicLabel.htmlFor = 'settings-music-slider';
+    musicLabel.textContent = '🎵 Music Volume';
+
+    this.musicValueEl = document.createElement('span');
+    this.musicValueEl.className = 'settings-value-badge';
+    this.musicValueEl.textContent = '70%';
+
+    musicLabelRow.append(musicLabel, this.musicValueEl);
+
+    this.musicSlider = document.createElement('input');
+    this.musicSlider.id = 'settings-music-slider';
+    this.musicSlider.type = 'range';
+    this.musicSlider.min = '0';
+    this.musicSlider.max = '100';
+    this.musicSlider.step = '1';
+    this.musicSlider.value = '70';
+    this.musicSlider.className = 'settings-slider';
+
+    musicGroup.append(musicLabelRow, this.musicSlider);
+
+    // SFX Volume Slider (0–100%)
+    const sfxGroup = document.createElement('div');
+    sfxGroup.className = 'settings-group';
+
+    const sfxLabelRow = document.createElement('div');
+    sfxLabelRow.className = 'settings-label-row';
+
+    const sfxLabel = document.createElement('label');
+    sfxLabel.className = 'settings-label';
+    sfxLabel.htmlFor = 'settings-sfx-slider';
+    sfxLabel.textContent = '🔊 SFX Volume';
+
+    this.sfxValueEl = document.createElement('span');
+    this.sfxValueEl.className = 'settings-value-badge';
+    this.sfxValueEl.textContent = '85%';
+
+    sfxLabelRow.append(sfxLabel, this.sfxValueEl);
+
+    this.sfxSlider = document.createElement('input');
+    this.sfxSlider.id = 'settings-sfx-slider';
+    this.sfxSlider.type = 'range';
+    this.sfxSlider.min = '0';
+    this.sfxSlider.max = '100';
+    this.sfxSlider.step = '1';
+    this.sfxSlider.value = '85';
+    this.sfxSlider.className = 'settings-slider';
+
+    sfxGroup.append(sfxLabelRow, this.sfxSlider);
+
     // Graphics Mode Selector (120Hz / Ultra / Bloom)
     const fxGroup = document.createElement('div');
     fxGroup.className = 'settings-group';
@@ -230,7 +296,14 @@ export class TitleScreen {
     this.returnToTitleBtn.textContent = '🏝️ Return to Title';
     this.returnToTitleBtn.hidden = true;
 
-    body.append(sensGroup, audioGroup, fxGroup, this.returnToTitleBtn);
+    body.append(
+      sensGroup,
+      audioGroup,
+      musicGroup,
+      sfxGroup,
+      fxGroup,
+      this.returnToTitleBtn,
+    );
     this.settingsModal.append(header, body);
     this.settingsBackdrop.append(this.settingsModal);
 
@@ -247,6 +320,8 @@ export class TitleScreen {
     this.closeSettingsBtn.addEventListener('click', this.onCloseSettingsClick);
     this.sensitivitySlider.addEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.addEventListener('click', this.onSettingsMuteClick);
+    this.musicSlider.addEventListener('input', this.onMusicInput);
+    this.sfxSlider.addEventListener('input', this.onSfxInput);
     fxSegmented.addEventListener('click', this.onFxSegmentClick);
     this.returnToTitleBtn.addEventListener('click', this.onReturnToTitleClick);
     this.fxSegmentedRef = fxSegmented;
@@ -338,6 +413,14 @@ export class TitleScreen {
     this.settingsMuteBtn.classList.toggle('is-muted', snapshot.audioMuted);
     this.settingsMuteBtn.setAttribute('aria-pressed', snapshot.audioMuted ? 'true' : 'false');
 
+    const musicPct = Math.round(Math.max(0, Math.min(1, snapshot.musicVolume)) * 100);
+    this.musicSlider.value = String(musicPct);
+    this.musicValueEl.textContent = `${musicPct}%`;
+
+    const sfxPct = Math.round(Math.max(0, Math.min(1, snapshot.sfxVolume)) * 100);
+    this.sfxSlider.value = String(sfxPct);
+    this.sfxValueEl.textContent = `${sfxPct}%`;
+
     for (const [mode, btn] of this.fxButtons.entries()) {
       const active = mode === snapshot.fxMode;
       btn.classList.toggle('is-active', active);
@@ -364,6 +447,8 @@ export class TitleScreen {
     this.closeSettingsBtn.removeEventListener('click', this.onCloseSettingsClick);
     this.sensitivitySlider.removeEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.removeEventListener('click', this.onSettingsMuteClick);
+    this.musicSlider.removeEventListener('input', this.onMusicInput);
+    this.sfxSlider.removeEventListener('input', this.onSfxInput);
     this.fxSegmentedRef.removeEventListener('click', this.onFxSegmentClick);
     this.returnToTitleBtn.removeEventListener('click', this.onReturnToTitleClick);
 
@@ -442,6 +527,24 @@ export class TitleScreen {
       const clamped = Math.max(0.5, Math.min(2.0, val));
       this.sensitivityValueEl.textContent = `${clamped.toFixed(2)}x`;
       this.callbacks.onSensitivityChange(clamped);
+    }
+  };
+
+  private readonly onMusicInput = (): void => {
+    const val = Number.parseFloat(this.musicSlider.value);
+    if (Number.isFinite(val)) {
+      const pct = Math.round(Math.max(0, Math.min(100, val)));
+      this.musicValueEl.textContent = `${pct}%`;
+      this.callbacks.onMusicVolumeChange(pct / 100);
+    }
+  };
+
+  private readonly onSfxInput = (): void => {
+    const val = Number.parseFloat(this.sfxSlider.value);
+    if (Number.isFinite(val)) {
+      const pct = Math.round(Math.max(0, Math.min(100, val)));
+      this.sfxValueEl.textContent = `${pct}%`;
+      this.callbacks.onSfxVolumeChange(pct / 100);
     }
   };
 

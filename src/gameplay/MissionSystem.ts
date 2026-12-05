@@ -282,7 +282,7 @@ export class MissionSystem {
     if (!this.rescueCompleted) {
       return '🚢 Board MV Merlion at Harbor Pier';
     }
-    return '🏝️ Island Restored — Free-Roam Mode';
+    return '🏝️ Island Restored • Free-Roam';
   }
 
   public update(
