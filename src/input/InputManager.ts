@@ -1,13 +1,22 @@
 import type { TouchControlsOverlay } from '../ui/TouchControlsOverlay';
 import type { InputState } from './InputState';
 
+export interface InputCallbacks {
+  onToggleBackpack?: () => void;
+  onToggleMute?: () => void;
+  onEscape?: () => void;
+}
+
 export class InputManager {
   private readonly lookSurface: HTMLElement;
   private readonly touchControls: TouchControlsOverlay;
+  private readonly callbacks: InputCallbacks;
 
   private readonly keysDown = new Set<string>();
   private kbJumpQueued = false;
   private kbTorchToggleQueued = false;
+  private kbInteractQueued = false;
+  private gameplayPaused = false;
 
   private lookPointerId: number | null = null;
   private lastLookX = 0;
@@ -16,9 +25,14 @@ export class InputManager {
   private pendingLookDeltaY = 0;
   private pendingZoomDelta = 0;
 
-  constructor(lookSurface: HTMLElement, touchControls: TouchControlsOverlay) {
+  constructor(
+    lookSurface: HTMLElement,
+    touchControls: TouchControlsOverlay,
+    callbacks: InputCallbacks = {},
+  ) {
     this.lookSurface = lookSurface;
     this.touchControls = touchControls;
+    this.callbacks = callbacks;
 
     this.lookSurface.addEventListener('pointerdown', this.onLookPointerDown);
     this.lookSurface.addEventListener('pointermove', this.onLookPointerMove);
@@ -34,7 +48,42 @@ export class InputManager {
     document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
+  public setGameplayPaused(paused: boolean): void {
+    if (this.gameplayPaused === paused) {
+      return;
+    }
+    this.gameplayPaused = paused;
+    if (paused) {
+      this.clearAllInputs();
+    }
+  }
+
   public updateAndRead(out: InputState): void {
+    if (this.gameplayPaused) {
+      this.kbJumpQueued = false;
+      this.kbTorchToggleQueued = false;
+      this.kbInteractQueued = false;
+      this.pendingLookDeltaX = 0;
+      this.pendingLookDeltaY = 0;
+      this.pendingZoomDelta = 0;
+      this.touchControls.consumeJumpQueued();
+      this.touchControls.consumeTorchToggleQueued();
+      this.touchControls.consumeInteractQueued();
+
+      out.moveX = 0;
+      out.moveY = 0;
+      out.moveMagnitude = 0;
+      out.sprint = false;
+      out.jumpQueued = false;
+      out.jumpHeld = false;
+      out.torchToggleQueued = false;
+      out.interactQueued = false;
+      out.lookDeltaX = 0;
+      out.lookDeltaY = 0;
+      out.zoomDelta = 0;
+      return;
+    }
+
     let kbX = 0;
     let kbY = 0;
     if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) kbX -= 1;
@@ -83,6 +132,10 @@ export class InputManager {
     out.torchToggleQueued = this.kbTorchToggleQueued || touchTorchQueued;
     this.kbTorchToggleQueued = false;
 
+    const touchInteractQueued = this.touchControls.consumeInteractQueued();
+    out.interactQueued = this.kbInteractQueued || touchInteractQueued;
+    this.kbInteractQueued = false;
+
     out.lookDeltaX = this.pendingLookDeltaX;
     out.lookDeltaY = this.pendingLookDeltaY;
     out.zoomDelta = this.pendingZoomDelta;
@@ -110,7 +163,7 @@ export class InputManager {
   }
 
   private readonly onLookPointerDown = (e: PointerEvent): void => {
-    if (this.lookPointerId !== null) {
+    if (this.gameplayPaused || this.lookPointerId !== null) {
       return;
     }
 
@@ -144,7 +197,7 @@ export class InputManager {
   };
 
   private readonly onLookPointerMove = (e: PointerEvent): void => {
-    if (e.pointerId !== this.lookPointerId) {
+    if (this.gameplayPaused || e.pointerId !== this.lookPointerId) {
       return;
     }
     this.pendingLookDeltaX += e.clientX - this.lastLookX;
@@ -161,6 +214,9 @@ export class InputManager {
   };
 
   private readonly onWheel = (e: WheelEvent): void => {
+    if (this.gameplayPaused) {
+      return;
+    }
     this.pendingZoomDelta += e.deltaY;
   };
 
@@ -169,6 +225,30 @@ export class InputManager {
   };
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (e.metaKey || e.ctrlKey || e.altKey) {
+      return;
+    }
+
+    if (!e.repeat) {
+      if (e.code === 'Escape') {
+        this.callbacks.onEscape?.();
+        return;
+      }
+      if (e.code === 'KeyB' || e.code === 'KeyI') {
+        e.preventDefault();
+        this.callbacks.onToggleBackpack?.();
+        return;
+      }
+      if (e.code === 'KeyM') {
+        this.callbacks.onToggleMute?.();
+        return;
+      }
+    }
+
+    if (this.gameplayPaused) {
+      return;
+    }
+
     if (
       e.code === 'Space' ||
       e.code === 'ArrowUp' ||
@@ -184,6 +264,9 @@ export class InputManager {
     }
     if (e.code === 'KeyF' && !e.repeat) {
       this.kbTorchToggleQueued = true;
+    }
+    if (e.code === 'KeyE' && !e.repeat) {
+      this.kbInteractQueued = true;
     }
     this.keysDown.add(e.code);
   };
@@ -206,6 +289,7 @@ export class InputManager {
     this.keysDown.clear();
     this.kbJumpQueued = false;
     this.kbTorchToggleQueued = false;
+    this.kbInteractQueued = false;
     this.lookPointerId = null;
     this.pendingLookDeltaX = 0;
     this.pendingLookDeltaY = 0;

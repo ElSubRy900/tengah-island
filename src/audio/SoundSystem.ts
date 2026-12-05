@@ -1,0 +1,710 @@
+import type * as THREE from 'three';
+import type { FootstepEvent } from '../player/PlayerController';
+import type { ConsumableType } from '../gameplay/SurvivalTypes';
+import {
+  BRIDGE_BOUNDS,
+  STREET_BOUNDS,
+  getDirtPathFactor,
+  getTerrainHeight,
+  isOnPier,
+  sampleStreamChannel,
+} from '../world/Terrain';
+
+export type FootstepSurface = 'wood' | 'water' | 'asphalt' | 'sand' | 'grass';
+
+const AMBIENT_UPDATE_INTERVAL = 0.065;
+const NOISE_DURATION_SEC = 3.0;
+
+function isInsideBuilding(x: number, z: number): boolean {
+  // TENGAH MART interior
+  if (x >= -24 && x <= -12 && z >= -21 && z <= -11) {
+    return true;
+  }
+  // KOPI CAFE interior
+  if (x >= 12.2 && x <= 24.8 && z >= -21.7 && z <= -11.3) {
+    return true;
+  }
+  // Void-Deck Plaza under cover
+  if (x >= 12 && x <= 30 && z >= 12 && z <= 30) {
+    return true;
+  }
+  return false;
+}
+
+export function detectFootstepSurface(x: number, y: number, z: number): FootstepSurface {
+  // 1. Wood (Harbor Pier, Rainforest Footbridge, KOPI CAFE deck & patio)
+  if (isOnPier(x, z)) {
+    return 'wood';
+  }
+  if (
+    x >= BRIDGE_BOUNDS.minX - 0.4 &&
+    x <= BRIDGE_BOUNDS.maxX + 0.4 &&
+    Math.abs(z - BRIDGE_BOUNDS.centerZ) <= BRIDGE_BOUNDS.halfWidthZ + 0.05 &&
+    y >= 2.0
+  ) {
+    return 'wood';
+  }
+  if (x >= 12.0 && x <= 25.0 && z >= -21.9 && z <= -6.0 && y >= 2.05) {
+    return 'wood';
+  }
+
+  // 2. Water wading (coastal surf or shallow rainforest brook)
+  const terrainY = getTerrainHeight(x, z);
+  const stream = sampleStreamChannel(x, z);
+  if (
+    terrainY < 0.08 ||
+    (stream !== null && stream.dist <= 3.6 && y <= stream.waterY + 0.12)
+  ) {
+    return 'water';
+  }
+
+  // 3. Asphalt / Concrete (roads, sidewalks, Void-Deck Plaza, TENGAH MART, Bus Shelter bay)
+  const absX = Math.abs(x);
+  const absZ = Math.abs(z);
+  const onRoad =
+    (absX <= STREET_BOUNDS.roadHalfWidth &&
+      z >= STREET_BOUNDS.nsMinZ &&
+      z <= STREET_BOUNDS.nsMaxZ) ||
+    (absZ <= STREET_BOUNDS.roadHalfWidth &&
+      x >= STREET_BOUNDS.ewMinX &&
+      x <= STREET_BOUNDS.ewMaxX);
+  const onSidewalk =
+    (absX <= STREET_BOUNDS.sidewalkOuterX &&
+      z >= STREET_BOUNDS.sidewalkNsMinZ &&
+      z <= STREET_BOUNDS.sidewalkNsMaxZ) ||
+    (absZ <= STREET_BOUNDS.sidewalkOuterX &&
+      x >= STREET_BOUNDS.sidewalkEwMinX &&
+      x <= STREET_BOUNDS.sidewalkEwMaxX);
+  const onPlaza = x >= 6.0 && x <= 30.2 && z >= 6.0 && z <= 30.2;
+  const inMart = x >= -24.2 && x <= -11.8 && z >= -21.2 && z <= -6.0;
+  const inBusBay = x >= -11.8 && x <= -6.2 && z >= 12.2 && z <= 20.8;
+
+  if (onRoad || onSidewalk || onPlaza || inMart || inBusBay) {
+    return 'asphalt';
+  }
+
+  // 4. Sand / Packed Dirt trail
+  if (terrainY < 1.35 || getDirtPathFactor(x, z) > 0.32) {
+    return 'sand';
+  }
+
+  // 5. Equatorial Grass / Moss
+  return 'grass';
+}
+
+export class SoundSystem {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private ambientBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+
+  private oceanGain: GainNode | null = null;
+  private oceanFilter: BiquadFilterNode | null = null;
+  private streamGain: GainNode | null = null;
+  private breezeGain: GainNode | null = null;
+
+  private whiteNoiseBuffer: AudioBuffer | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
+  private readonly loopingNodes: AudioScheduledSourceNode[] = [];
+
+  private mutedValue = false;
+  private isDisposed = false;
+  private ambientTimer = 0;
+  private cricketCooldown = 2.0;
+
+  private readonly boundUnlock = (): void => {
+    this.unlock();
+  };
+
+  constructor() {
+    window.addEventListener('pointerdown', this.boundUnlock, { passive: true });
+    window.addEventListener('keydown', this.boundUnlock, { passive: true });
+  }
+
+  public isMuted(): boolean {
+    return this.mutedValue;
+  }
+
+  public setMuted(muted: boolean): void {
+    this.mutedValue = muted;
+    if (this.ctx && this.masterGain) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.72, now, 0.04);
+    }
+  }
+
+  public toggleMuted(): boolean {
+    this.setMuted(!this.mutedValue);
+    return this.mutedValue;
+  }
+
+  public update(
+    deltaSeconds: number,
+    elapsedSeconds: number,
+    playerPos: THREE.Vector3,
+    nightFactor: number,
+    footstep: FootstepEvent | null,
+  ): void {
+    if (this.isDisposed || !this.ctx || this.ctx.state !== 'running') {
+      return;
+    }
+
+    if (footstep) {
+      this.playFootstep(
+        playerPos.x,
+        playerPos.y,
+        playerPos.z,
+        footstep.isSprint,
+        footstep.isLanding,
+      );
+    }
+
+    const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
+    this.ambientTimer += dt;
+    if (this.ambientTimer >= AMBIENT_UPDATE_INTERVAL) {
+      this.ambientTimer = 0;
+      this.updateAmbientBeds(playerPos.x, playerPos.y, playerPos.z, elapsedSeconds);
+    }
+
+    // Occasional soft tropical night crickets when Dusk/Night approaches
+    if (nightFactor > 0.25 && !this.mutedValue) {
+      this.cricketCooldown -= dt;
+      if (this.cricketCooldown <= 0) {
+        const indoors = isInsideBuilding(playerPos.x, playerPos.z);
+        const onPier = isOnPier(playerPos.x, playerPos.z);
+        const envScale = indoors ? 0.25 : onPier ? 0.3 : 1.0;
+        if (envScale > 0.2) {
+          this.playCricketChirp(nightFactor * envScale);
+        }
+        this.cricketCooldown = 1.6 + Math.random() * 2.8;
+      }
+    }
+  }
+
+  public playTorchClick(enabled: boolean): void {
+    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    const startFreq = enabled ? 1150 : 760;
+    const endFreq = enabled ? 1780 : 480;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.038);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(now);
+    osc.stop(now + 0.055);
+  }
+
+  public playPickupChime(): void {
+    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    this.playTone(587.33, now, 0.14, 0.09, 'sine');
+    this.playTone(880.0, now + 0.065, 0.19, 0.1, 'triangle');
+  }
+
+  public playNoteChime(): void {
+    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    this.playTone(523.25, now, 0.22, 0.085, 'sine');
+    this.playTone(659.25, now + 0.08, 0.24, 0.085, 'sine');
+    this.playTone(783.99, now + 0.16, 0.34, 0.09, 'triangle');
+  }
+
+  public playConsumeChime(type: ConsumableType): void {
+    if (!this.ctx || !this.sfxBus || this.mutedValue || this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (type === 'water') {
+      this.playTone(440, now, 0.12, 0.08, 'sine');
+      this.playTone(620, now + 0.06, 0.18, 0.085, 'sine');
+    } else if (type === 'battery') {
+      this.playTone(493.88, now, 0.1, 0.075, 'triangle');
+      this.playTone(739.99, now + 0.05, 0.18, 0.08, 'sine');
+    } else {
+      this.playTone(392, now, 0.14, 0.08, 'sine');
+      this.playTone(523.25, now + 0.07, 0.22, 0.085, 'sine');
+    }
+  }
+
+  public dispose(): void {
+    if (this.isDisposed) {
+      return;
+    }
+    this.isDisposed = true;
+
+    window.removeEventListener('pointerdown', this.boundUnlock);
+    window.removeEventListener('keydown', this.boundUnlock);
+
+    for (let i = 0; i < this.loopingNodes.length; i += 1) {
+      try {
+        this.loopingNodes[i].stop();
+        this.loopingNodes[i].disconnect();
+      } catch {
+        // Ignore already stopped audio nodes
+      }
+    }
+    this.loopingNodes.length = 0;
+
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+    }
+    this.masterGain = null;
+    this.ambientBus = null;
+    this.sfxBus = null;
+    this.oceanGain = null;
+    this.oceanFilter = null;
+    this.streamGain = null;
+    this.breezeGain = null;
+    this.whiteNoiseBuffer = null;
+    this.pinkNoiseBuffer = null;
+  }
+
+  private unlock(): void {
+    if (this.isDisposed) {
+      return;
+    }
+
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext;
+      if (!AudioCtx) {
+        return;
+      }
+      this.ctx = new AudioCtx();
+      this.buildAudioGraph(this.ctx);
+    }
+
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
+  private buildAudioGraph(ctx: AudioContext): void {
+    this.whiteNoiseBuffer = this.createNoiseBuffer(ctx, false);
+    this.pinkNoiseBuffer = this.createNoiseBuffer(ctx, true);
+
+    this.masterGain = ctx.createGain();
+    this.masterGain.gain.value = this.mutedValue ? 0 : 0.72;
+    this.masterGain.connect(ctx.destination);
+
+    this.ambientBus = ctx.createGain();
+    this.ambientBus.gain.value = 0.85;
+    this.ambientBus.connect(this.masterGain);
+
+    this.sfxBus = ctx.createGain();
+    this.sfxBus.gain.value = 0.9;
+    this.sfxBus.connect(this.masterGain);
+
+    // 1. Ocean surf bed (pink noise -> gentle wave-modulated lowpass)
+    const oceanSrc = ctx.createBufferSource();
+    oceanSrc.buffer = this.pinkNoiseBuffer;
+    oceanSrc.loop = true;
+
+    this.oceanFilter = ctx.createBiquadFilter();
+    this.oceanFilter.type = 'lowpass';
+    this.oceanFilter.frequency.value = 260;
+    this.oceanFilter.Q.value = 0.65;
+
+    const oceanLfo = ctx.createOscillator();
+    oceanLfo.type = 'sine';
+    oceanLfo.frequency.value = 0.13;
+    const oceanLfoGain = ctx.createGain();
+    oceanLfoGain.gain.value = 110;
+    oceanLfo.connect(oceanLfoGain);
+    oceanLfoGain.connect(this.oceanFilter.frequency);
+
+    this.oceanGain = ctx.createGain();
+    this.oceanGain.gain.value = 0.0;
+
+    oceanSrc.connect(this.oceanFilter);
+    this.oceanFilter.connect(this.oceanGain);
+    this.oceanGain.connect(this.ambientBus);
+
+    oceanSrc.start();
+    oceanLfo.start();
+    this.loopingNodes.push(oceanSrc, oceanLfo);
+
+    // 2. Rainforest stream babble bed (dual bandpass filters)
+    const streamSrc = ctx.createBufferSource();
+    streamSrc.buffer = this.pinkNoiseBuffer;
+    streamSrc.loop = true;
+
+    const streamBandLow = ctx.createBiquadFilter();
+    streamBandLow.type = 'bandpass';
+    streamBandLow.frequency.value = 950;
+    streamBandLow.Q.value = 1.25;
+
+    const streamBandHigh = ctx.createBiquadFilter();
+    streamBandHigh.type = 'bandpass';
+    streamBandHigh.frequency.value = 2200;
+    streamBandHigh.Q.value = 1.8;
+
+    const streamLfo = ctx.createOscillator();
+    streamLfo.type = 'sine';
+    streamLfo.frequency.value = 0.42;
+    const streamLfoGain = ctx.createGain();
+    streamLfoGain.gain.value = 220;
+    streamLfo.connect(streamLfoGain);
+    streamLfoGain.connect(streamBandHigh.frequency);
+
+    this.streamGain = ctx.createGain();
+    this.streamGain.gain.value = 0.0;
+
+    streamSrc.connect(streamBandLow);
+    streamSrc.connect(streamBandHigh);
+    streamBandLow.connect(this.streamGain);
+    streamBandHigh.connect(this.streamGain);
+    this.streamGain.connect(this.ambientBus);
+
+    streamSrc.start();
+    streamLfo.start();
+    this.loopingNodes.push(streamSrc, streamLfo);
+
+    // 3. Soft tropical palm breeze bed
+    const breezeSrc = ctx.createBufferSource();
+    breezeSrc.buffer = this.pinkNoiseBuffer;
+    breezeSrc.loop = true;
+
+    const breezeFilter = ctx.createBiquadFilter();
+    breezeFilter.type = 'bandpass';
+    breezeFilter.frequency.value = 420;
+    breezeFilter.Q.value = 0.85;
+
+    const breezeLfo = ctx.createOscillator();
+    breezeLfo.type = 'sine';
+    breezeLfo.frequency.value = 0.09;
+    const breezeLfoGain = ctx.createGain();
+    breezeLfoGain.gain.value = 130;
+    breezeLfo.connect(breezeLfoGain);
+    breezeLfoGain.connect(breezeFilter.frequency);
+
+    this.breezeGain = ctx.createGain();
+    this.breezeGain.gain.value = 0.018;
+
+    breezeSrc.connect(breezeFilter);
+    breezeFilter.connect(this.breezeGain);
+    this.breezeGain.connect(this.ambientBus);
+
+    breezeSrc.start();
+    breezeLfo.start();
+    this.loopingNodes.push(breezeSrc, breezeLfo);
+  }
+
+  private createNoiseBuffer(ctx: AudioContext, pink: boolean): AudioBuffer {
+    const sampleRate = ctx.sampleRate;
+    const length = Math.floor(sampleRate * NOISE_DURATION_SEC);
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+
+    if (!pink) {
+      for (let i = 0; i < length; i += 1) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      return buffer;
+    }
+
+    // Paul Kellet pink noise filter
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    let b3 = 0;
+    let b4 = 0;
+    let b5 = 0;
+    let b6 = 0;
+    for (let i = 0; i < length; i += 1) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.969 * b2 + white * 0.153852;
+      b3 = 0.8665 * b3 + white * 0.3104856;
+      b4 = 0.55 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.016898;
+      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+      b6 = white * 0.115926;
+    }
+
+    // Smooth crossfade loop seam
+    const seamSamples = Math.min(512, Math.floor(length * 0.05));
+    for (let i = 0; i < seamSamples; i += 1) {
+      const alpha = i / seamSamples;
+      data[i] = data[i] * alpha + data[length - seamSamples + i] * (1 - alpha);
+    }
+
+    return buffer;
+  }
+
+  private updateAmbientBeds(
+    px: number,
+    py: number,
+    pz: number,
+    elapsedSeconds: number,
+  ): void {
+    if (!this.ctx || !this.oceanGain || !this.streamGain || !this.breezeGain) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const indoors = isInsideBuilding(px, pz);
+    const indoorDamp = indoors ? 0.42 : 1.0;
+
+    // 1. Ocean surf proximity via terrain elevation & pier check
+    let oceanWeight = 0;
+    if (isOnPier(px, pz)) {
+      oceanWeight = 0.92;
+    } else {
+      const centerH = getTerrainHeight(px, pz);
+      if (centerH < 1.2) {
+        oceanWeight = Math.max(0.45, Math.min(1.0, (1.8 - centerH) / 2.2));
+      } else {
+        let minProbeH = centerH;
+        const probes: readonly [number, number] = [22, 44];
+        for (let r = 0; r < probes.length; r += 1) {
+          const dist = probes[r];
+          minProbeH = Math.min(
+            minProbeH,
+            getTerrainHeight(px + dist, pz),
+            getTerrainHeight(px - dist, pz),
+            getTerrainHeight(px, pz + dist),
+            getTerrainHeight(px, pz - dist),
+          );
+        }
+        if (minProbeH < 0.85) {
+          oceanWeight = Math.max(0, Math.min(0.75, (1.2 - minProbeH) * 0.38));
+        }
+      }
+    }
+
+    const waveSwell = 0.72 + 0.28 * Math.sin(elapsedSeconds * 0.46);
+    const targetOcean = oceanWeight * 0.125 * waveSwell * indoorDamp;
+    this.oceanGain.gain.setTargetAtTime(targetOcean, now, 0.22);
+
+    // 2. Rainforest stream proximity
+    const streamQuery = sampleStreamChannel(px, pz);
+    let streamWeight = 0;
+    if (streamQuery !== null && streamQuery.dist < 38) {
+      streamWeight = Math.max(0, 1 - streamQuery.dist / 38);
+      streamWeight = streamWeight * streamWeight;
+    }
+    const targetStream = streamWeight * 0.14 * (indoors ? 0.25 : 1.0);
+    this.streamGain.gain.setTargetAtTime(targetStream, now, 0.18);
+
+    // 3. Tropical breeze (boosted softly on higher ridges)
+    const ridgeBoost = py > 8 ? Math.min(1.85, 1 + (py - 8) * 0.048) : 1.0;
+    const breezeSwell = 0.78 + 0.22 * Math.sin(elapsedSeconds * 0.28 + 1.3);
+    const targetBreeze = 0.024 * ridgeBoost * breezeSwell * (indoors ? 0.35 : 1.0);
+    this.breezeGain.gain.setTargetAtTime(targetBreeze, now, 0.25);
+  }
+
+  private playFootstep(
+    px: number,
+    py: number,
+    pz: number,
+    isSprint: boolean,
+    isLanding: boolean,
+  ): void {
+    if (
+      !this.ctx ||
+      !this.sfxBus ||
+      !this.whiteNoiseBuffer ||
+      !this.pinkNoiseBuffer ||
+      this.mutedValue
+    ) {
+      return;
+    }
+
+    const surface = detectFootstepSurface(px, py, pz);
+    const now = this.ctx.currentTime;
+    const varPitch = 0.92 + Math.random() * 0.16;
+    const intensity = isLanding ? 1.25 : isSprint ? 1.08 : 0.85;
+
+    if (surface === 'wood') {
+      // Hollow timber thud + warm plank resonance
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(145 * varPitch, now);
+      osc.frequency.exponentialRampToValueAtTime(62 * varPitch, now + 0.075);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.085 * intensity, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.095);
+
+      this.playNoiseBurst(
+        this.pinkNoiseBuffer,
+        'bandpass',
+        680 * varPitch,
+        1.8,
+        0.045 * intensity,
+        0.055,
+      );
+    } else if (surface === 'water') {
+      // Soft shallow splash
+      this.playNoiseBurst(
+        this.whiteNoiseBuffer,
+        'bandpass',
+        1450 * varPitch,
+        0.95,
+        0.09 * intensity,
+        0.14,
+      );
+      this.playNoiseBurst(
+        this.pinkNoiseBuffer,
+        'lowpass',
+        520 * varPitch,
+        0.8,
+        0.065 * intensity,
+        0.11,
+      );
+    } else if (surface === 'asphalt') {
+      // Crisp muted shoe tap
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(185 * varPitch, now);
+      osc.frequency.exponentialRampToValueAtTime(75 * varPitch, now + 0.04);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.055 * intensity, now + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
+
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.start(now);
+      osc.stop(now + 0.052);
+
+      this.playNoiseBurst(
+        this.whiteNoiseBuffer,
+        'bandpass',
+        1600 * varPitch,
+        1.4,
+        0.032 * intensity,
+        0.036,
+      );
+    } else if (surface === 'sand') {
+      // Soft grainy brush
+      this.playNoiseBurst(
+        this.whiteNoiseBuffer,
+        'bandpass',
+        1950 * varPitch,
+        0.75,
+        0.048 * intensity,
+        0.085,
+      );
+    } else {
+      // Grass / moss rustle
+      this.playNoiseBurst(
+        this.pinkNoiseBuffer,
+        'bandpass',
+        1150 * varPitch,
+        0.9,
+        0.046 * intensity,
+        0.08,
+      );
+    }
+  }
+
+  private playNoiseBurst(
+    buffer: AudioBuffer,
+    filterType: BiquadFilterType,
+    freq: number,
+    q: number,
+    peakGain: number,
+    durationSec: number,
+  ): void {
+    if (!this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const offset = Math.random() * Math.max(0.1, NOISE_DURATION_SEC - durationSec - 0.1);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.value = freq;
+    filter.Q.value = q;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peakGain, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxBus);
+
+    src.start(now, offset, durationSec + 0.01);
+  }
+
+  private playCricketChirp(intensity: number): void {
+    if (!this.ctx || !this.ambientBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const pulses = 3 + Math.floor(Math.random() * 2);
+    const baseFreq = 4150 + Math.random() * 350;
+    const vol = Math.min(0.032, 0.022 * intensity);
+
+    for (let i = 0; i < pulses; i += 1) {
+      const t0 = now + i * 0.068;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq, t0);
+      osc.frequency.linearRampToValueAtTime(baseFreq + 140, t0 + 0.025);
+
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(vol, t0 + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.044);
+
+      osc.connect(gain);
+      gain.connect(this.ambientBus);
+      osc.start(t0);
+      osc.stop(t0 + 0.05);
+    }
+  }
+
+  private playTone(
+    freq: number,
+    startTime: number,
+    durationSec: number,
+    peakGain: number,
+    type: OscillatorType,
+  ): void {
+    if (!this.ctx || !this.sfxBus) {
+      return;
+    }
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, startTime);
+
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
+
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.start(startTime);
+    osc.stop(startTime + durationSec + 0.01);
+  }
+}

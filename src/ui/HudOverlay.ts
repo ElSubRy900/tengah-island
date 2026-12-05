@@ -5,11 +5,15 @@ import type { ZoneName } from '../world/Terrain';
 export interface HudCallbacks {
   onCycleTime?: () => void;
   onToggleFx?: () => void;
+  onToggleMute?: () => void;
+  onOpenBackpack?: () => void;
+  onZoneDiscovered?: (zone: ZoneName) => void;
 }
 
 const HINT_FADE_DELAY_MS = 5500;
 const ZONE_BANNER_HOLD_MS = 1650;
 const TOTAL_NAMED_ZONES = 6;
+const SURVIVAL_HUD_INTERVAL_SEC = 0.1;
 
 const TIME_PRESET_LABELS: Record<TimePreset, string> = {
   sunset: '🌅 Sunset',
@@ -25,14 +29,33 @@ const FX_MODE_LABELS: Record<FxMode, string> = {
   bloom: '🌟 FX: BLOOM',
 };
 
+interface BarDomState {
+  fill: HTMLSpanElement;
+  item: HTMLDivElement;
+  lastScale: number;
+  lastLow: boolean;
+}
+
 export class HudOverlay {
+  private readonly topLeftContainer: HTMLDivElement;
   private readonly badgeElement: HTMLElement;
   private readonly zoneElement: HTMLSpanElement;
   private readonly fpsElement: HTMLSpanElement;
+  private readonly survivalPanel: HTMLDivElement;
+  private readonly bagButton: HTMLButtonElement;
+  private readonly bagSuppliesText: HTMLSpanElement;
+  private readonly bagNotesBadge: HTMLSpanElement;
+
+  private readonly staminaBar: BarDomState;
+  private readonly hydrationBar: BarDomState;
+  private readonly energyBar: BarDomState;
+  private readonly batteryBar: BarDomState;
+
   private readonly hintElement: HTMLElement;
   private readonly quickControlsElement: HTMLElement;
   private readonly timeButton: HTMLButtonElement;
   private readonly fxButton: HTMLButtonElement;
+  private readonly muteButton: HTMLButtonElement;
 
   private readonly zoneBannerElement: HTMLElement;
   private readonly zoneBannerKicker: HTMLSpanElement;
@@ -45,11 +68,20 @@ export class HudOverlay {
   private lastRenderedZone: ZoneName | null = null;
   private lastTimePreset: TimePreset = 'sunset';
   private lastFxMode: FxMode = '120hz';
+  private lastAudioMuted = false;
+  private lastBagSupplies = 0;
+  private lastBagNotesRead = 0;
+  private lastBagNotesTotal = 6;
+  private lastNotesComplete = false;
+  private lastStatsUpdateSec = -1;
   private hintFadeTimeoutId: number | null = null;
   private zoneBannerTimeoutId: number | null = null;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks = {}) {
     this.callbacks = callbacks;
+
+    this.topLeftContainer = document.createElement('div');
+    this.topLeftContainer.className = 'hud-top-left';
 
     this.badgeElement = document.createElement('header');
     this.badgeElement.id = 'hud-status-badge';
@@ -58,7 +90,7 @@ export class HudOverlay {
 
     const titleElement = document.createElement('h1');
     titleElement.className = 'hud-title';
-    titleElement.textContent = 'TENGAH ISLAND • v0.5.0 VISUAL UPGRADE';
+    titleElement.textContent = 'TENGAH ISLAND • v0.6.0 SURVIVAL';
 
     const metaRow = document.createElement('div');
     metaRow.className = 'hud-meta-row';
@@ -91,11 +123,53 @@ export class HudOverlay {
     metaRow.append(zoneWrapper, dividerElement, this.fpsElement);
     this.badgeElement.append(titleElement, metaRow);
 
-    // Top-right Atmosphere & Graphics Mode Quick Pill
+    // Compact GPU-composited (transform: scaleX) survival micro-bars
+    this.survivalPanel = document.createElement('div');
+    this.survivalPanel.id = 'hud-survival-panel';
+    this.survivalPanel.className = 'hud-survival-panel';
+    this.survivalPanel.setAttribute('aria-label', 'Survival meters');
+
+    this.staminaBar = this.createBarItem('⚡', 'is-stamina', 'Stamina');
+    this.hydrationBar = this.createBarItem('💧', 'is-hydration', 'Hydration');
+    this.energyBar = this.createBarItem('🥫', 'is-energy', 'Energy');
+    this.batteryBar = this.createBarItem('🔦', 'is-battery', 'Torch battery');
+
+    this.survivalPanel.append(
+      this.staminaBar.item,
+      this.hydrationBar.item,
+      this.energyBar.item,
+      this.batteryBar.item,
+    );
+
+    // Compact Backpack & Journal toggle button
+    this.bagButton = document.createElement('button');
+    this.bagButton.id = 'hud-bag-btn';
+    this.bagButton.type = 'button';
+    this.bagButton.className = 'hud-bag-btn touch-control-interactive';
+    this.bagButton.setAttribute('aria-label', 'Open backpack and island lore journal');
+
+    this.bagSuppliesText = document.createElement('span');
+    this.bagSuppliesText.className = 'hud-bag-text';
+    this.bagSuppliesText.textContent = '🎒 BAG • 0';
+
+    const bagSep = document.createElement('span');
+    bagSep.className = 'hud-bag-sep';
+    bagSep.setAttribute('aria-hidden', 'true');
+    bagSep.textContent = '|';
+
+    this.bagNotesBadge = document.createElement('span');
+    this.bagNotesBadge.className = 'hud-bag-notes';
+    this.bagNotesBadge.textContent = '📄 0/6';
+
+    this.bagButton.append(this.bagSuppliesText, bagSep, this.bagNotesBadge);
+
+    this.topLeftContainer.append(this.badgeElement, this.survivalPanel, this.bagButton);
+
+    // Top-right Atmosphere, Graphics & Audio Mute Quick Pill
     this.quickControlsElement = document.createElement('nav');
     this.quickControlsElement.id = 'hud-quick-controls';
     this.quickControlsElement.className = 'hud-quick-controls touch-control-interactive';
-    this.quickControlsElement.setAttribute('aria-label', 'Atmosphere and graphics controls');
+    this.quickControlsElement.setAttribute('aria-label', 'Atmosphere, graphics, and audio controls');
 
     this.timeButton = document.createElement('button');
     this.timeButton.id = 'hud-time-btn';
@@ -104,9 +178,9 @@ export class HudOverlay {
     this.timeButton.setAttribute('aria-label', 'Cycle time of day preset');
     this.timeButton.textContent = TIME_PRESET_LABELS[this.lastTimePreset];
 
-    const pillDivider = document.createElement('span');
-    pillDivider.className = 'hud-pill-divider';
-    pillDivider.setAttribute('aria-hidden', 'true');
+    const pillDivider1 = document.createElement('span');
+    pillDivider1.className = 'hud-pill-divider';
+    pillDivider1.setAttribute('aria-hidden', 'true');
 
     this.fxButton = document.createElement('button');
     this.fxButton.id = 'hud-fx-btn';
@@ -116,7 +190,25 @@ export class HudOverlay {
     this.fxButton.setAttribute('aria-pressed', 'false');
     this.fxButton.textContent = FX_MODE_LABELS[this.lastFxMode];
 
-    this.quickControlsElement.append(this.timeButton, pillDivider, this.fxButton);
+    const pillDivider2 = document.createElement('span');
+    pillDivider2.className = 'hud-pill-divider';
+    pillDivider2.setAttribute('aria-hidden', 'true');
+
+    this.muteButton = document.createElement('button');
+    this.muteButton.id = 'hud-mute-btn';
+    this.muteButton.type = 'button';
+    this.muteButton.className = 'hud-pill-btn hud-mute-btn touch-control-interactive';
+    this.muteButton.setAttribute('aria-label', 'Toggle audio mute');
+    this.muteButton.setAttribute('aria-pressed', 'false');
+    this.muteButton.textContent = '🔊';
+
+    this.quickControlsElement.append(
+      this.timeButton,
+      pillDivider1,
+      this.fxButton,
+      pillDivider2,
+      this.muteButton,
+    );
 
     // First-visit zone discovery banner
     this.zoneBannerElement = document.createElement('div');
@@ -142,10 +234,10 @@ export class HudOverlay {
     this.hintElement.id = 'hud-controls-hint';
     this.hintElement.className = 'hud-controls-hint';
     this.hintElement.textContent =
-      'Left thumb: Move • Right drag: Look • WASD + Space + Shift + F Torch';
+      'Left thumb: Move • Right drag: Look • E Interact • B Bag • F Torch';
 
     root.append(
-      this.badgeElement,
+      this.topLeftContainer,
       this.quickControlsElement,
       this.zoneBannerElement,
       this.hintElement,
@@ -155,6 +247,10 @@ export class HudOverlay {
     this.timeButton.addEventListener('keydown', this.onTimeKeyDown);
     this.fxButton.addEventListener('pointerdown', this.onFxPointerDown);
     this.fxButton.addEventListener('keydown', this.onFxKeyDown);
+    this.muteButton.addEventListener('pointerdown', this.onMutePointerDown);
+    this.muteButton.addEventListener('keydown', this.onMuteKeyDown);
+    this.bagButton.addEventListener('pointerdown', this.onBagPointerDown);
+    this.bagButton.addEventListener('keydown', this.onBagKeyDown);
 
     this.hintFadeTimeoutId = window.setTimeout(() => {
       this.hintElement.classList.add('is-faded');
@@ -171,6 +267,16 @@ export class HudOverlay {
     this.fpsElement.textContent = `${rounded} FPS`;
   }
 
+  public setDiscoveredZones(zones: ReadonlySet<ZoneName>): void {
+    this.discoveredZones.clear();
+    this.discoveredZones.add('Harbor Pier');
+    for (const z of zones) {
+      if (z !== 'Coastal Shoreline') {
+        this.discoveredZones.add(z);
+      }
+    }
+  }
+
   public setZone(zone: ZoneName): void {
     if (zone === this.lastRenderedZone) {
       return;
@@ -180,6 +286,7 @@ export class HudOverlay {
 
     if (zone !== 'Coastal Shoreline' && !this.discoveredZones.has(zone)) {
       this.discoveredZones.add(zone);
+      this.callbacks.onZoneDiscovered?.(zone);
       this.showZoneBanner(zone);
     }
   }
@@ -204,6 +311,60 @@ export class HudOverlay {
     this.fxButton.textContent = FX_MODE_LABELS[mode];
   }
 
+  public setAudioMuted(muted: boolean): void {
+    if (muted === this.lastAudioMuted) {
+      return;
+    }
+    this.lastAudioMuted = muted;
+    this.muteButton.textContent = muted ? '🔇' : '🔊';
+    this.muteButton.classList.toggle('is-muted', muted);
+    this.muteButton.setAttribute('aria-pressed', muted ? 'true' : 'false');
+  }
+
+  public setBagCounts(supplyCount: number, notesRead: number, notesTotal: number): void {
+    if (supplyCount !== this.lastBagSupplies) {
+      this.lastBagSupplies = supplyCount;
+      this.bagSuppliesText.textContent = `🎒 BAG • ${supplyCount}`;
+    }
+
+    if (notesRead !== this.lastBagNotesRead || notesTotal !== this.lastBagNotesTotal) {
+      this.lastBagNotesRead = notesRead;
+      this.lastBagNotesTotal = notesTotal;
+      this.bagNotesBadge.textContent = `📄 ${notesRead}/${notesTotal}`;
+    }
+
+    const allNotesFound = notesTotal > 0 && notesRead >= notesTotal;
+    if (allNotesFound !== this.lastNotesComplete) {
+      this.lastNotesComplete = allNotesFound;
+      this.bagButton.classList.toggle('is-complete', allNotesFound);
+      this.bagNotesBadge.classList.toggle('is-complete', allNotesFound);
+    }
+  }
+
+  public updateSurvivalStats(
+    stamina: number,
+    hydration: number,
+    energy: number,
+    battery: number,
+    sprintExhausted: boolean,
+    elapsedSeconds: number,
+    force = false,
+  ): void {
+    if (
+      !force &&
+      this.lastStatsUpdateSec >= 0 &&
+      elapsedSeconds - this.lastStatsUpdateSec < SURVIVAL_HUD_INTERVAL_SEC
+    ) {
+      return;
+    }
+    this.lastStatsUpdateSec = elapsedSeconds;
+
+    this.applyBarUpdate(this.staminaBar, stamina, sprintExhausted || stamina < 20);
+    this.applyBarUpdate(this.hydrationBar, hydration, hydration < 25);
+    this.applyBarUpdate(this.energyBar, energy, energy < 25);
+    this.applyBarUpdate(this.batteryBar, battery, battery < 18);
+  }
+
   public dispose(): void {
     if (this.hintFadeTimeoutId !== null) {
       window.clearTimeout(this.hintFadeTimeoutId);
@@ -218,14 +379,59 @@ export class HudOverlay {
     this.timeButton.removeEventListener('keydown', this.onTimeKeyDown);
     this.fxButton.removeEventListener('pointerdown', this.onFxPointerDown);
     this.fxButton.removeEventListener('keydown', this.onFxKeyDown);
+    this.muteButton.removeEventListener('pointerdown', this.onMutePointerDown);
+    this.muteButton.removeEventListener('keydown', this.onMuteKeyDown);
+    this.bagButton.removeEventListener('pointerdown', this.onBagPointerDown);
+    this.bagButton.removeEventListener('keydown', this.onBagKeyDown);
 
-    this.badgeElement.remove();
+    this.topLeftContainer.remove();
     this.quickControlsElement.remove();
     this.zoneBannerElement.remove();
     this.hintElement.remove();
 
     this.lastRenderedFps = null;
     this.lastRenderedZone = null;
+  }
+
+  private createBarItem(iconText: string, variantClass: string, label: string): BarDomState {
+    const item = document.createElement('div');
+    item.className = `hud-bar-item ${variantClass}`;
+    item.setAttribute('aria-label', label);
+
+    const icon = document.createElement('span');
+    icon.className = 'hud-bar-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = iconText;
+
+    const track = document.createElement('div');
+    track.className = 'hud-bar-track';
+
+    const fill = document.createElement('span');
+    fill.className = 'hud-bar-fill';
+    fill.style.transform = 'scaleX(1)';
+
+    track.append(fill);
+    item.append(icon, track);
+
+    return {
+      fill,
+      item,
+      lastScale: 1,
+      lastLow: false,
+    };
+  }
+
+  private applyBarUpdate(bar: BarDomState, pct: number, isLow: boolean): void {
+    const clamped = Math.max(0, Math.min(100, pct));
+    const quantizedScale = Math.round(clamped * 2) / 200;
+    if (quantizedScale !== bar.lastScale) {
+      bar.lastScale = quantizedScale;
+      bar.fill.style.transform = `scaleX(${quantizedScale.toFixed(3)})`;
+    }
+    if (isLow !== bar.lastLow) {
+      bar.lastLow = isLow;
+      bar.item.classList.toggle('is-low', isLow);
+    }
   }
 
   private showZoneBanner(zone: ZoneName): void {
@@ -269,6 +475,34 @@ export class HudOverlay {
       e.preventDefault();
       e.stopPropagation();
       this.callbacks.onToggleFx?.();
+    }
+  };
+
+  private readonly onMutePointerDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.callbacks.onToggleMute?.();
+  };
+
+  private readonly onMuteKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onToggleMute?.();
+    }
+  };
+
+  private readonly onBagPointerDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.callbacks.onOpenBackpack?.();
+  };
+
+  private readonly onBagKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onOpenBackpack?.();
     }
   };
 }

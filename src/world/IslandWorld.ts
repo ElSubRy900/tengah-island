@@ -147,6 +147,23 @@ export class IslandWorld {
     return this.atmosphere.cyclePreset();
   }
 
+  public setTimePreset(
+    preset: TimePreset,
+    instant = false,
+    timeOfDay?: number,
+  ): void {
+    if (!this.atmosphere) {
+      return;
+    }
+    this.atmosphere.setPreset(preset, instant, timeOfDay);
+    if (instant) {
+      const atm = this.atmosphere.state;
+      this.ocean?.applyAtmosphere(atm);
+      this.townProps?.updateNightLighting(atm.lampFactor, atm.windowFactor, 0);
+      this.landmarks?.update(0, atm);
+    }
+  }
+
   public getTimePreset(): TimePreset {
     return this.atmosphere ? this.atmosphere.getPreset() : 'sunset';
   }

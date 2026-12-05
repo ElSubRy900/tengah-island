@@ -87,8 +87,8 @@
 
 ---
 
-### 🚧 Current — `v0.5.0`: Sculpted Jointed Survivor, Tropical Flora, Urban Detail & GLB Asset Pipeline
-*In progress on branch `feat/v0.5-premium-models-flora`*
+### ✅ Completed — `v0.5.0`: Sculpted Jointed Survivor, Tropical Flora, Urban Detail & GLB Asset Pipeline
+*Merged via [PR #5](https://github.com/ElSubRy900/tengah-island/pull/5)*
 - **Anatomical Multi-Joint Survivor Rig (`src/player/SurvivorMesh.ts`, `src/player/SurvivorTorch.ts`)**:
   - Sculpted stylized-realistic 3D explorer built from smooth `CapsuleGeometry`, `SphereGeometry`, and tapered `CylinderGeometry` (head with explorer cap/hair, neck, layered field vest with collar & pockets, tactical backpack with top bedroll cylinder & side canteen, cargo trousers, and rugged boots).
   - True 2-bone hierarchical limb rig (`Upper Arm -> Elbow Pivot -> Forearm + Hand` and `Thigh -> Knee Pivot -> Shin + Boot`) with enhanced procedural `Idle`, `Walk`, `Sprint`, and `Jump` animations featuring natural knee/elbow flexion and subtle torso lean/bob.
@@ -101,16 +101,31 @@
     - **Tropical Rain Trees** (flared buttressed trunk + branching limbs + multi-cluster organic canopy) along Town Crossroads, streets, hills, and Rainforest Valley, plus lush tropical broadleaf bushes along building edges and stream banks.
 - **Weathered Southeast Asian Architectural & Prop Details (`src/world/TownProps.ts`, `src/world/ZoneLandmarks.ts`, `src/world/ProceduralTextures.ts`)**:
   - Merged architectural trim (recessed window frames, louvered tropical shutters, exterior wall-mounted AC condenser boxes, awning valances/corbels), weathered canvas-textured signboards (`TENGAH MART`, `KOPI CAFE`, and shophouse fascia signs), instanced park benches, enriched streetlights, and framed coastal wooden crates & ribbed steel drums with clean colliders and zero Z-fighting.
+- **120Hz Mobile Performance & Interior Polish (`src/world/Terrain.ts`, `src/world/TropicalFlora.ts`, `src/world/TownProps.ts`, `src/core/Engine.ts`)**:
+  - 6×6 chunked terrain, quadrant-partitioned `InstancedMesh` flora and shoreline boulders, locked DPR & shadow budgets (`FX: 120Hz` default), warm café/mart interior ceilings, and clean charcoal town asphalt.
+
+---
+
+### 🚧 Current — `v0.6.0`: Survival Mechanics, Scavenging, Island Lore Notes & 3D Procedural Audio
+*In progress on branch `feat/v0.6-survival-scavenging-audio`*
+- **Scavenging & Contextual Interact System (`src/gameplay/ScavengeSystem.ts`, `src/gameplay/SurvivalTypes.ts`)**:
+  - 24 distinct 3D pickups across all 6 island zones (`Harbor Pier` crates & bench, `TENGAH MART` shelves/cooler/counter, `KOPI CAFE` counter/tables, `Void-Deck Plaza` noticeboard & bench, `Bus Shelter`, `Rainforest Bridge` & valley trail, `Lighthouse Headland`, `Shipwreck Cove` cargo, and `Radio Watchtower` bunker) with a zero-light-cost emissive highlight ring when nearby.
+  - 4 consumable types (`Mineral Water`, `Canned Ration / Kaya Tin`, `Battery Cell`, `First-Aid Kit`) plus **6 Story Lore Notes** (`Harbor Log`, `Plaza Evacuation Notice`, `Tengah Mart Note`, `Valley Ranger Memo`, `Shipwreck Log`, `Watchtower Signal`) revealing the atmospheric mystery of the Tengah Island evacuation.
+  - `pointerId`-isolated contextual right-side mobile button (`✋ PICK UP: ...` / `📖 READ: ...`) and `E` keyboard shortcut shown strictly within `2.4m` of the nearest uncollected pickup.
+- **Stamina, Hydration, Energy & Torch Battery Survival Loop (`src/gameplay/SurvivalState.ts`, `src/player/SurvivorTorch.ts`)**:
+  - Gentle sprint stamina drain with smooth walk/idle recovery (sprint temporarily paused at `0%` until `>= 20%`), relaxed open-world hydration and energy drain, and slow flashlight battery drain that dims gracefully to an emergency low beam at `0%` rather than breaking night visibility.
+  - GPU-composited (`transform: scaleX`) survival micro-bars rendered neatly beneath the top-left HUD badge with throttled, quantized DOM updates to preserve locked 110–120 FPS performance.
+- **Backpack & Lore Journal Modal with LocalStorage Save (`src/ui/SurvivalModalOverlay.ts`, `src/gameplay/SaveSystem.ts`)**:
+  - Compact `🎒 BAG` button (item count & `📄 X/6`) opening a glassmorphism **Supplies** (`USE`) and **Island Notes** (re-read discovered lore) modal that pauses camera drag underneath, paired with a two-step `Reset Progress` control.
+  - Safe versioned `localStorage` auto-save (`tengah_save_v06`, wrapped in `try/catch`) persisting collected pickup IDs, read lore notes, discovered zones, audio mute state, and survival stats.
+- **Zero-Download Web Audio 3D Island Soundscape (`src/audio/SoundSystem.ts`)**:
+  - Synthesized Web Audio soundscape unlocked cleanly on first user gesture with a `🔊 / 🔇` toggle in the top-right HUD pill: distance-modulated ocean surf, babbling rainforest stream, tropical ridge breeze, `Dusk`/`Night` cricket chirps, stride-synced surface-aware footsteps (`wood`, `asphalt`, `sand`, `grass`, `water`), and tactile chimes for Torch click, item pickup, and note discovery.
 
 ---
 
 ### 🗓️ Upcoming Phases
 
-#### `v0.6.0` — Dynamic Equatorial Weather & Survival Mechanics
+#### `v0.7.0` — Dynamic Equatorial Weather, Rain Squalls & Expanded Draco/KTX2 GLB Asset Pack
 - Dynamic tropical weather states (coastal sea breeze, passing clouds, rain squalls with wet surface sheen and ripple splashes).
-- Core survival loop: stamina management for sprinting/climbing, hydration & foraging coconuts/supplies, lightweight inventory bar, and context-sensitive mobile interaction button.
+- Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.
 
-#### `v0.7.0` — Spatial Audio, LOD Streaming & Expanded GLB Asset Pack
-- Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes.
-- GPU instancing, distance LODs, and frustum culling budgets tuned for sustained 60–120 FPS on mobile GPUs.
-- Web Audio API spatial soundscape: breaking surf along the shoreline, flowing rainforest stream, rustling palm fronds, surface-aware footsteps (sand, wood pier/bridge, asphalt, grass, tile), and distant seabirds.

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+const TORCH_COLOR_FULL = new THREE.Color(0xfff1d4);
+const TORCH_COLOR_LOW = new THREE.Color(0xffd9a0);
+
 export class SurvivorTorch {
   public readonly mountGroup: THREE.Group;
 
@@ -111,6 +114,7 @@ export class SurvivorTorch {
     cameraYaw: number,
     cameraPitch: number,
     nightFactor: number,
+    batteryLevel = 1,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     const targetPower = this.enabledValue ? 1 : 0;
@@ -144,9 +148,18 @@ export class SurvivorTorch {
     this.spotLight.target.position.copy(this.targetWorld);
     this.spotLight.target.updateMatrixWorld();
 
+    const bat = THREE.MathUtils.clamp(batteryLevel, 0, 1);
+    const lowBlend = bat > 0.15 ? 1.0 : THREE.MathUtils.clamp(bat / 0.15, 0, 1);
+    const beamScale = THREE.MathUtils.lerp(0.34, 1.0, lowBlend);
+
+    this.spotLight.color.copy(TORCH_COLOR_LOW).lerp(TORCH_COLOR_FULL, lowBlend);
     this.spotLight.intensity =
-      this.powerLevel > 0.005 ? this.powerLevel * (22.0 + 18.0 * nightFactor) : 0;
-    this.lensMat.emissiveIntensity = THREE.MathUtils.lerp(0.05, 3.2, this.powerLevel);
+      this.powerLevel > 0.005 ? this.powerLevel * beamScale * (22.0 + 18.0 * nightFactor) : 0;
+    this.lensMat.emissiveIntensity = THREE.MathUtils.lerp(
+      0.05,
+      THREE.MathUtils.lerp(1.25, 3.2, lowBlend),
+      this.powerLevel,
+    );
   }
 
   public dispose(): void {
