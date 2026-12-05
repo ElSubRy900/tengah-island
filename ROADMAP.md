@@ -54,12 +54,12 @@
 - **Dynamic Day / Sunset / Misty Dusk / Starry Night Cycle (`src/world/AtmosphereSystem.ts`)**:
   - Smooth time-of-day presets (`Tropical Day`, `Golden Sunset` default, `Misty Dusk`, `Starry Night`, and continuous `Auto` progression) driving synchronized sky dome gradients, twinkling spherical-cell stars, sun/moon directional lighting, hemisphere fill, exponential fog, ocean water & specular reflections, streetlamp halos, lighthouse beam intensity, and warm lit shophouse windows.
 - **Survivor Flashlight / Torch (`src/player/SurvivorTorch.ts`, `src/ui/`, `src/input/`)**:
-  - Shoulder-mounted flashlight barrel with `THREE.SpotLight` beam aligned smoothly with survivor/camera aim, soft volumetric scatter cone, mobile `TORCH` toggle button in the bottom-right thumb arc, `F` key shortcut, and auto-activation on entering `Starry Night`.
+  - Shoulder-mounted flashlight barrel with forward-offset `THREE.SpotLight` beam aligned smoothly with survivor/camera aim, zero shader-recompile hitches on toggle, mobile `TORCH` toggle button in the bottom-right thumb arc, `F` key shortcut, and auto-activation on entering `Starry Night`.
 - **GPU-Instanced Overgrown Foliage & Ambient Particles (`src/world/FoliageSystem.ts`, `src/world/AmbientParticles.ts`)**:
   - `THREE.InstancedMesh` grass tufts and arching tropical ferns with GPU vertex wind-sway scattered across road shoulders, sidewalks, building foundations, and hillsides in 2 draw calls.
   - Floating golden dust motes by day/sunset transitioning into softly pulsing green-gold fireflies at night (`THREE.Points`).
-- **Mobile-Optimized Post-Processing & Quick Controls (`src/core/PostProcessing.ts`, `src/ui/HudOverlay.ts`)**:
-  - `EffectComposer` (`RenderPass` + `UnrealBloomPass` + `OutputPass`) tuned for clean highlight bloom (`threshold ~0.82`, `strength ~0.34`) without daytime washout, Galaxy Z Fold 5 fold/unfold resize handling, and top-right HUD pill for time cycling and instant `FX: HIGH / LITE` toggle.
+- **Mobile-Optimized Rendering & Post-Processing (`src/core/PostProcessing.ts`, `src/ui/HudOverlay.ts`)**:
+  - Single-pass `FX: FAST` default rendering with smart tablet DPR capping for 80–120 FPS performance, optional half-resolution `FX: BLOOM` (`EffectComposer` + `RenderPass` + `UnrealBloomPass` + `OutputPass`), Galaxy Z Fold 5 fold/unfold resize handling, and top-right HUD pill for time cycling and graphics toggle.
 
 ---
 

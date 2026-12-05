@@ -156,17 +156,20 @@ void main() {
   vec2 xz = vWorldPos.xz;
   float distToCam = length(cameraPosition - vWorldPos);
 
-  float detailAtten = 1.0 - smoothstep(18.0, 150.0, distToCam);
-  float eps = 0.22;
-  float hC = sampleWaterSurfaceDetail(xz, uTime);
-  float hX = sampleWaterSurfaceDetail(xz + vec2(eps, 0.0), uTime);
-  float hZ = sampleWaterSurfaceDetail(xz + vec2(0.0, eps), uTime);
+  float detailAtten = 1.0 - smoothstep(18.0, 145.0, distToCam);
+  vec3 rippleOffset = vec3(0.0);
+  if (detailAtten > 0.02) {
+    float eps = 0.22;
+    float hC = sampleWaterSurfaceDetail(xz, uTime);
+    float hX = sampleWaterSurfaceDetail(xz + vec2(eps, 0.0), uTime);
+    float hZ = sampleWaterSurfaceDetail(xz + vec2(0.0, eps), uTime);
 
-  vec3 rippleOffset = vec3(
-    ((hC - hX) / eps) * 0.14 * detailAtten,
-    0.0,
-    ((hC - hZ) / eps) * 0.14 * detailAtten
-  );
+    rippleOffset = vec3(
+      ((hC - hX) / eps) * 0.14 * detailAtten,
+      0.0,
+      ((hC - hZ) / eps) * 0.14 * detailAtten
+    );
+  }
 
   vec3 N = normalize(vWaveNormal + rippleOffset);
   vec3 V = normalize(cameraPosition - vWorldPos);
@@ -244,7 +247,7 @@ export class OceanSurface {
   private readonly fogDensityUniform: { value: number };
 
   constructor(options: OceanOptions) {
-    this.geometry = new THREE.PlaneGeometry(720, 720, 140, 140);
+    this.geometry = new THREE.PlaneGeometry(720, 720, 112, 112);
     this.geometry.rotateX(-Math.PI / 2);
 
     this.heightTexture = createTerrainHeightTexture(128);

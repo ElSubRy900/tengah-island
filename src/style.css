@@ -198,12 +198,12 @@ body,
   flex-shrink: 0;
 }
 
-.hud-fx-btn.is-high {
+.hud-fx-btn.is-bloom {
   color: #ffd596;
 }
 
-.hud-fx-btn.is-lite {
-  color: rgba(220, 228, 240, 0.78);
+.hud-fx-btn.is-fast {
+  color: rgba(242, 246, 252, 0.90);
 }
 
 /* Multi-Touch Controls Layer */

@@ -48,9 +48,9 @@ const hud = new HudOverlay(hudRoot, {
     if (!engine) {
       return;
     }
-    const nextHigh = !engine.isFxHigh();
-    engine.setFxHigh(nextHigh);
-    hud.setFxHigh(nextHigh);
+    const nextBloom = !engine.isBloomEnabled();
+    engine.setBloomEnabled(nextBloom);
+    hud.setBloomEnabled(nextBloom);
   },
 });
 
@@ -127,7 +127,7 @@ engine = new Engine({
   },
 });
 
-hud.setFxHigh(engine.isFxHigh());
+hud.setBloomEnabled(engine.isBloomEnabled());
 engine.start();
 
 if (import.meta.hot) {

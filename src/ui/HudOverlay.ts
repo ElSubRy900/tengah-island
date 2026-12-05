@@ -30,7 +30,7 @@ export class HudOverlay {
   private lastRenderedFps: number | null = null;
   private lastRenderedZone: ZoneName | null = null;
   private lastTimePreset: TimePreset = 'sunset';
-  private lastFxHigh = true;
+  private lastBloomEnabled = false;
   private hintFadeTimeoutId: number | null = null;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks = {}) {
@@ -96,10 +96,10 @@ export class HudOverlay {
     this.fxButton = document.createElement('button');
     this.fxButton.id = 'hud-fx-btn';
     this.fxButton.type = 'button';
-    this.fxButton.className = 'hud-pill-btn hud-fx-btn is-high touch-control-interactive';
-    this.fxButton.setAttribute('aria-label', 'Toggle post-processing graphics quality');
-    this.fxButton.setAttribute('aria-pressed', 'true');
-    this.fxButton.textContent = '✨ FX: HIGH';
+    this.fxButton.className = 'hud-pill-btn hud-fx-btn is-fast touch-control-interactive';
+    this.fxButton.setAttribute('aria-label', 'Toggle post-processing bloom graphics');
+    this.fxButton.setAttribute('aria-pressed', 'false');
+    this.fxButton.textContent = '✨ FX: FAST';
 
     this.quickControlsElement.append(this.timeButton, pillDivider, this.fxButton);
 
@@ -147,15 +147,15 @@ export class HudOverlay {
     this.timeButton.textContent = TIME_PRESET_LABELS[preset];
   }
 
-  public setFxHigh(enabled: boolean): void {
-    if (enabled === this.lastFxHigh) {
+  public setBloomEnabled(enabled: boolean): void {
+    if (enabled === this.lastBloomEnabled) {
       return;
     }
-    this.lastFxHigh = enabled;
-    this.fxButton.classList.toggle('is-high', enabled);
-    this.fxButton.classList.toggle('is-lite', !enabled);
+    this.lastBloomEnabled = enabled;
+    this.fxButton.classList.toggle('is-bloom', enabled);
+    this.fxButton.classList.toggle('is-fast', !enabled);
     this.fxButton.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-    this.fxButton.textContent = enabled ? '✨ FX: HIGH' : '✨ FX: LITE';
+    this.fxButton.textContent = enabled ? '✨ FX: BLOOM' : '✨ FX: FAST';
   }
 
   public dispose(): void {

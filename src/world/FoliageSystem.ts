@@ -31,12 +31,12 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
     const perpX = -sin;
     const perpZ = cos;
 
-    const baseHalfW = 0.044;
-    const midHalfW = 0.025;
-    const height = 0.26 + (b % 3) * 0.085;
-    const midH = height * 0.55;
-    const leanMid = 0.06 + (b % 2) * 0.035;
-    const leanTip = 0.16 + (b % 3) * 0.045;
+    const baseHalfW = 0.052;
+    const midHalfW = 0.032;
+    const height = 0.18 + (b % 3) * 0.065;
+    const midH = height * 0.56;
+    const leanMid = 0.075 + (b % 2) * 0.035;
+    const leanTip = 0.175 + (b % 3) * 0.045;
 
     const bx = cos * 0.035;
     const bz = sin * 0.035;
@@ -73,17 +73,21 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
       tx, height, tz,
     );
 
-    const nx = cos * 0.35;
-    const nz = sin * 0.35;
+    const rawNx = cos * 0.25;
+    const rawNy = 0.96;
+    const rawNz = sin * 0.25;
+    const nLen = Math.hypot(rawNx, rawNy, rawNz) || 1;
+    const nx = rawNx / nLen;
+    const ny = rawNy / nLen;
+    const nz = rawNz / nLen;
     for (let v = 0; v < 9; v += 1) {
-      normals.push(nx, 0.92, nz);
+      normals.push(nx, ny, nz);
     }
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.computeVertexNormals();
   return geometry;
 }
 
@@ -146,17 +150,21 @@ function createTropicalFernGeometry(): THREE.BufferGeometry {
       tipX, h2, tipZ,
     );
 
-    const nx = cos * 0.25;
-    const nz = sin * 0.25;
+    const rawNx = cos * 0.2;
+    const rawNy = 0.98;
+    const rawNz = sin * 0.2;
+    const nLen = Math.hypot(rawNx, rawNy, rawNz) || 1;
+    const nx = rawNx / nLen;
+    const ny = rawNy / nLen;
+    const nz = rawNz / nLen;
     for (let v = 0; v < 9; v += 1) {
-      normals.push(nx, 0.94, nz);
+      normals.push(nx, ny, nz);
     }
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.computeVertexNormals();
   return geometry;
 }
 
@@ -193,8 +201,8 @@ export class FoliageSystem {
     const grassInstances: FoliageInstance[] = [];
     const fernInstances: FoliageInstance[] = [];
 
-    const grassPalette = [0x5c7739, 0x4b6c34, 0x677b3d, 0x3e622e, 0x728046];
-    const fernPalette = [0x2f5a28, 0x39692f, 0x264c22, 0x447233];
+    const grassPalette = [0x78964a, 0x6b8c42, 0x889e52, 0x63823d, 0x94a358];
+    const fernPalette = [0x4c7a38, 0x58883f, 0x416e32, 0x628f44];
 
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453;

@@ -25,8 +25,8 @@ export const STREET_BOUNDS = {
   sidewalkOuterX: 5.7,
   minZ: -24,
   maxZ: 40,
-  roadY: 1.67,
-  sidewalkY: 1.80,
+  roadY: 1.70,
+  sidewalkY: 1.84,
 } as const;
 
 export const LIGHTHOUSE_POS = {
@@ -318,14 +318,14 @@ export function createIslandTerrainMesh(
   const colors = new Float32Array(posAttr.count * 3);
   const sandWeights = new Float32Array(posAttr.count);
 
-  const submergedSand = new THREE.Color(0x6e5f47);
-  const wetSand = new THREE.Color(0xb89c6f);
-  const dryBeachSand = new THREE.Color(0xdcc494);
-  const coastalGrass = new THREE.Color(0x526e3c);
-  const lushHillGrass = new THREE.Color(0x36522e);
-  const cliffRock = new THREE.Color(0x6c645a);
-  const packedDirt = new THREE.Color(0x8c6e4c);
-  const townVergeGrass = new THREE.Color(0x5d7240);
+  const submergedSand = new THREE.Color(0x7c6c52);
+  const wetSand = new THREE.Color(0xc4a878);
+  const dryBeachSand = new THREE.Color(0xe4ce9e);
+  const coastalGrass = new THREE.Color(0x688649);
+  const lushHillGrass = new THREE.Color(0x4c6e3c);
+  const cliffRock = new THREE.Color(0x82796e);
+  const packedDirt = new THREE.Color(0xa3825c);
+  const townVergeGrass = new THREE.Color(0x728a4c);
   const tempColor = new THREE.Color();
 
   for (let i = 0; i < posAttr.count; i += 1) {

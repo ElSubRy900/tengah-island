@@ -167,12 +167,12 @@ export class TownProps {
         map: textures.radialGlow,
         color: 0xffb85e,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       }),
     );
 
@@ -181,12 +181,12 @@ export class TownProps {
         map: textures.radialGlow,
         color: 0xffbe68,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       }),
     );
 
@@ -195,12 +195,12 @@ export class TownProps {
         map: textures.radialGlow,
         color: 0xffab52,
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
+        polygonOffsetFactor: -5,
+        polygonOffsetUnits: -5,
       }),
     );
 
@@ -268,9 +268,11 @@ export class TownProps {
     this.harborBulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.08, 3.3, lf) * flicker;
     this.streetBulbMat.emissiveIntensity = THREE.MathUtils.lerp(0.08, 3.45, lf) * flicker;
 
-    const haloOpacity = THREE.MathUtils.lerp(0.0, 0.88, lf);
-    const roadPoolOpacity = THREE.MathUtils.lerp(0.0, 0.50, lf);
-    const sidewalkPoolOpacity = THREE.MathUtils.lerp(0.0, 0.36, lf);
+    const haloOpacity = THREE.MathUtils.lerp(0.0, 0.85, lf);
+    // Keep ground pools hidden during bright Day and Sunset; illuminate richly at Dusk & Night
+    const poolFactor = THREE.MathUtils.smoothstep(lf, 0.56, 0.94);
+    const roadPoolOpacity = THREE.MathUtils.lerp(0.0, 0.46, poolFactor);
+    const sidewalkPoolOpacity = THREE.MathUtils.lerp(0.0, 0.34, poolFactor);
 
     this.haloSpriteMat.opacity = haloOpacity;
     this.roadPoolMat.opacity = roadPoolOpacity;
@@ -289,7 +291,8 @@ export class TownProps {
     this.litWindowMatWarm.emissiveIntensity = THREE.MathUtils.lerp(0.0, 2.35, wf) * warmPulse;
     this.litWindowMatAmber.emissiveIntensity = THREE.MathUtils.lerp(0.0, 2.05, wf);
 
-    const spillOpacity = THREE.MathUtils.lerp(0.0, 0.22, wf);
+    const spillFactor = THREE.MathUtils.smoothstep(wf, 0.48, 0.92);
+    const spillOpacity = THREE.MathUtils.lerp(0.0, 0.20, spillFactor);
     this.windowSpillMat.opacity = spillOpacity;
     const showSpills = spillOpacity > 0.01;
     for (let i = 0; i < this.windowSpills.length; i += 1) {
@@ -441,12 +444,16 @@ export class TownProps {
     const halo = new THREE.Sprite(glowResources.haloSpriteMat);
     halo.position.set(lampX, PIER_BOUNDS.deckY + 2.82, lampZ);
     halo.scale.set(1.9, 1.9, 1);
+    halo.renderOrder = 10;
+    halo.frustumCulled = false;
     this.group.add(halo);
     this.haloSprites.push(halo);
 
     const pierPool = new THREE.Mesh(glowResources.poolGeo, glowResources.sidewalkPoolMat);
-    pierPool.position.set(0.6, PIER_BOUNDS.deckY + 0.012, lampZ);
+    pierPool.position.set(0.6, PIER_BOUNDS.deckY + 0.042, lampZ);
     pierPool.scale.set(3.2, 1, 3.6);
+    pierPool.renderOrder = 7;
+    pierPool.frustumCulled = false;
     this.group.add(pierPool);
     this.groundPools.push(pierPool);
 
@@ -463,8 +470,8 @@ export class TownProps {
         roughness: 1.0,
         metalness: 0.02,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       }),
     );
 
@@ -472,18 +479,20 @@ export class TownProps {
     const roadWidth = STREET_BOUNDS.roadHalfWidth * 2;
     const roadCenterZ = (STREET_BOUNDS.minZ + STREET_BOUNDS.maxZ) * 0.5;
 
-    const roadGeo = this.trackGeo(new THREE.PlaneGeometry(roadWidth, roadLen));
+    // Segmented along length for rock-solid perspective depth interpolation on mobile GPUs
+    const roadGeo = this.trackGeo(new THREE.PlaneGeometry(roadWidth, roadLen, 1, 16));
     roadGeo.rotateX(-Math.PI / 2);
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
     roadMesh.name = 'TownAsphaltRoad';
     roadMesh.position.set(0, STREET_BOUNDS.roadY, roadCenterZ);
     roadMesh.receiveShadow = true;
+    roadMesh.renderOrder = 2;
     this.group.add(roadMesh);
 
     // North apron leading onto the packed dirt trail
     const apronMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x454446,
+        color: 0x5b5a5c,
         bumpMap: textures.road.bumpMap,
         bumpScale: 0.035,
         roughness: 0.94,
@@ -495,8 +504,9 @@ export class TownProps {
     const apronGeo = this.trackGeo(new THREE.CircleGeometry(3.8, 16));
     apronGeo.rotateX(-Math.PI / 2);
     const apronMesh = new THREE.Mesh(apronGeo, apronMat);
-    apronMesh.position.set(0, STREET_BOUNDS.roadY - 0.004, STREET_BOUNDS.minZ);
+    apronMesh.position.set(0, STREET_BOUNDS.roadY - 0.015, STREET_BOUNDS.minZ);
     apronMesh.receiveShadow = true;
+    apronMesh.renderOrder = 1;
     this.group.add(apronMesh);
 
     // Raised concrete sidewalks
@@ -596,6 +606,8 @@ export class TownProps {
       const halo = new THREE.Sprite(glowResources.haloSpriteMat);
       halo.position.set(tipX, tipY - 0.06, 0);
       halo.scale.set(2.35, 2.35, 1);
+      halo.renderOrder = 10;
+      halo.frustumCulled = false;
       lamp.add(halo);
       this.haloSprites.push(halo);
 
@@ -604,8 +616,10 @@ export class TownProps {
 
       // Warm additive ground light pools on road and adjacent sidewalk
       const roadPool = new THREE.Mesh(glowResources.poolGeo, glowResources.roadPoolMat);
-      roadPool.position.set(x < 0 ? -1.85 : 1.85, STREET_BOUNDS.roadY + 0.015, z);
+      roadPool.position.set(x < 0 ? -1.85 : 1.85, STREET_BOUNDS.roadY + 0.045, z);
       roadPool.scale.set(3.4, 1, 4.6);
+      roadPool.renderOrder = 6;
+      roadPool.frustumCulled = false;
       this.group.add(roadPool);
       this.groundPools.push(roadPool);
 
@@ -615,10 +629,12 @@ export class TownProps {
       );
       sidewalkPool.position.set(
         x < 0 ? -4.6 : 4.6,
-        STREET_BOUNDS.sidewalkY + 0.012,
+        STREET_BOUNDS.sidewalkY + 0.042,
         z,
       );
       sidewalkPool.scale.set(2.2, 1, 3.1);
+      sidewalkPool.renderOrder = 7;
+      sidewalkPool.frustumCulled = false;
       this.group.add(sidewalkPool);
       this.groundPools.push(sidewalkPool);
     }
@@ -909,10 +925,12 @@ export class TownProps {
           const spill = new THREE.Mesh(poolGeo, this.windowSpillMat);
           spill.position.set(
             s.cx + frontX + s.facingDir * 0.85,
-            STREET_BOUNDS.sidewalkY + 0.014,
+            STREET_BOUNDS.sidewalkY + 0.052,
             s.cz + wz,
           );
           spill.scale.set(2.2, 1, 2.4);
+          spill.renderOrder = 8;
+          spill.frustumCulled = false;
           this.group.add(spill);
           this.windowSpills.push(spill);
         }

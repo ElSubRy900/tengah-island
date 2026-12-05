@@ -45,7 +45,10 @@ export class Engine {
     this.world = options.world;
     this.onFps = options.onFps;
 
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
+    const aspect = width / height;
+    const pixelRatio = this.computePixelRatio(width);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -64,14 +67,10 @@ export class Engine {
 
     this.scene = new THREE.Scene();
 
-    const width = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
-    const height = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
-    const aspect = width / height;
-
     this.camera = new THREE.PerspectiveCamera(
       this.computeFov(aspect),
       aspect,
-      0.25,
+      0.35,
       750,
     );
 
@@ -94,11 +93,11 @@ export class Engine {
     window.visualViewport?.addEventListener('resize', this.boundHandleResize, { passive: true });
   }
 
-  public setFxHigh(enabled: boolean): void {
+  public setBloomEnabled(enabled: boolean): void {
     this.postProcessing.setEnabled(enabled);
   }
 
-  public isFxHigh(): boolean {
+  public isBloomEnabled(): boolean {
     return this.postProcessing.isEnabled();
   }
 
@@ -140,6 +139,11 @@ export class Engine {
     this.renderer.domElement.remove();
   }
 
+  private computePixelRatio(width: number): number {
+    const dpr = window.devicePixelRatio || 1;
+    return width > 900 ? Math.min(dpr, 1.5) : Math.min(dpr, 2);
+  }
+
   private computeFov(aspect: number): number {
     if (aspect < 0.72) {
       return 62;
@@ -158,7 +162,7 @@ export class Engine {
     const width = Math.max(1, this.container.clientWidth || window.innerWidth);
     const height = Math.max(1, this.container.clientHeight || window.innerHeight);
     const aspect = width / height;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelRatio = this.computePixelRatio(width);
 
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height, false);

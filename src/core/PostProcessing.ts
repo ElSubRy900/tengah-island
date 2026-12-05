@@ -24,7 +24,7 @@ export class PostProcessingPipeline {
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
 
-  private enabledValue = true;
+  private enabledValue = false;
 
   constructor(options: PostProcessingOptions) {
     this.renderer = options.renderer;
@@ -33,10 +33,11 @@ export class PostProcessingPipeline {
 
     const safeW = Math.max(32, options.width);
     const safeH = Math.max(32, options.height);
+    const bloomPixelRatio = this.computeBloomPixelRatio(options.pixelRatio);
 
     this.renderTarget = new THREE.WebGLRenderTarget(
-      Math.max(32, Math.floor(safeW * options.pixelRatio)),
-      Math.max(32, Math.floor(safeH * options.pixelRatio)),
+      Math.max(32, Math.floor(safeW * bloomPixelRatio)),
+      Math.max(32, Math.floor(safeH * bloomPixelRatio)),
       {
         type: THREE.HalfFloatType,
         samples: 0,
@@ -45,7 +46,7 @@ export class PostProcessingPipeline {
     this.renderTarget.texture.name = 'TengahComposerTarget';
 
     this.composer = new EffectComposer(this.renderer, this.renderTarget);
-    this.composer.setPixelRatio(options.pixelRatio);
+    this.composer.setPixelRatio(bloomPixelRatio);
     this.composer.setSize(safeW, safeH);
 
     this.renderPass = new RenderPass(this.scene, this.camera);
@@ -73,7 +74,8 @@ export class PostProcessingPipeline {
   public setSize(width: number, height: number, pixelRatio: number): void {
     const safeW = Math.max(32, width);
     const safeH = Math.max(32, height);
-    this.composer.setPixelRatio(pixelRatio);
+    const bloomPixelRatio = this.computeBloomPixelRatio(pixelRatio);
+    this.composer.setPixelRatio(bloomPixelRatio);
     this.composer.setSize(safeW, safeH);
   }
 
@@ -91,5 +93,9 @@ export class PostProcessingPipeline {
     this.outputPass.dispose();
     this.composer.dispose();
     this.renderTarget.dispose();
+  }
+
+  private computeBloomPixelRatio(rendererPixelRatio: number): number {
+    return Math.min(rendererPixelRatio * 0.5, 1.0);
   }
 }

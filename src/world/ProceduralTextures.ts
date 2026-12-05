@@ -176,27 +176,27 @@ export class ProceduralTextureLibrary {
         const fine = tileableNoise2D(u, v, 64, 256, 9.1);
         const micro = tileableNoise2D(u, v, 128, 512, 17.4);
 
-        // Sun-bleached tropical asphalt base
-        let r = 52 + coarse * 18 + fine * 10 + (micro - 0.5) * 8;
-        let g = 53 + coarse * 17 + fine * 9 + (micro - 0.5) * 8;
-        let b = 58 + coarse * 15 + fine * 8 + (micro - 0.5) * 8;
+        // Sun-bleached tropical asphalt base (warmed for readable sunset/day contrast)
+        let r = 78 + coarse * 20 + fine * 11 + (micro - 0.5) * 8;
+        let g = 76 + coarse * 19 + fine * 10 + (micro - 0.5) * 8;
+        let b = 77 + coarse * 17 + fine * 9 + (micro - 0.5) * 8;
 
         // Subtle worn tire track bands
         const trackL = Math.exp(-Math.pow((x - 82) / 17, 2));
         const trackR = Math.exp(-Math.pow((x - 174) / 17, 2));
         const trackMask = Math.max(trackL, trackR);
-        r -= trackMask * 8;
-        g -= trackMask * 8;
-        b -= trackMask * 7;
+        r -= trackMask * 7;
+        g -= trackMask * 7;
+        b -= trackMask * 6;
 
         // Coastal wind-blown sand creeping over asphalt edges
         const edgeDist = Math.min(x, width - 1 - x);
         const sandEdgeNoise = tileableFbm2D(u, v, 6, 24, 2, 5.2) * 14;
         const edgeDust = 1 - smoothstep(4, 38 + sandEdgeNoise, edgeDist);
         if (edgeDust > 0.01) {
-          r = THREE.MathUtils.lerp(r, 176 + fine * 16, edgeDust * 0.58);
-          g = THREE.MathUtils.lerp(g, 152 + fine * 14, edgeDust * 0.58);
-          b = THREE.MathUtils.lerp(b, 114 + fine * 10, edgeDust * 0.58);
+          r = THREE.MathUtils.lerp(r, 184 + fine * 16, edgeDust * 0.58);
+          g = THREE.MathUtils.lerp(g, 160 + fine * 14, edgeDust * 0.58);
+          b = THREE.MathUtils.lerp(b, 122 + fine * 10, edgeDust * 0.58);
         }
 
         cData[idx] = clampByte(r);
@@ -653,11 +653,11 @@ export class ProceduralTextureLibrary {
         const blade = tileableNoise2D(u, v, 32, 32, 217.4);
         const soil = tileableNoise2D(u, v, 64, 64, 231.9);
 
-        // Multi-tone neutral/earthy grass & soil modulation over vertexColors
+        // Multi-tone neutral/warm turf & soil modulation over vertexColors
         const soilPatch = smoothstep(0.58, 0.88, clump);
-        let r = 216 + (clump - 0.5) * 28 + (blade - 0.5) * 22 + soilPatch * 16;
-        let g = 228 + (clump - 0.5) * 24 + (blade - 0.5) * 24 - soilPatch * 12;
-        let b = 204 + (clump - 0.5) * 22 + (blade - 0.5) * 16 - soilPatch * 10;
+        let r = 232 + (clump - 0.5) * 24 + (blade - 0.5) * 18 + soilPatch * 14;
+        let g = 242 + (clump - 0.5) * 20 + (blade - 0.5) * 20 - soilPatch * 10;
+        let b = 220 + (clump - 0.5) * 18 + (blade - 0.5) * 14 - soilPatch * 8;
 
         if (soil > 0.78) {
           r += 8;
@@ -705,19 +705,24 @@ export class ProceduralTextureLibrary {
   private createRadialGlowTexture(): THREE.CanvasTexture {
     const size = 128;
     const { canvas, ctx } = createCanvas(size, size);
+    ctx.clearRect(0, 0, size, size);
 
     const half = size * 0.5;
     const gradient = ctx.createRadialGradient(half, half, 0, half, half, half);
-    gradient.addColorStop(0.0, 'rgba(255, 232, 168, 1.0)');
-    gradient.addColorStop(0.32, 'rgba(255, 176, 74, 0.44)');
-    gradient.addColorStop(0.7, 'rgba(255, 148, 42, 0.14)');
-    gradient.addColorStop(1.0, 'rgba(255, 140, 36, 0.0)');
+    gradient.addColorStop(0.0, 'rgba(255, 236, 178, 1.0)');
+    gradient.addColorStop(0.22, 'rgba(255, 198, 108, 0.54)');
+    gradient.addColorStop(0.45, 'rgba(255, 160, 62, 0.18)');
+    gradient.addColorStop(0.65, 'rgba(205, 114, 34, 0.035)');
+    gradient.addColorStop(0.80, 'rgba(0, 0, 0, 0.0)');
+    gradient.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
 
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, size, size);
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
     texture.needsUpdate = true;
     this.textures.push(texture);
     return texture;

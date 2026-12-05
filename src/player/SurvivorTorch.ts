@@ -1,61 +1,17 @@
 import * as THREE from 'three';
 
-const CONE_VERTEX_SHADER = /* glsl */ `
-varying vec3 vWorldPos;
-varying vec3 vWorldNormal;
-varying float vAxial;
-
-void main() {
-  vAxial = clamp(position.z / 10.0, 0.0, 1.0);
-  vec4 worldPos = modelMatrix * vec4(position, 1.0);
-  vWorldPos = worldPos.xyz;
-  vWorldNormal = normalize(mat3(modelMatrix) * normal);
-  gl_Position = projectionMatrix * viewMatrix * worldPos;
-}
-`;
-
-const CONE_FRAGMENT_SHADER = /* glsl */ `
-uniform float uOpacity;
-
-varying vec3 vWorldPos;
-varying vec3 vWorldNormal;
-varying float vAxial;
-
-void main() {
-  if (uOpacity <= 0.005) {
-    discard;
-  }
-
-  vec3 viewDir = normalize(cameraPosition - vWorldPos);
-  vec3 normalDir = normalize(vWorldNormal);
-  float edgeSoft = pow(abs(dot(normalDir, viewDir)), 1.65);
-  float axialFade = smoothstep(0.0, 0.09, vAxial) * pow(1.0 - vAxial, 1.85);
-  float intensity = edgeSoft * axialFade * uOpacity;
-
-  vec3 beamColor = vec3(1.0, 0.93, 0.78) * 1.15;
-  gl_FragColor = vec4(beamColor, intensity);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}
-`;
-
 export class SurvivorTorch {
   public readonly mountGroup: THREE.Group;
 
   private readonly spotLight: THREE.SpotLight;
-  private readonly coneMesh: THREE.Mesh;
-  private readonly coneMaterial: THREE.ShaderMaterial;
   private readonly barrelGeo: THREE.BufferGeometry;
   private readonly lensGeo: THREE.BufferGeometry;
-  private readonly coneGeo: THREE.BufferGeometry;
   private readonly barrelMat: THREE.MeshStandardMaterial;
   private readonly lensMat: THREE.MeshStandardMaterial;
 
-  private readonly opacityUniform = { value: 0 };
   private readonly originWorld = new THREE.Vector3();
   private readonly aimDir = new THREE.Vector3(0, 0, 1);
   private readonly targetWorld = new THREE.Vector3();
-  private readonly aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   private enabledValue = false;
   private powerLevel = 0;
@@ -91,33 +47,11 @@ export class SurvivorTorch {
     lensMesh.position.z = 0.105;
     this.mountGroup.add(lensMesh);
 
-    // Single real-time SpotLight for the survivor (castShadow=false to sustain 60 FPS on mobile)
-    this.spotLight = new THREE.SpotLight(0xfff1d4, 0, 34, Math.PI / 5.2, 0.62, 1.65);
+    // Single real-time SpotLight kept permanently visible (toggled via intensity to avoid shader recompiles)
+    this.spotLight = new THREE.SpotLight(0xfff1d4, 0, 36, Math.PI / 4.8, 0.68, 1.55);
+    this.spotLight.visible = true;
     this.spotLight.castShadow = false;
     this.spotLight.name = 'SurvivorTorchSpotLight';
-
-    // Volumetric scatter cone expanding from lens tip along +Z
-    this.coneGeo = new THREE.ConeGeometry(2.15, 10.0, 20, 1, true);
-    this.coneGeo.translate(0, -5.0, 0);
-    this.coneGeo.rotateX(-Math.PI / 2);
-
-    this.coneMaterial = new THREE.ShaderMaterial({
-      vertexShader: CONE_VERTEX_SHADER,
-      fragmentShader: CONE_FRAGMENT_SHADER,
-      uniforms: {
-        uOpacity: this.opacityUniform,
-      },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      fog: false,
-    });
-
-    this.coneMesh = new THREE.Mesh(this.coneGeo, this.coneMaterial);
-    this.coneMesh.name = 'SurvivorTorchVolumetricCone';
-    this.coneMesh.visible = false;
-    this.coneMesh.frustumCulled = false;
   }
 
   public get isEnabled(): boolean {
@@ -136,7 +70,6 @@ export class SurvivorTorch {
   public attachToScene(scene: THREE.Scene): void {
     scene.add(this.spotLight);
     scene.add(this.spotLight.target);
-    scene.add(this.coneMesh);
   }
 
   public update(
@@ -172,38 +105,25 @@ export class SurvivorTorch {
       Math.cos(aimYaw) * cosPitch,
     ).normalize();
 
-    this.spotLight.position.copy(this.originWorld);
-    this.targetWorld.copy(this.originWorld).addScaledVector(this.aimDir, 12.0);
+    // Offset SpotLight slightly forward along aimDir so the beam illuminates the street without clipping torso
+    this.spotLight.position.copy(this.originWorld).addScaledVector(this.aimDir, 0.42);
+    this.targetWorld.copy(this.spotLight.position).addScaledVector(this.aimDir, 12.0);
     this.spotLight.target.position.copy(this.targetWorld);
     this.spotLight.target.updateMatrixWorld();
 
-    const active = this.powerLevel > 0.01;
-    this.spotLight.visible = active;
-    this.spotLight.intensity = this.powerLevel * (18.0 + 14.0 * nightFactor);
+    this.spotLight.intensity =
+      this.powerLevel > 0.005 ? this.powerLevel * (22.0 + 18.0 * nightFactor) : 0;
     this.lensMat.emissiveIntensity = THREE.MathUtils.lerp(0.05, 3.2, this.powerLevel);
-
-    this.coneMesh.visible = active;
-    if (active) {
-      this.coneMesh.position.copy(this.originWorld);
-      this.aimEuler.set(-aimPitch, aimYaw, 0, 'YXZ');
-      this.coneMesh.quaternion.setFromEuler(this.aimEuler);
-      this.opacityUniform.value = (0.04 + 0.125 * nightFactor) * this.powerLevel;
-    } else {
-      this.opacityUniform.value = 0;
-    }
   }
 
   public dispose(): void {
     this.mountGroup.removeFromParent();
     this.spotLight.removeFromParent();
     this.spotLight.target.removeFromParent();
-    this.coneMesh.removeFromParent();
 
     this.barrelGeo.dispose();
     this.lensGeo.dispose();
-    this.coneGeo.dispose();
     this.barrelMat.dispose();
     this.lensMat.dispose();
-    this.coneMaterial.dispose();
   }
 }
