@@ -291,7 +291,11 @@ const returnToTitleScreen = (): void => {
 const applyAudioMuteToggle = (): void => {
   const muted = soundSystem.toggleMuted();
   gameSettings.audioMuted = muted;
-  survivalState.setAudioMuted(muted);
+  if (survivalState.hasLoadedSave) {
+    survivalState.setAudioMuted(muted);
+  } else {
+    survivalState.audioMuted = muted;
+  }
   hud?.setAudioMuted(muted);
   persistSettings();
   titleScreen.syncSettings(gameSettings);
@@ -471,6 +475,7 @@ syncHudSurvivalBars(true);
 hud.setVisible(false);
 compass.setVisible(false);
 touchControls.setVisible(false);
+titleScreen.syncSettings(gameSettings);
 titleScreen.show({
   hasSave: survivalState.hasLoadedSave,
   zoneName: survivalState.getSavedZoneName(),
