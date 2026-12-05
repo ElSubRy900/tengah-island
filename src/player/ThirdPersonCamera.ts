@@ -12,10 +12,10 @@ const LOOK_SENSITIVITY_X = 0.0046;
 const LOOK_SENSITIVITY_Y = 0.0038;
 const MIN_ZOOM_OFFSET = -1.3;
 const MAX_ZOOM_OFFSET = 2.6;
-const TERRAIN_CLEARANCE = 0.7;
+const TERRAIN_CLEARANCE = 0.58;
 
 const CAMERA_COLLISION_MARGIN = 0.35;
-const MIN_CAMERA_DISTANCE = 1.1;
+const MIN_CAMERA_DISTANCE = 0.72;
 const SPRING_PULL_IN_SPEED = 26.0;
 const SPRING_EASE_OUT_SPEED = 6.5;
 
@@ -108,7 +108,12 @@ export class ThirdPersonCamera {
       this.smoothedTarget.lerp(this.desiredTarget, targetBlend);
     }
 
-    this.computeOrbitPosition(this.smoothedTarget, this.desiredDistance, this.desiredCamPos);
+    this.computeOrbitPosition(
+      this.smoothedTarget,
+      this.desiredDistance,
+      this.desiredCamPos,
+      collisionWorld,
+    );
 
     const hitFraction = collisionWorld
       ? collisionWorld.castCameraSpringArm(
@@ -149,11 +154,14 @@ export class ThirdPersonCamera {
       .multiplyScalar(frac)
       .add(this.smoothedTarget);
 
-    const minFinalY =
-      Math.max(
-        getTerrainHeight(this.finalCamPos.x, this.finalCamPos.z),
-        WATER_LEVEL + 0.1,
-      ) + TERRAIN_CLEARANCE;
+    const supportFinalY = collisionWorld
+      ? collisionWorld.getSupportHeight(
+          this.finalCamPos.x,
+          this.finalCamPos.z,
+          this.smoothedTarget.y,
+        )
+      : getTerrainHeight(this.finalCamPos.x, this.finalCamPos.z);
+    const minFinalY = Math.max(supportFinalY, WATER_LEVEL + 0.1) + TERRAIN_CLEARANCE;
     if (this.finalCamPos.y < minFinalY) {
       this.finalCamPos.y = minFinalY;
     }
@@ -172,6 +180,7 @@ export class ThirdPersonCamera {
     focus: THREE.Vector3,
     distance: number,
     out: THREE.Vector3,
+    collisionWorld?: CollisionWorld,
   ): void {
     const cosPitch = Math.cos(this.currentPitch);
     const sinPitch = Math.sin(this.currentPitch);
@@ -182,8 +191,10 @@ export class ThirdPersonCamera {
     let camY = focus.y + sinPitch * distance;
     const camZ = focus.z + cosYaw * cosPitch * distance;
 
-    const minCamY =
-      Math.max(getTerrainHeight(camX, camZ), WATER_LEVEL + 0.1) + TERRAIN_CLEARANCE;
+    const supportCamY = collisionWorld
+      ? collisionWorld.getSupportHeight(camX, camZ, focus.y)
+      : getTerrainHeight(camX, camZ);
+    const minCamY = Math.max(supportCamY, WATER_LEVEL + 0.1) + TERRAIN_CLEARANCE;
     if (camY < minCamY) {
       camY = minCamY;
     }

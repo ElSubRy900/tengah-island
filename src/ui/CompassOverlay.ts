@@ -1,0 +1,305 @@
+import {
+  ISLAND_POIS,
+  type IslandPoi,
+  type PoiIconType,
+} from '../world/Terrain';
+
+const TWO_PI = Math.PI * 2;
+const COMPASS_HALF_FOV_RAD = (65 * Math.PI) / 180;
+
+interface CardinalMarker {
+  angleRad: number;
+  el: HTMLSpanElement;
+  lastX: number;
+  lastOpacity: number;
+  visible: boolean;
+}
+
+interface MinorTickMarker {
+  angleRad: number;
+  el: HTMLSpanElement;
+  lastX: number;
+  lastOpacity: number;
+  visible: boolean;
+}
+
+interface PoiMarkerState {
+  poi: IslandPoi;
+  el: HTMLDivElement;
+  distEl: HTMLSpanElement;
+  lastX: number;
+  lastOpacity: number;
+  lastDistRounded: number;
+  visible: boolean;
+}
+
+function wrapAngleRad(angle: number): number {
+  let a = (angle + Math.PI) % TWO_PI;
+  if (a < 0) {
+    a += TWO_PI;
+  }
+  return a - Math.PI;
+}
+
+function getPoiIconSvg(icon: PoiIconType): string {
+  switch (icon) {
+    case 'pier':
+      return '<svg class="hud-compass-poi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M8 7h8M5 14a7 7 0 0014 0M12 5a1.5 1.5 0 110-3 1.5 1.5 0 010 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    case 'town':
+      return '<svg class="hud-compass-poi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V9l4-3 4 3v12M13 21v-8h6v8M9 12h.01M9 16h.01M16 16h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    case 'bridge':
+      return '<svg class="hud-compass-poi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 15h20M4 15v-3M20 15v-3M8 15v-2M16 15v-2M3 19c2.5-3.5 15.5-3.5 18 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    case 'tower':
+      return '<svg class="hud-compass-poi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4L7 21M12 4l5 17M8.8 15h6.4M10 10h4M12 4v2M7 6a7 7 0 0110 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    case 'lighthouse':
+      return '<svg class="hud-compass-poi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21l1.2-11h3.6L15 21M8 21h8M9.5 10V7a2.5 2.5 0 015 0v3M4 6l3 1M20 6l-3 1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    case 'shipwreck':
+      return '<svg class="hud-compass-poi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15l15-4 2 4-14 3.5L3 15zM11 12.5L9.5 5M11 8l4-1M3 20c3-1.5 6 1.5 9 0s6 1.5 9 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  }
+}
+
+export class CompassOverlay {
+  private readonly container: HTMLElement;
+  private readonly trackElement: HTMLDivElement;
+  private readonly resizeObserver: ResizeObserver;
+
+  private readonly cardinals: CardinalMarker[] = [];
+  private readonly ticks: MinorTickMarker[] = [];
+  private readonly pois: PoiMarkerState[] = [];
+
+  private trackHalfWidth = 150;
+
+  constructor(root: HTMLElement) {
+    this.container = document.createElement('aside');
+    this.container.id = 'hud-compass';
+    this.container.className = 'hud-compass';
+    this.container.setAttribute('aria-label', 'Compass and landmark directions');
+
+    const caret = document.createElement('div');
+    caret.className = 'hud-compass-caret';
+    caret.setAttribute('aria-hidden', 'true');
+
+    this.trackElement = document.createElement('div');
+    this.trackElement.className = 'hud-compass-track';
+
+    const cardinalDefs: ReadonlyArray<{ label: string; deg: number; isNorth?: boolean }> = [
+      { label: 'N', deg: 0, isNorth: true },
+      { label: 'NE', deg: 45 },
+      { label: 'E', deg: 90 },
+      { label: 'SE', deg: 135 },
+      { label: 'S', deg: 180 },
+      { label: 'SW', deg: -135 },
+      { label: 'W', deg: -90 },
+      { label: 'NW', deg: -45 },
+    ];
+
+    for (let i = 0; i < cardinalDefs.length; i += 1) {
+      const def = cardinalDefs[i];
+      const el = document.createElement('span');
+      el.className = def.isNorth
+        ? 'hud-compass-cardinal is-north'
+        : 'hud-compass-cardinal';
+      el.textContent = def.label;
+      this.trackElement.append(el);
+
+      this.cardinals.push({
+        angleRad: (def.deg * Math.PI) / 180,
+        el,
+        lastX: Number.NaN,
+        lastOpacity: -1,
+        visible: false,
+      });
+    }
+
+    // Minor 22.5° ticks between cardinals
+    for (let i = 0; i < 8; i += 1) {
+      const deg = -157.5 + i * 45;
+      const el = document.createElement('span');
+      el.className = 'hud-compass-tick';
+      el.setAttribute('aria-hidden', 'true');
+      this.trackElement.append(el);
+
+      this.ticks.push({
+        angleRad: (deg * Math.PI) / 180,
+        el,
+        lastX: Number.NaN,
+        lastOpacity: -1,
+        visible: false,
+      });
+    }
+
+    // 6 POI markers with icons + live distance readout
+    for (let i = 0; i < ISLAND_POIS.length; i += 1) {
+      const poi = ISLAND_POIS[i];
+      const el = document.createElement('div');
+      el.className = 'hud-compass-poi';
+      el.setAttribute('data-poi', poi.id);
+      el.innerHTML = getPoiIconSvg(poi.icon);
+
+      const distEl = document.createElement('span');
+      distEl.className = 'hud-compass-poi-dist';
+      distEl.textContent = '--m';
+      el.append(distEl);
+
+      this.trackElement.append(el);
+
+      this.pois.push({
+        poi,
+        el,
+        distEl,
+        lastX: Number.NaN,
+        lastOpacity: -1,
+        lastDistRounded: -1,
+        visible: false,
+      });
+    }
+
+    this.container.append(caret, this.trackElement);
+    root.append(this.container);
+
+    this.measureTrack();
+    this.resizeObserver = new ResizeObserver(() => {
+      this.measureTrack();
+    });
+    this.resizeObserver.observe(this.trackElement);
+  }
+
+  public update(cameraYaw: number, playerX: number, playerZ: number): void {
+    // Camera forward = (-sin(cameraYaw), -cos(cameraYaw)), so North (-Z) is cameraYaw = 0, East (+X) is -PI/2
+    const cameraBearing = -cameraYaw;
+    const halfW = this.trackHalfWidth;
+
+    for (let i = 0; i < this.cardinals.length; i += 1) {
+      const m = this.cardinals[i];
+      const delta = wrapAngleRad(m.angleRad - cameraBearing);
+      const norm = delta / COMPASS_HALF_FOV_RAD;
+      const absNorm = Math.abs(norm);
+
+      if (absNorm > 1.08) {
+        if (m.visible) {
+          m.el.style.visibility = 'hidden';
+          m.visible = false;
+        }
+        continue;
+      }
+
+      if (!m.visible) {
+        m.el.style.visibility = 'visible';
+        m.visible = true;
+      }
+
+      const px = Math.round(norm * halfW * 10) * 0.1;
+      if (px !== m.lastX) {
+        m.lastX = px;
+        m.el.style.transform = `translate3d(calc(-50% + ${px.toFixed(1)}px), 0, 0)`;
+      }
+
+      const op = absNorm < 0.72 ? 1 : Math.max(0, 1 - (absNorm - 0.72) / 0.34);
+      const roundedOp = Math.round(op * 20) / 20;
+      if (roundedOp !== m.lastOpacity) {
+        m.lastOpacity = roundedOp;
+        m.el.style.opacity = roundedOp.toString();
+      }
+    }
+
+    for (let i = 0; i < this.ticks.length; i += 1) {
+      const t = this.ticks[i];
+      const delta = wrapAngleRad(t.angleRad - cameraBearing);
+      const norm = delta / COMPASS_HALF_FOV_RAD;
+      const absNorm = Math.abs(norm);
+
+      if (absNorm > 1.05) {
+        if (t.visible) {
+          t.el.style.visibility = 'hidden';
+          t.visible = false;
+        }
+        continue;
+      }
+
+      if (!t.visible) {
+        t.el.style.visibility = 'visible';
+        t.visible = true;
+      }
+
+      const px = Math.round(norm * halfW * 10) * 0.1;
+      if (px !== t.lastX) {
+        t.lastX = px;
+        t.el.style.transform = `translate3d(calc(-50% + ${px.toFixed(1)}px), 0, 0)`;
+      }
+
+      const op = absNorm < 0.72 ? 0.55 : Math.max(0, (1 - (absNorm - 0.72) / 0.32) * 0.55);
+      const roundedOp = Math.round(op * 20) / 20;
+      if (roundedOp !== t.lastOpacity) {
+        t.lastOpacity = roundedOp;
+        t.el.style.opacity = roundedOp.toString();
+      }
+    }
+
+    for (let i = 0; i < this.pois.length; i += 1) {
+      const p = this.pois[i];
+      const dx = p.poi.x - playerX;
+      const dz = p.poi.z - playerZ;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < 4.5) {
+        if (p.visible) {
+          p.el.style.visibility = 'hidden';
+          p.visible = false;
+        }
+        continue;
+      }
+
+      const bearing = Math.atan2(dx, -dz);
+      const delta = wrapAngleRad(bearing - cameraBearing);
+      const norm = delta / COMPASS_HALF_FOV_RAD;
+      const absNorm = Math.abs(norm);
+
+      if (absNorm > 1.04) {
+        if (p.visible) {
+          p.el.style.visibility = 'hidden';
+          p.visible = false;
+        }
+        continue;
+      }
+
+      if (!p.visible) {
+        p.el.style.visibility = 'visible';
+        p.visible = true;
+      }
+
+      const px = Math.round(norm * halfW * 10) * 0.1;
+      if (px !== p.lastX) {
+        p.lastX = px;
+        p.el.style.transform = `translate3d(calc(-50% + ${px.toFixed(1)}px), 0, 0)`;
+      }
+
+      const distRounded = Math.round(dist);
+      if (distRounded !== p.lastDistRounded) {
+        p.lastDistRounded = distRounded;
+        p.distEl.textContent = `${distRounded}m`;
+      }
+
+      const op = absNorm < 0.74 ? 1 : Math.max(0, 1 - (absNorm - 0.74) / 0.3);
+      const roundedOp = Math.round(op * 20) / 20;
+      if (roundedOp !== p.lastOpacity) {
+        p.lastOpacity = roundedOp;
+        p.el.style.opacity = roundedOp.toString();
+      }
+    }
+  }
+
+  public dispose(): void {
+    this.resizeObserver.disconnect();
+    this.container.remove();
+    this.cardinals.length = 0;
+    this.ticks.length = 0;
+    this.pois.length = 0;
+  }
+
+  private measureTrack(): void {
+    const w = this.trackElement.clientWidth;
+    if (w > 0) {
+      this.trackHalfWidth = w * 0.5;
+    }
+  }
+}

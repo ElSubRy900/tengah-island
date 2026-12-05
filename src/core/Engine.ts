@@ -71,7 +71,7 @@ export class Engine {
       this.computeFov(aspect),
       aspect,
       0.35,
-      750,
+      1850,
     );
 
     this.postProcessing = new PostProcessingPipeline({

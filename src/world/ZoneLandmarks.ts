@@ -1,0 +1,980 @@
+import * as THREE from 'three';
+import type { AtmosphereState } from './AtmosphereSystem';
+import type { CollisionWorld } from './CollisionWorld';
+import type { ProceduralTextureLibrary } from './ProceduralTextures';
+import {
+  BRIDGE_BOUNDS,
+  RADIO_TOWER_POS,
+  SHIPWRECK_POS,
+  STREAM_SAMPLES,
+  getBridgeDeckY,
+  getTerrainHeight,
+} from './Terrain';
+
+const STREAM_VERTEX_SHADER = /* glsl */ `
+varying vec2 vUv;
+varying vec3 vWorldPos;
+
+void main() {
+  vUv = uv;
+  vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  vWorldPos = worldPos.xyz;
+  gl_Position = projectionMatrix * viewMatrix * worldPos;
+}
+`;
+
+const STREAM_FRAGMENT_SHADER = /* glsl */ `
+uniform float uTime;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uDeepColor;
+uniform vec3 uShallowColor;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+
+varying vec2 vUv;
+varying vec3 vWorldPos;
+
+float streamRipple(vec2 p) {
+  float w1 = sin(p.x * 3.1 + p.y * 5.2) * 0.5 + 0.5;
+  float w2 = cos(p.x * 5.4 - p.y * 4.3 + 1.4) * 0.5 + 0.5;
+  float w3 = sin((p.x + p.y) * 7.8 + 0.7) * 0.5 + 0.5;
+  return w1 * 0.45 + w2 * 0.35 + w3 * 0.2;
+}
+
+void main() {
+  float across = abs(vUv.x - 0.5) * 2.0; // 0 = center, 1 = bank edge
+  float bankFeather = 1.0 - smoothstep(0.68, 1.0, across);
+  if (bankFeather < 0.01) {
+    discard;
+  }
+
+  vec2 flowUv = vec2(vWorldPos.x * 0.34, vWorldPos.z * 0.34 - uTime * 0.85);
+  float rA = streamRipple(flowUv);
+  float rB = streamRipple(flowUv * 1.65 + vec2(0.4, -uTime * 0.6));
+  float ripple = rA * 0.6 + rB * 0.4;
+
+  // Shallow clear emerald-turquoise water tinted slightly brighter along bank rapids
+  vec3 centerWater = mix(uDeepColor, uShallowColor, 0.72 + ripple * 0.24);
+  vec3 edgeFoam = mix(uShallowColor, vec3(0.92, 0.95, 0.94), smoothstep(0.56, 0.88, ripple) * 0.45);
+  vec3 waterCol = mix(centerWater, edgeFoam, smoothstep(0.35, 0.85, across) * 0.55);
+
+  vec3 N = normalize(vec3((rA - 0.5) * 0.22, 1.0, (rB - 0.5) * 0.22));
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  vec3 H = normalize(normalize(uSunDir) + V);
+  float spec = pow(max(dot(N, H), 0.0), 84.0) * 0.78;
+  waterCol += uSunColor * spec;
+
+  float distToCam = length(cameraPosition - vWorldPos);
+  float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * distToCam * distToCam);
+  waterCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+  float alpha = mix(0.62, 0.78, 1.0 - across * 0.5) * bankFeather;
+  gl_FragColor = vec4(waterCol, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+export class ZoneLandmarks {
+  public readonly group = new THREE.Group();
+
+  private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly materials: THREE.Material[] = [];
+  private readonly instancedMeshes: THREE.InstancedMesh[] = [];
+
+  private readonly streamTimeUniform = { value: 0 };
+  private readonly streamSunDirUniform = { value: new THREE.Vector3(-0.6, 0.3, -0.7).normalize() };
+  private readonly streamSunColorUniform = { value: new THREE.Color(0xffca7a) };
+  private readonly streamDeepColorUniform = { value: new THREE.Color(0x0d3646) };
+  private readonly streamShallowColorUniform = { value: new THREE.Color(0x288488) };
+  private readonly streamFogColorUniform = { value: new THREE.Color(0xc97856) };
+  private readonly streamFogDensityUniform = { value: 0.0024 };
+
+  private readonly bridgeLanternMat: THREE.MeshStandardMaterial;
+  private readonly bridgeHaloMat: THREE.SpriteMaterial;
+  private readonly bridgeHalos: THREE.Sprite[] = [];
+
+  private readonly beaconRedMat: THREE.MeshStandardMaterial;
+  private readonly beaconRedHaloMat: THREE.SpriteMaterial;
+  private readonly beaconRedHalos: THREE.Sprite[] = [];
+
+  constructor(collisionWorld: CollisionWorld, textures: ProceduralTextureLibrary) {
+    this.group.name = 'OpenWorldZoneLandmarks';
+
+    this.bridgeLanternMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffe4a0,
+        emissive: 0xffb352,
+        emissiveIntensity: 2.0,
+        roughness: 0.22,
+      }),
+    );
+
+    this.bridgeHaloMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: textures.radialGlow,
+        color: 0xffcf7e,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+
+    this.beaconRedMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c1111,
+        emissive: 0xff281c,
+        emissiveIntensity: 3.0,
+        roughness: 0.25,
+      }),
+    );
+
+    this.beaconRedHaloMat = this.trackMat(
+      new THREE.SpriteMaterial({
+        map: textures.radialGlow,
+        color: 0xff3624,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+
+    this.buildRainforestStream(textures);
+    this.buildRainforestFootbridge(collisionWorld, textures);
+    this.buildStreamBoulders(collisionWorld, textures);
+    this.buildRadioWatchtowerRidge(collisionWorld, textures);
+    this.buildShipwreckCove(collisionWorld, textures);
+  }
+
+  public update(elapsedSeconds: number, atm: AtmosphereState | null): void {
+    this.streamTimeUniform.value = elapsedSeconds;
+
+    if (atm) {
+      this.streamSunDirUniform.value.copy(atm.keyLightDir);
+      this.streamSunColorUniform.value.copy(atm.oceanSpecColor);
+      this.streamDeepColorUniform.value.copy(atm.oceanDeepColor).lerp(new THREE.Color(0x165e68), 0.35);
+      this.streamShallowColorUniform.value.copy(atm.oceanShallowColor).lerp(new THREE.Color(0x3ba89c), 0.28);
+      this.streamFogColorUniform.value.copy(atm.fogColor);
+      this.streamFogDensityUniform.value = atm.fogDensity;
+
+      const lf = THREE.MathUtils.clamp(atm.lampFactor, 0, 1);
+      this.bridgeLanternMat.emissiveIntensity = THREE.MathUtils.lerp(0.15, 3.1, lf);
+      const haloOp = THREE.MathUtils.lerp(0.0, 0.8, lf);
+      this.bridgeHaloMat.opacity = haloOp;
+      const showBridgeHalo = haloOp > 0.02;
+      for (let i = 0; i < this.bridgeHalos.length; i += 1) {
+        this.bridgeHalos[i].visible = showBridgeHalo;
+      }
+    }
+
+    // Pulsing aviation warning beacon (~1.3s cycle)
+    const pulse = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(elapsedSeconds * 3.8), 2.2);
+    this.beaconRedMat.emissiveIntensity = 0.3 + pulse * 4.2;
+    this.beaconRedHaloMat.opacity = 0.14 + pulse * 0.78;
+    const haloScale = 3.2 + pulse * 1.9;
+    for (let i = 0; i < this.beaconRedHalos.length; i += 1) {
+      const h = this.beaconRedHalos[i];
+      const baseScale = i === 0 ? haloScale : haloScale * 0.55;
+      h.scale.set(baseScale, baseScale, 1);
+    }
+  }
+
+  public dispose(): void {
+    this.group.removeFromParent();
+    for (let i = 0; i < this.instancedMeshes.length; i += 1) {
+      this.instancedMeshes[i].dispose();
+    }
+    for (let i = 0; i < this.geometries.length; i += 1) {
+      this.geometries[i].dispose();
+    }
+    for (let i = 0; i < this.materials.length; i += 1) {
+      this.materials[i].dispose();
+    }
+    this.instancedMeshes.length = 0;
+    this.geometries.length = 0;
+    this.materials.length = 0;
+    this.bridgeHalos.length = 0;
+    this.beaconRedHalos.length = 0;
+  }
+
+  private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
+    this.geometries.push(geo);
+    return geo;
+  }
+
+  private trackMat<T extends THREE.Material>(mat: T): T {
+    this.materials.push(mat);
+    return mat;
+  }
+
+  private buildRainforestStream(_textures: ProceduralTextureLibrary): void {
+    const crossCols = 5;
+    const halfWidth = 4.25;
+    const rows = STREAM_SAMPLES.length;
+
+    const positions = new Float32Array(rows * crossCols * 3);
+    const uvs = new Float32Array(rows * crossCols * 2);
+    const indices: number[] = [];
+
+    for (let r = 0; r < rows; r += 1) {
+      const s = STREAM_SAMPLES[r];
+      // Taper width slightly wider near sea estuary
+      const widthScale = 0.85 + s.t * 0.45;
+      for (let c = 0; c < crossCols; c += 1) {
+        const u = c / (crossCols - 1);
+        const offset = (u - 0.5) * 2 * halfWidth * widthScale;
+        const idx = r * crossCols + c;
+        positions[idx * 3] = s.x + s.nx * offset;
+        positions[idx * 3 + 1] = s.waterY;
+        positions[idx * 3 + 2] = s.z + s.nz * offset;
+
+        uvs[idx * 2] = u;
+        uvs[idx * 2 + 1] = s.t * 14.0;
+      }
+    }
+
+    for (let r = 0; r < rows - 1; r += 1) {
+      for (let c = 0; c < crossCols - 1; c += 1) {
+        const a = r * crossCols + c;
+        const b = a + 1;
+        const d = (r + 1) * crossCols + c;
+        const e = d + 1;
+        indices.push(a, d, b, b, d, e);
+      }
+    }
+
+    const geometry = this.trackGeo(new THREE.BufferGeometry());
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+
+    const material = this.trackMat(
+      new THREE.ShaderMaterial({
+        vertexShader: STREAM_VERTEX_SHADER,
+        fragmentShader: STREAM_FRAGMENT_SHADER,
+        uniforms: {
+          uTime: this.streamTimeUniform,
+          uSunDir: this.streamSunDirUniform,
+          uSunColor: this.streamSunColorUniform,
+          uDeepColor: this.streamDeepColorUniform,
+          uShallowColor: this.streamShallowColorUniform,
+          uFogColor: this.streamFogColorUniform,
+          uFogDensity: this.streamFogDensityUniform,
+        },
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+
+    const streamMesh = new THREE.Mesh(geometry, material);
+    streamMesh.name = 'RainforestFreshwaterStream';
+    streamMesh.renderOrder = 4;
+    this.group.add(streamMesh);
+  }
+
+  private buildRainforestFootbridge(
+    collisionWorld: CollisionWorld,
+    textures: ProceduralTextureLibrary,
+  ): void {
+    const bridge = new THREE.Group();
+    bridge.name = 'RainforestWoodenFootbridge';
+
+    const deckMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.pierTimber.map,
+        bumpMap: textures.pierTimber.bumpMap,
+        bumpScale: 0.04,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 1.0,
+      }),
+    );
+
+    const timberMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c422f,
+        bumpMap: textures.pierTimber.bumpMap,
+        bumpScale: 0.03,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 1.0,
+      }),
+    );
+
+    const stoneMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x6f685f,
+        bumpMap: textures.sidewalk.bumpMap,
+        bumpScale: 0.04,
+        roughnessMap: textures.sidewalk.roughnessMap,
+        roughness: 1.0,
+      }),
+    );
+
+    const ironMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x262930,
+        roughness: 0.62,
+        metalness: 0.45,
+      }),
+    );
+
+    const startX = BRIDGE_BOUNDS.minX;
+    const endX = BRIDGE_BOUNDS.maxX;
+    const span = endX - startX;
+    const cz = BRIDGE_BOUNDS.centerZ;
+    const widthZ = BRIDGE_BOUNDS.halfWidthZ * 2;
+    const plankSteps = 22;
+    const stepLen = span / plankSteps;
+
+    // Arched plank deck segments following exact getBridgeDeckY curve
+    const plankGeo = this.trackGeo(new THREE.BoxGeometry(stepLen + 0.06, 0.14, widthZ));
+    for (let i = 0; i < plankSteps; i += 1) {
+      const x0 = startX + i * stepLen;
+      const x1 = x0 + stepLen;
+      const xc = (x0 + x1) * 0.5;
+      const y0 = getBridgeDeckY(x0);
+      const y1 = getBridgeDeckY(x1);
+      const yc = getBridgeDeckY(xc);
+
+      const plank = new THREE.Mesh(plankGeo, deckMat);
+      plank.position.set(xc, yc - 0.07, cz);
+      plank.rotation.z = Math.atan2(y1 - y0, stepLen);
+      plank.castShadow = true;
+      plank.receiveShadow = true;
+      bridge.add(plank);
+    }
+
+    // Register elevated walkable surface so crossing stream water is seamless
+    collisionWorld.addWalkableSurface(
+      startX - 0.4,
+      endX + 0.4,
+      cz - BRIDGE_BOUNDS.halfWidthZ,
+      cz + BRIDGE_BOUNDS.halfWidthZ,
+      getBridgeDeckY,
+      0.75,
+      true,
+    );
+
+    // Stone bank abutments at both bridge ends
+    const abutGeo = this.trackGeo(new THREE.BoxGeometry(1.4, 1.35, widthZ + 0.65));
+    for (const ax of [startX + 0.25, endX - 0.25]) {
+      const abut = new THREE.Mesh(abutGeo, stoneMat);
+      abut.position.set(ax, BRIDGE_BOUNDS.endY - 0.68, cz);
+      abut.castShadow = true;
+      abut.receiveShadow = true;
+      bridge.add(abut);
+    }
+
+    // Support piers seated into the stream bed
+    const pierGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.17, 2.8, 7));
+    for (const px of [108.5, 115.5]) {
+      for (const side of [-1, 1] as const) {
+        const pier = new THREE.Mesh(pierGeo, timberMat);
+        pier.position.set(px, 1.4, cz + side * (BRIDGE_BOUNDS.halfWidthZ - 0.22));
+        pier.castShadow = true;
+        bridge.add(pier);
+      }
+    }
+
+    // Side railing posts + sloped hand rails on North & South bridge edges
+    const postGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 1.05, 0.14));
+    const railSegGeo = this.trackGeo(new THREE.BoxGeometry(span / 4 + 0.08, 0.09, 0.1));
+    const postCount = 5;
+    for (const side of [-1, 1] as const) {
+      const rz = cz + side * (BRIDGE_BOUNDS.halfWidthZ - 0.1);
+      for (let i = 0; i < postCount; i += 1) {
+        const px = startX + (i / (postCount - 1)) * span;
+        const py = getBridgeDeckY(px);
+        const post = new THREE.Mesh(postGeo, timberMat);
+        post.position.set(px, py + 0.5, rz);
+        post.castShadow = true;
+        bridge.add(post);
+
+        if (i < postCount - 1) {
+          const nx = startX + ((i + 1) / (postCount - 1)) * span;
+          const ny = getBridgeDeckY(nx);
+          const mx = (px + nx) * 0.5;
+          const my = (py + ny) * 0.5;
+          const slope = Math.atan2(ny - py, nx - px);
+
+          for (const railHeight of [0.55, 0.94]) {
+            const rail = new THREE.Mesh(railSegGeo, timberMat);
+            rail.position.set(mx, my + railHeight, rz);
+            rail.rotation.z = slope;
+            rail.castShadow = true;
+            bridge.add(rail);
+          }
+        }
+      }
+
+      // Rail collider keeps player on deck
+      collisionWorld.addBox(112, rz, span - 0.3, 0.26, 0);
+    }
+
+    // Two trail lanterns at bridge entrances
+    const capGeo = this.trackGeo(new THREE.ConeGeometry(0.22, 0.16, 6));
+    const bulbGeo = this.trackGeo(new THREE.CylinderGeometry(0.11, 0.09, 0.24, 6));
+    for (const lx of [startX + 0.1, endX - 0.1]) {
+      const lz = cz - BRIDGE_BOUNDS.halfWidthZ + 0.1;
+      const ly = getBridgeDeckY(lx) + 1.08;
+      const bulb = new THREE.Mesh(bulbGeo, this.bridgeLanternMat);
+      bulb.position.set(lx, ly + 0.14, lz);
+      bridge.add(bulb);
+
+      const cap = new THREE.Mesh(capGeo, ironMat);
+      cap.position.set(lx, ly + 0.32, lz);
+      bridge.add(cap);
+
+      const halo = new THREE.Sprite(this.bridgeHaloMat);
+      halo.position.set(lx, ly + 0.14, lz);
+      halo.scale.set(1.75, 1.75, 1);
+      halo.renderOrder = 10;
+      halo.frustumCulled = false;
+      bridge.add(halo);
+      this.bridgeHalos.push(halo);
+    }
+
+    this.group.add(bridge);
+  }
+
+  private buildStreamBoulders(
+    collisionWorld: CollisionWorld,
+    textures: ProceduralTextureLibrary,
+  ): void {
+    const boulderGeo = this.trackGeo(new THREE.DodecahedronGeometry(1, 0));
+    const boulderMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c6156,
+        bumpMap: textures.sidewalk.bumpMap,
+        bumpScale: 0.045,
+        roughnessMap: textures.sidewalk.roughnessMap,
+        roughness: 1.0,
+        flatShading: true,
+      }),
+    );
+
+    const rand = (seed: number): number => {
+      const v = Math.sin(seed * 78.233 + 19.37) * 43758.5453;
+      return v - Math.floor(v);
+    };
+
+    const transforms: THREE.Matrix4[] = [];
+    const dummy = new THREE.Object3D();
+
+    for (let i = 0; i < 62; i += 1) {
+      const sIdx = Math.min(
+        STREAM_SAMPLES.length - 1,
+        Math.floor(rand(i * 4 + 1) * STREAM_SAMPLES.length),
+      );
+      const sample = STREAM_SAMPLES[sIdx];
+      const side = i % 2 === 0 ? -1 : 1;
+      const dist = 3.2 + rand(i * 4 + 2) * 3.8;
+      const bx = sample.x + sample.nx * side * dist;
+      const bz = sample.z + sample.nz * side * dist;
+
+      // Keep wooden footbridge footprint & trail approaches completely clear
+      if (bx >= 100 && bx <= 124 && Math.abs(bz - BRIDGE_BOUNDS.centerZ) < 6.5) {
+        continue;
+      }
+
+      const by = getTerrainHeight(bx, bz);
+      if (by < -0.2) continue;
+
+      const sx = 0.7 + rand(i * 5 + 1) * 1.15;
+      const sy = 0.55 + rand(i * 5 + 2) * 0.72;
+      const sz = 0.7 + rand(i * 5 + 3) * 1.1;
+      const rotY = rand(i * 5 + 4) * Math.PI * 2;
+
+      dummy.position.set(bx, by + sy * 0.25, bz);
+      dummy.rotation.set(rotY * 0.16, rotY, rotY * 0.12);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      transforms.push(dummy.matrix.clone());
+
+      if (Math.max(sx, sz) > 0.95) {
+        collisionWorld.addCircle(bx, bz, Math.max(sx, sz) * 0.78);
+      }
+    }
+
+    if (transforms.length > 0) {
+      const inst = new THREE.InstancedMesh(boulderGeo, boulderMat, transforms.length);
+      inst.name = 'StreamBankBoulders';
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      for (let i = 0; i < transforms.length; i += 1) {
+        inst.setMatrixAt(i, transforms[i]);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this.instancedMeshes.push(inst);
+      this.group.add(inst);
+    }
+  }
+
+  private buildRadioWatchtowerRidge(
+    collisionWorld: CollisionWorld,
+    textures: ProceduralTextureLibrary,
+  ): void {
+    const tx = RADIO_TOWER_POS.x;
+    const tz = RADIO_TOWER_POS.z;
+    const baseY = getTerrainHeight(tx, tz) - 0.12;
+
+    const ridgeGroup = new THREE.Group();
+    ridgeGroup.name = 'RadioWatchtowerComplex';
+
+    const concreteMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xa29c91,
+        map: textures.sidewalk.map,
+        bumpMap: textures.sidewalk.bumpMap,
+        bumpScale: 0.04,
+        roughnessMap: textures.sidewalk.roughnessMap,
+        roughness: 1.0,
+      }),
+    );
+
+    const steelMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c646b,
+        roughness: 0.52,
+        metalness: 0.62,
+      }),
+    );
+
+    const darkIronMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x262b30,
+        roughness: 0.58,
+        metalness: 0.55,
+      }),
+    );
+
+    const dishMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe6e2d6,
+        roughness: 0.45,
+        metalness: 0.25,
+      }),
+    );
+
+    const solarMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x162b47,
+        roughness: 0.25,
+        metalness: 0.55,
+      }),
+    );
+
+    // 1. Concrete Foundation Pad + Steel Lattice Communications Tower (26.5m tall)
+    const padGeo = this.trackGeo(new THREE.BoxGeometry(5.0, 0.55, 5.0));
+    const pad = new THREE.Mesh(padGeo, concreteMat);
+    pad.position.set(tx, baseY + 0.25, tz);
+    pad.castShadow = true;
+    pad.receiveShadow = true;
+    ridgeGroup.add(pad);
+
+    const strutMatrices: THREE.Matrix4[] = [];
+    const up = new THREE.Vector3(0, 1, 0);
+    const dir = new THREE.Vector3();
+    const mid = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scaleVec = new THREE.Vector3();
+    const mat4 = new THREE.Matrix4();
+
+    const addStrut = (
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      thickness: number,
+    ): void => {
+      dir.set(bx - ax, by - ay, bz - az);
+      const len = dir.length();
+      if (len < 1e-4) return;
+      dir.divideScalar(len);
+      mid.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+      quat.setFromUnitVectors(up, dir);
+      scaleVec.set(thickness, len, thickness);
+      mat4.compose(mid, quat, scaleVec);
+      strutMatrices.push(mat4.clone());
+    };
+
+    const tiers = 7;
+    const baseHalf = 2.05;
+    const topHalf = 0.52;
+    const tierH = 3.1;
+    const towerStartY = baseY + 0.48;
+    const corners: Array<[number, number]> = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+
+    for (let t = 0; t < tiers; t += 1) {
+      const f0 = t / tiers;
+      const f1 = (t + 1) / tiers;
+      const r0 = THREE.MathUtils.lerp(baseHalf, topHalf, f0);
+      const r1 = THREE.MathUtils.lerp(baseHalf, topHalf, f1);
+      const y0 = towerStartY + t * tierH;
+      const y1 = towerStartY + (t + 1) * tierH;
+
+      for (let c = 0; c < 4; c += 1) {
+        const [cx0, cz0] = corners[c];
+        const [nx0, nz0] = corners[(c + 1) % 4];
+
+        const ax = tx + cx0 * r0;
+        const az = tz + cz0 * r0;
+        const bx = tx + cx0 * r1;
+        const bz = tz + cz0 * r1;
+
+        const cxNext0 = tx + nx0 * r0;
+        const czNext0 = tz + nz0 * r0;
+        const cxNext1 = tx + nx0 * r1;
+        const czNext1 = tz + nz0 * r1;
+
+        // Main corner leg
+        addStrut(ax, y0, az, bx, y1, bz, 0.14);
+        // Upper horizontal ring bar
+        addStrut(bx, y1, bz, cxNext1, y1, czNext1, 0.085);
+        // Diagonal X-bracing on all 4 faces
+        addStrut(ax, y0, az, cxNext1, y1, czNext1, 0.065);
+        addStrut(cxNext0, y0, czNext0, bx, y1, bz, 0.065);
+      }
+    }
+
+    const strutGeo = this.trackGeo(new THREE.BoxGeometry(1, 1, 1));
+    const latticeMesh = new THREE.InstancedMesh(strutGeo, steelMat, strutMatrices.length);
+    latticeMesh.name = 'RadioTowerLatticeTruss';
+    latticeMesh.castShadow = true;
+    latticeMesh.receiveShadow = true;
+    for (let i = 0; i < strutMatrices.length; i += 1) {
+      latticeMesh.setMatrixAt(i, strutMatrices[i]);
+    }
+    latticeMesh.instanceMatrix.needsUpdate = true;
+    this.instancedMeshes.push(latticeMesh);
+    ridgeGroup.add(latticeMesh);
+
+    const topDeckY = towerStartY + tiers * tierH; // ~22.18m above baseY
+    const platGeo = this.trackGeo(new THREE.BoxGeometry(2.1, 0.16, 2.1));
+    const platform = new THREE.Mesh(platGeo, darkIronMat);
+    platform.position.set(tx, topDeckY, tz);
+    platform.castShadow = true;
+    ridgeGroup.add(platform);
+
+    // Microwave Relay Dish + Mast Spire + Aviation Warning Beacon
+    const mastGeo = this.trackGeo(new THREE.CylinderGeometry(0.055, 0.09, 4.4, 7));
+    const mast = new THREE.Mesh(mastGeo, steelMat);
+    mast.position.set(tx, topDeckY + 2.2, tz);
+    mast.castShadow = true;
+    ridgeGroup.add(mast);
+
+    const dishGeo = this.trackGeo(new THREE.CylinderGeometry(0.68, 0.25, 0.35, 12));
+    dishGeo.rotateX(Math.PI / 2);
+    const dish = new THREE.Mesh(dishGeo, dishMat);
+    dish.position.set(tx + 0.55, topDeckY + 1.0, tz + 0.45);
+    dish.rotation.y = 0.65;
+    ridgeGroup.add(dish);
+
+    // Top Red Pulsing Aviation Beacon + 2 Platform Obstacle Lights
+    const topBulbGeo = this.trackGeo(new THREE.SphereGeometry(0.24, 10, 8));
+    const topBeacon = new THREE.Mesh(topBulbGeo, this.beaconRedMat);
+    topBeacon.position.set(tx, topDeckY + 4.45, tz);
+    ridgeGroup.add(topBeacon);
+
+    const topHalo = new THREE.Sprite(this.beaconRedHaloMat);
+    topHalo.position.set(tx, topDeckY + 4.45, tz);
+    topHalo.scale.set(4.4, 4.4, 1);
+    topHalo.renderOrder = 12;
+    topHalo.frustumCulled = false;
+    ridgeGroup.add(topHalo);
+    this.beaconRedHalos.push(topHalo);
+
+    const sideBulbGeo = this.trackGeo(new THREE.SphereGeometry(0.13, 8, 6));
+    for (const dx of [-0.95, 0.95]) {
+      const sideBulb = new THREE.Mesh(sideBulbGeo, this.beaconRedMat);
+      sideBulb.position.set(tx + dx, topDeckY + 0.32, tz + 0.95);
+      ridgeGroup.add(sideBulb);
+
+      const sideHalo = new THREE.Sprite(this.beaconRedHaloMat);
+      sideHalo.position.set(tx + dx, topDeckY + 0.32, tz + 0.95);
+      sideHalo.scale.set(2.2, 2.2, 1);
+      sideHalo.renderOrder = 12;
+      sideHalo.frustumCulled = false;
+      ridgeGroup.add(sideHalo);
+      this.beaconRedHalos.push(sideHalo);
+    }
+
+    collisionWorld.addBox(tx, tz, 4.7, 4.7, 0);
+    collisionWorld.addCameraBox(tx - 2.35, baseY, tz - 2.35, tx + 2.35, baseY + 6.5, tz + 2.35);
+
+    // 2. Concrete Equipment Bunker beside the Radio Tower
+    const bx = tx + 8.4;
+    const bz = tz + 3.0;
+    const bunkerBaseY = getTerrainHeight(bx, bz) - 0.12;
+
+    const bunkerPlinthGeo = this.trackGeo(new THREE.BoxGeometry(5.6, 0.45, 4.4));
+    const bunkerPlinth = new THREE.Mesh(bunkerPlinthGeo, concreteMat);
+    bunkerPlinth.position.set(bx, bunkerBaseY + 0.22, bz);
+    bunkerPlinth.receiveShadow = true;
+    ridgeGroup.add(bunkerPlinth);
+
+    const bunkerBodyGeo = this.trackGeo(new THREE.BoxGeometry(5.0, 2.85, 3.8));
+    const bunkerBody = new THREE.Mesh(bunkerBodyGeo, concreteMat);
+    bunkerBody.position.set(bx, bunkerBaseY + 1.65, bz);
+    bunkerBody.castShadow = true;
+    bunkerBody.receiveShadow = true;
+    ridgeGroup.add(bunkerBody);
+
+    const bunkerDoorGeo = this.trackGeo(new THREE.BoxGeometry(1.15, 2.1, 0.16));
+    const bunkerDoor = new THREE.Mesh(bunkerDoorGeo, darkIronMat);
+    bunkerDoor.position.set(bx - 1.1, bunkerBaseY + 1.32, bz + 1.9);
+    ridgeGroup.add(bunkerDoor);
+
+    const louverGeo = this.trackGeo(new THREE.BoxGeometry(1.4, 0.72, 0.14));
+    const louver = new THREE.Mesh(louverGeo, steelMat);
+    louver.position.set(bx + 1.1, bunkerBaseY + 1.9, bz + 1.9);
+    ridgeGroup.add(louver);
+
+    const solarGeo = this.trackGeo(new THREE.BoxGeometry(2.8, 0.1, 1.8));
+    const solar = new THREE.Mesh(solarGeo, solarMat);
+    solar.position.set(bx, bunkerBaseY + 3.25, bz - 0.2);
+    solar.rotation.x = 0.22;
+    solar.castShadow = true;
+    ridgeGroup.add(solar);
+
+    const conduitGeo = this.trackGeo(new THREE.BoxGeometry(5.8, 0.2, 0.28));
+    const conduit = new THREE.Mesh(conduitGeo, darkIronMat);
+    conduit.position.set((tx + bx) * 0.5, (baseY + bunkerBaseY) * 0.5 + 0.24, (tz + bz) * 0.5);
+    conduit.rotation.y = Math.atan2(-(bz - tz), bx - tx);
+    ridgeGroup.add(conduit);
+
+    collisionWorld.addBox(bx, bz, 5.2, 4.0, 0);
+    collisionWorld.addCameraBox(
+      bx - 2.6,
+      bunkerBaseY,
+      bz - 2.0,
+      bx + 2.6,
+      bunkerBaseY + 3.4,
+      bz + 2.0,
+    );
+
+    this.group.add(ridgeGroup);
+  }
+
+  private buildShipwreckCove(
+    collisionWorld: CollisionWorld,
+    textures: ProceduralTextureLibrary,
+  ): void {
+    const sx = SHIPWRECK_POS.x;
+    const sz = SHIPWRECK_POS.z;
+    const shipYaw = 0.65;
+
+    const coveGroup = new THREE.Group();
+    coveGroup.name = 'ShipwreckCoveLandmark';
+
+    const hullRedMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x7c3428,
+        map: textures.plasterWeathered.map,
+        bumpMap: textures.plasterWeathered.bumpMap,
+        bumpScale: 0.04,
+        roughness: 0.88,
+      }),
+    );
+
+    const hullTealMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x344c4f,
+        map: textures.plasterWeathered.map,
+        bumpMap: textures.plasterWeathered.bumpMap,
+        bumpScale: 0.04,
+        roughness: 0.85,
+      }),
+    );
+
+    const deckWoodMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x6e543b,
+        map: textures.pierTimber.map,
+        bumpMap: textures.pierTimber.bumpMap,
+        bumpScale: 0.035,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 1.0,
+      }),
+    );
+
+    const cabinMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd9cdb8,
+        map: textures.plasterWeathered.map,
+        bumpMap: textures.plasterWeathered.bumpMap,
+        bumpScale: 0.035,
+        roughness: 0.88,
+      }),
+    );
+
+    const rustMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x4b3328,
+        roughness: 0.9,
+        metalness: 0.25,
+      }),
+    );
+
+    const darkGlassMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x161a1e,
+        roughness: 0.4,
+      }),
+    );
+
+    // Stranded Tilted Coastal Freighter Hull half-resting in shallow surf
+    const ship = new THREE.Group();
+    ship.name = 'StrandedCoastalVessel';
+    ship.position.set(sx, 0.35, sz);
+    ship.rotation.order = 'YXZ';
+    ship.rotation.set(-0.06, shipYaw, 0.24);
+
+    // Lower rusted red hull + tapered bow wedge
+    const lowerHullGeo = this.trackGeo(new THREE.BoxGeometry(13.2, 1.85, 5.0));
+    const lowerHull = new THREE.Mesh(lowerHullGeo, hullRedMat);
+    lowerHull.position.set(-1.0, 0.45, 0);
+    lowerHull.castShadow = true;
+    lowerHull.receiveShadow = true;
+    ship.add(lowerHull);
+
+    const bowGeo = this.trackGeo(new THREE.ConeGeometry(2.9, 5.8, 4));
+    bowGeo.rotateY(Math.PI / 4);
+    bowGeo.rotateZ(-Math.PI / 2);
+    const bow = new THREE.Mesh(bowGeo, hullRedMat);
+    bow.position.set(8.2, 0.72, 0);
+    bow.scale.set(1, 0.75, 1.25);
+    bow.castShadow = true;
+    bow.receiveShadow = true;
+    ship.add(bow);
+
+    // Upper freeboard hull + raised timber main deck
+    const upperHullGeo = this.trackGeo(new THREE.BoxGeometry(14.0, 1.45, 5.2));
+    const upperHull = new THREE.Mesh(upperHullGeo, hullTealMat);
+    upperHull.position.set(-0.8, 1.95, 0);
+    upperHull.castShadow = true;
+    upperHull.receiveShadow = true;
+    ship.add(upperHull);
+
+    const deckGeo = this.trackGeo(new THREE.BoxGeometry(13.6, 0.22, 4.75));
+    const deck = new THREE.Mesh(deckGeo, deckWoodMat);
+    deck.position.set(-0.8, 2.7, 0);
+    deck.receiveShadow = true;
+    ship.add(deck);
+
+    // Aft Wheelhouse Cabin & Funnel Stack
+    const cabinGeo = this.trackGeo(new THREE.BoxGeometry(4.2, 2.6, 3.8));
+    const cabin = new THREE.Mesh(cabinGeo, cabinMat);
+    cabin.position.set(-4.6, 4.0, 0);
+    cabin.castShadow = true;
+    cabin.receiveShadow = true;
+    ship.add(cabin);
+
+    const cabinRoofGeo = this.trackGeo(new THREE.BoxGeometry(4.6, 0.24, 4.2));
+    const cabinRoof = new THREE.Mesh(cabinRoofGeo, hullTealMat);
+    cabinRoof.position.set(-4.6, 5.38, 0);
+    cabinRoof.castShadow = true;
+    ship.add(cabinRoof);
+
+    const bridgeWinGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 0.72, 3.1));
+    const bridgeWin = new THREE.Mesh(bridgeWinGeo, darkGlassMat);
+    bridgeWin.position.set(-2.48, 4.45, 0);
+    ship.add(bridgeWin);
+
+    const funnelGeo = this.trackGeo(new THREE.CylinderGeometry(0.5, 0.62, 2.1, 10));
+    const funnel = new THREE.Mesh(funnelGeo, rustMat);
+    funnel.position.set(-5.8, 6.2, 0);
+    funnel.rotation.z = 0.14;
+    funnel.castShadow = true;
+    ship.add(funnel);
+
+    // Broken cargo mast & tilted derrick boom
+    const mastGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 6.8, 8));
+    const mast = new THREE.Mesh(mastGeo, rustMat);
+    mast.position.set(1.8, 5.6, 0);
+    mast.rotation.z = -0.18;
+    mast.castShadow = true;
+    ship.add(mast);
+
+    const boomGeo = this.trackGeo(new THREE.CylinderGeometry(0.09, 0.12, 4.8, 7));
+    const boom = new THREE.Mesh(boomGeo, rustMat);
+    boom.position.set(3.4, 4.4, 0.5);
+    boom.rotation.z = -1.05;
+    boom.rotation.y = 0.25;
+    boom.castShadow = true;
+    ship.add(boom);
+
+    coveGroup.add(ship);
+
+    collisionWorld.addBox(sx, sz, 17.6, 5.4, shipYaw);
+    collisionWorld.addCameraBox(sx - 8.5, 0, sz - 7.5, sx + 8.5, 6.8, sz + 7.5);
+
+    // Scattered Cargo Crates & Driftwood Logs along Shipwreck Cove sand
+    const crateGeo = this.trackGeo(new THREE.BoxGeometry(0.95, 0.85, 0.95));
+    const crateCoords: Array<[number, number, number, number]> = [
+      [-117.5, 92.8, 0.3, 1.0],
+      [-118.6, 93.7, 1.1, 0.85],
+      [-114.2, 87.5, 0.6, 1.15],
+      [-121.0, 86.2, 2.1, 0.92],
+      [-124.5, 83.4, 0.9, 1.05],
+      [-115.8, 97.6, 1.6, 0.88],
+      [-111.5, 91.2, 0.2, 0.95],
+      [-119.5, 102.0, 2.6, 0.9],
+    ];
+    for (let i = 0; i < crateCoords.length; i += 1) {
+      const [cx, cz, rot, sc] = crateCoords[i];
+      const cy = getTerrainHeight(cx, cz);
+      const crate = new THREE.Mesh(crateGeo, deckWoodMat);
+      crate.position.set(cx, cy + 0.34 * sc, cz);
+      crate.rotation.set(0.08 * (i % 3 - 1), rot, 0.1 * ((i + 1) % 3 - 1));
+      crate.scale.setScalar(sc);
+      crate.castShadow = true;
+      crate.receiveShadow = true;
+      coveGroup.add(crate);
+      collisionWorld.addBox(cx, cz, 0.98 * sc, 0.98 * sc, rot);
+    }
+
+    const logGeo = this.trackGeo(new THREE.CylinderGeometry(0.18, 0.25, 3.4, 7));
+    logGeo.rotateZ(Math.PI / 2);
+    const driftLogs: Array<[number, number, number]> = [
+      [-115.0, 95.0, 0.55],
+      [-122.4, 88.8, -0.4],
+      [-108.5, 89.5, 1.2],
+      [-112.2, 99.5, 0.15],
+      [-127.0, 84.5, 0.82],
+    ];
+    for (let i = 0; i < driftLogs.length; i += 1) {
+      const [lx, lz, rot] = driftLogs[i];
+      const ly = getTerrainHeight(lx, lz);
+      const log = new THREE.Mesh(logGeo, hullTealMat);
+      log.position.set(lx, ly + 0.12, lz);
+      log.rotation.y = rot;
+      log.castShadow = true;
+      log.receiveShadow = true;
+      coveGroup.add(log);
+    }
+
+    // Rusted Harbor Buoy half-buried in sand
+    const buoyGeo = this.trackGeo(new THREE.SphereGeometry(0.85, 10, 8));
+    const by = getTerrainHeight(-123.5, 91.5);
+    const buoy = new THREE.Mesh(buoyGeo, hullRedMat);
+    buoy.position.set(-123.5, by + 0.32, 91.5);
+    buoy.castShadow = true;
+    buoy.receiveShadow = true;
+    coveGroup.add(buoy);
+    collisionWorld.addCircle(-123.5, 91.5, 0.88);
+
+    this.group.add(coveGroup);
+  }
+}

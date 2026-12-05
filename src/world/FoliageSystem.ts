@@ -1,12 +1,18 @@
 import * as THREE from 'three';
 import {
+  BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
+  RADIO_TOWER_POS,
+  SHIPWRECK_POS,
+  STREAM_SAMPLES,
   STREET_BOUNDS,
   getDirtPathFactor,
   getTerrainHeight,
   getWalkableHeight,
+  isInStreamChannel,
+  sampleStreamChannel,
 } from './Terrain';
-import { SHOPHOUSE_FOOTPRINTS } from './TownProps';
+import { TOWN_EXCLUSION_BOXES } from './TownProps';
 
 interface FoliageInstance {
   x: number;
@@ -55,7 +61,6 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
     const m1x = mx + perpX * midHalfW;
     const m1z = mz + perpZ * midHalfW;
 
-    // Lower quad (2 tris)
     positions.push(
       b0x, 0, b0z,
       b1x, 0, b1z,
@@ -66,7 +71,6 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
       m0x, midH, m0z,
     );
 
-    // Upper tapered blade tip (1 tri)
     positions.push(
       m0x, midH, m0z,
       m1x, midH, m1z,
@@ -105,7 +109,7 @@ function createTropicalFernGeometry(): THREE.BufferGeometry {
 
     const lenScale = 0.84 + (f % 3) * 0.16;
     const r0 = 0.04;
-    const r1 = 0.30 * lenScale;
+    const r1 = 0.3 * lenScale;
     const r2 = 0.56 * lenScale;
 
     const h0 = 0.03;
@@ -132,7 +136,6 @@ function createTropicalFernGeometry(): THREE.BufferGeometry {
     const p1Rx = c1x + perpX * w1;
     const p1Rz = c1z + perpZ * w1;
 
-    // Inner rising frond segment
     positions.push(
       p0Lx, h0, p0Lz,
       p0Rx, h0, p0Rz,
@@ -143,7 +146,6 @@ function createTropicalFernGeometry(): THREE.BufferGeometry {
       p1Lx, h1, p1Lz,
     );
 
-    // Outer arching tapered frond tip
     positions.push(
       p1Lx, h1, p1Lz,
       p1Rx, h1, p1Rz,
@@ -168,15 +170,27 @@ function createTropicalFernGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-function isInsideShophouse(x: number, z: number, margin = 0.15): boolean {
-  for (let i = 0; i < SHOPHOUSE_FOOTPRINTS.length; i += 1) {
-    const f = SHOPHOUSE_FOOTPRINTS[i];
+function isInsideTownExclusion(x: number, z: number, margin = 0.35): boolean {
+  for (let i = 0; i < TOWN_EXCLUSION_BOXES.length; i += 1) {
+    const b = TOWN_EXCLUSION_BOXES[i];
     if (
-      Math.abs(x - f.cx) <= f.widthX * 0.5 + margin &&
-      Math.abs(z - f.cz) <= f.depthZ * 0.5 + margin
+      x >= b.minX - margin &&
+      x <= b.maxX + margin &&
+      z >= b.minZ - margin &&
+      z <= b.maxZ + margin
     ) {
       return true;
     }
+  }
+  return false;
+}
+
+function isOnPavedTownCore(x: number, z: number): boolean {
+  if (Math.abs(x) <= 6.3 && z >= STREET_BOUNDS.nsMinZ && z <= 114) {
+    return true;
+  }
+  if (Math.abs(z) <= 6.3 && x >= STREET_BOUNDS.ewMinX && x <= STREET_BOUNDS.ewMaxX) {
+    return true;
   }
   return false;
 }
@@ -210,19 +224,38 @@ export class FoliageSystem {
     };
     let seed = 1;
 
-    // 1. Overgrown grass tufts creeping along road shoulders & sidewalk expansion edges (~320)
-    for (let i = 0; i < 320; i += 1) {
+    // 1. Overgrown grass tufts creeping along N-S and E-W avenue shoulders & sidewalk verges (~540)
+    for (let i = 0; i < 540; i += 1) {
+      const isNs = i < 310;
       const side = i % 2 === 0 ? -1 : 1;
-      const z = STREET_BOUNDS.minZ + 0.8 + rand(seed++) * (STREET_BOUNDS.maxZ - STREET_BOUNDS.minZ - 1.6);
       const lanePick = rand(seed++);
-      const xAbs =
+      const edgeOffset =
         lanePick > 0.38
-          ? STREET_BOUNDS.roadHalfWidth - 0.35 + rand(seed++) * 0.65 // creeping over asphalt curb!
-          : STREET_BOUNDS.sidewalkOuterX - 0.2 + rand(seed++) * 1.15; // sidewalk outer verge
-      const x = side * xAbs;
-      if (isInsideShophouse(x, z, 0.2)) {
+          ? STREET_BOUNDS.roadHalfWidth - 0.34 + rand(seed++) * 0.6
+          : STREET_BOUNDS.sidewalkOuterX - 0.16 + rand(seed++) * 1.3;
+
+      let x: number;
+      let z: number;
+      if (isNs) {
+        x = side * edgeOffset;
+        z =
+          STREET_BOUNDS.nsMinZ +
+          1.2 +
+          rand(seed++) * (STREET_BOUNDS.nsMaxZ - STREET_BOUNDS.nsMinZ - 2.4);
+        if (Math.abs(z) < 6.8) continue;
+      } else {
+        z = side * edgeOffset;
+        x =
+          STREET_BOUNDS.ewMinX +
+          1.2 +
+          rand(seed++) * (STREET_BOUNDS.ewMaxX - STREET_BOUNDS.ewMinX - 2.4);
+        if (Math.abs(x) < 6.8) continue;
+      }
+
+      if (isInsideTownExclusion(x, z, 0.25)) {
         continue;
       }
+
       const y = getWalkableHeight(x, z) - 0.025;
       grassInstances.push({
         x,
@@ -236,40 +269,37 @@ export class FoliageSystem {
       });
     }
 
-    // 2. Lush ferns & grass hugging shophouse foundations & bus shelter (~110 tufts, ~90 ferns)
-    for (let h = 0; h < SHOPHOUSE_FOOTPRINTS.length; h += 1) {
-      const house = SHOPHOUSE_FOOTPRINTS[h];
-      const halfW = house.widthX * 0.5;
-      const halfD = house.depthZ * 0.5;
-
-      for (let k = 0; k < 38; k += 1) {
+    // 2. Lush ferns & grass hugging exterior town building edges (strictly outside interiors!)
+    for (let bIdx = 0; bIdx < TOWN_EXCLUSION_BOXES.length; bIdx += 1) {
+      const box = TOWN_EXCLUSION_BOXES[bIdx];
+      const bw = box.maxX - box.minX;
+      const bd = box.maxZ - box.minZ;
+      for (let k = 0; k < 28; k += 1) {
         const edge = k % 4;
-        let x = house.cx;
-        let z = house.cz;
-        const along = (rand(seed++) - 0.5) * 1.9;
-        const out = 0.26 + rand(seed++) * 0.95;
+        let x: number;
+        let z: number;
+        const along = rand(seed++);
+        const out = 0.25 + rand(seed++) * 0.95;
 
         if (edge === 0) {
-          x += (house.cx > 0 ? -1 : 1) * (halfW + out);
-          z += along * halfD;
+          x = box.minX - out;
+          z = box.minZ + along * bd;
         } else if (edge === 1) {
-          x += (house.cx > 0 ? 1 : -1) * (halfW + out);
-          z += along * halfD;
+          x = box.maxX + out;
+          z = box.minZ + along * bd;
         } else if (edge === 2) {
-          x += along * halfW;
-          z += halfD + out;
+          x = box.minX + along * bw;
+          z = box.maxZ + out;
         } else {
-          x += along * halfW;
-          z -= halfD + out;
+          x = box.minX + along * bw;
+          z = box.minZ - out;
         }
 
-        if (isInsideShophouse(x, z, 0.12)) {
+        if (isInsideTownExclusion(x, z, 0.15) || isOnPavedTownCore(x, z)) {
           continue;
         }
         const y = getWalkableHeight(x, z) - 0.02;
-        if (y < 0.8) {
-          continue;
-        }
+        if (y < 1.0) continue;
 
         if (k % 2 === 0) {
           fernInstances.push({
@@ -297,61 +327,120 @@ export class FoliageSystem {
       }
     }
 
-    // 3. Dirt trail borders, Lighthouse Hill slopes & coastal grassy ridges (~200 tufts, ~190 ferns)
-    for (let attempt = 0; attempt < 680 && (grassInstances.length < 600 || fernInstances.length < 280); attempt += 1) {
-      const nearPath = attempt < 180;
-      let x: number;
-      let z: number;
+    // 3. Dense Rainforest Valley Stream Bank Ferns & Grass (~520 ferns, ~260 grass tufts)
+    for (let i = 0; i < 950 && fernInstances.length < 760; i += 1) {
+      const sIdx = Math.min(
+        STREAM_SAMPLES.length - 1,
+        Math.floor(rand(seed++) * STREAM_SAMPLES.length),
+      );
+      const sample = STREAM_SAMPLES[sIdx];
+      const side = i % 2 === 0 ? -1 : 1;
+      const bankDist = 4.4 + rand(seed++) * 10.5;
+      const x = sample.x + sample.nx * side * bankDist + (rand(seed++) - 0.5) * 2.4;
+      const z = sample.z + sample.nz * side * bankDist + (rand(seed++) - 0.5) * 2.4;
 
-      if (nearPath) {
-        const t = rand(seed++);
-        x = -34 * t + (rand(seed++) - 0.5) * 11;
-        z = -22 - t * 14 + (rand(seed++) - 0.5) * 11;
-      } else {
-        const angle = rand(seed++) * Math.PI * 2;
-        const dist = 14 + rand(seed++) * 58;
-        x = Math.cos(angle) * dist;
-        z = Math.sin(angle) * dist;
-      }
-
-      // Avoid road surface, pier, lighthouse stone apron, and shophouse interiors
-      if (Math.abs(x) < 5.9 && z > STREET_BOUNDS.minZ - 0.5 && z < 65) {
+      if (x >= BRIDGE_BOUNDS.minX - 2 && x <= BRIDGE_BOUNDS.maxX + 2 && Math.abs(z - BRIDGE_BOUNDS.centerZ) < 4.5) {
         continue;
       }
-      if (Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z) < 4.4) {
+      if (getDirtPathFactor(x, z) > 0.45) {
         continue;
       }
-      if (isInsideShophouse(x, z, 0.3)) {
-        continue;
-      }
-      // Keep the center of the dirt trail clear
-      if (getDirtPathFactor(x, z) > 0.55) {
+      const streamInfo = sampleStreamChannel(x, z);
+      if (streamInfo !== null && streamInfo.dist < 4.3) {
         continue;
       }
 
       const y = getTerrainHeight(x, z) - 0.025;
-      if (y < 1.15) {
+      if (y < 0.75) continue;
+
+      if (i % 3 !== 0) {
+        fernInstances.push({
+          x,
+          y,
+          z,
+          scale: 0.95 + rand(seed++) * 0.92,
+          rotY: rand(seed++) * Math.PI * 2,
+          tiltX: (rand(seed++) - 0.5) * 0.16,
+          tiltZ: (rand(seed++) - 0.5) * 0.16,
+          colorHex: fernPalette[i % fernPalette.length],
+        });
+      } else {
+        grassInstances.push({
+          x,
+          y,
+          z,
+          scale: 0.85 + rand(seed++) * 0.85,
+          rotY: rand(seed++) * Math.PI * 2,
+          tiltX: (rand(seed++) - 0.5) * 0.18,
+          tiltZ: (rand(seed++) - 0.5) * 0.18,
+          colorHex: grassPalette[i % grassPalette.length],
+        });
+      }
+    }
+
+    // 4. Open-World Island Scatter across hills, trail borders, Watchtower foothills & headlands
+    for (
+      let attempt = 0;
+      attempt < 2400 && (grassInstances.length < 1800 || fernInstances.length < 1200);
+      attempt += 1
+    ) {
+      const angle = rand(seed++) * Math.PI * 2;
+      const dist = 26 + Math.sqrt(rand(seed++)) * 182;
+      const x = Math.cos(angle) * dist;
+      const z = Math.sin(angle) * dist;
+
+      if (isOnPavedTownCore(x, z) || isInsideTownExclusion(x, z, 0.4)) {
+        continue;
+      }
+      if (isInStreamChannel(x, z, 4.4)) {
+        continue;
+      }
+      if (
+        x >= BRIDGE_BOUNDS.minX - 2.5 &&
+        x <= BRIDGE_BOUNDS.maxX + 2.5 &&
+        Math.abs(z - BRIDGE_BOUNDS.centerZ) < 4.5
+      ) {
+        continue;
+      }
+      if (Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z) < 5.5) {
+        continue;
+      }
+      if (Math.hypot(x - RADIO_TOWER_POS.x, z - RADIO_TOWER_POS.z) < 13.0) {
+        continue;
+      }
+      if (Math.hypot(x - SHIPWRECK_POS.x, z - SHIPWRECK_POS.z) < 11.5) {
+        continue;
+      }
+      if (getDirtPathFactor(x, z) > 0.45) {
         continue;
       }
 
-      const spawnFern = attempt % 2 === 1 && fernInstances.length < 280;
+      const y = getTerrainHeight(x, z) - 0.025;
+      if (y < 1.2) {
+        continue;
+      }
+
+      const inRainforest = x > 68;
+      const spawnFern =
+        (inRainforest ? attempt % 3 !== 0 : attempt % 2 === 1) && fernInstances.length < 1200;
+
       if (spawnFern) {
         fernInstances.push({
           x,
           y,
           z,
-          scale: 0.85 + rand(seed++) * 0.78,
+          scale: (inRainforest ? 0.95 : 0.85) + rand(seed++) * 0.85,
           rotY: rand(seed++) * Math.PI * 2,
           tiltX: (rand(seed++) - 0.5) * 0.16,
           tiltZ: (rand(seed++) - 0.5) * 0.16,
           colorHex: fernPalette[attempt % fernPalette.length],
         });
-      } else if (grassInstances.length < 600) {
+      } else if (grassInstances.length < 1800) {
         grassInstances.push({
           x,
           y,
           z,
-          scale: 0.78 + rand(seed++) * 0.82,
+          scale: 0.78 + rand(seed++) * 0.86,
           rotY: rand(seed++) * Math.PI * 2,
           tiltX: (rand(seed++) - 0.5) * 0.18,
           tiltZ: (rand(seed++) - 0.5) * 0.18,

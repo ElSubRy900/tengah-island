@@ -47,8 +47,8 @@
 
 ---
 
-### 🚧 Current — `v0.3.0`: AAA Atmosphere, PBR Materials, Day/Night Cycle & Survivor Flashlight
-*In progress on branch `feat/v0.3-atmosphere-lighting`*
+### ✅ Completed — `v0.3.0`: AAA Atmosphere, PBR Materials, Day/Night Cycle & Survivor Flashlight
+*Merged via [PR #3](https://github.com/ElSubRy900/tengah-island/pull/3)*
 - **Procedural PBR Surface Textures (`src/world/ProceduralTextures.ts`)**:
   - Tileable offscreen `<canvas>` texture sets (`map` + `bumpMap` + `roughnessMap` with anisotropic filtering and proper `SRGBColorSpace` for albedo maps) generated at startup with zero external downloads: weathered cracked asphalt & concrete sidewalk grain, aged tropical stucco walls with subtle damp moss weathering near foundations, weathered timber planks for the harbor pier, and dual-biome sand ripples + multi-tone turf/soil detail on terrain.
 - **Dynamic Day / Sunset / Misty Dusk / Starry Night Cycle (`src/world/AtmosphereSystem.ts`)**:
@@ -65,14 +65,35 @@
 
 ---
 
+### 🚧 Current — `v0.4.0`: Open-World Multi-Zone Island Expansion (~600m × 600m), Enterable Buildings & AAA Compass
+*In progress on branch `feat/v0.4-open-world-expansion`*
+- **600m × 600m Open-World Island & 2400m Ocean Horizon (`src/world/Terrain.ts`, `src/world/Ocean.ts`, `src/world/AtmosphereSystem.ts`)**:
+  - Deterministic `getTerrainHeight(x, z)` expanded to a 600m × 600m multi-zone island (`240 × 240` terrain mesh) surrounded by a 2400m vertex-warped ocean horizon, flat graded road/plaza/building corridors, carved freshwater stream riverbed, and zero Z-fighting.
+  - Player-centered `95m × 95m` directional sun shadow frustum with world-space shadow-texel snapping across all elevations (`y = 0..26m+`).
+- **6 Interconnected Named Open-World Zones (`src/world/TownProps.ts`, `src/world/ZoneLandmarks.ts`, `src/world/IslandWorld.ts`)**:
+  - **Harbor Pier**: Southern wooden arrival pier & coastal entry road.
+  - **Town Crossroads & Plaza**: Central 4-way asphalt intersection with `polygonOffset` faded crosswalks, 4 corner blinking amber traffic lights (zero-cost emissive bulbs/halos), empty bus interchange shelter, Singapore Tengah-inspired open-ground Void-Deck covered pillar plaza, 6 closed coastal shophouses, plus **two enterable open-doorway buildings** (Abandoned Convenience Store & Coastal Café) softly lit with zero-cost emissive ceiling fixtures and floor glow.
+  - **Rainforest Valley & Bridge**: Lush eastern trail featuring an animated translucent freshwater stream cutting to the sea, spanned by a walkable arched wooden footbridge with railings, mossy boulders, and dense instanced ferns.
+  - **Radio Watchtower Ridge**: High northern hill peak reached by a winding dirt trail, topped with an instanced steel lattice communications tower with a pulsing red aviation warning beacon and concrete equipment bunker.
+  - **Lighthouse Headland**: Western coastal cliff with the rotating-beam octagonal lighthouse.
+  - **Shipwreck Cove**: Secluded sandy cove with a tilted, stranded coastal vessel hull half-resting in shallow surf, wooden crates, and driftwood.
+- **Seamless Multi-Level Physics, Indoor Camera & Mobile Instancing (`src/world/CollisionWorld.ts`, `src/player/`, `src/world/FoliageSystem.ts`)**:
+  - `getSupportHeight(x, z, currentY)` walkable elevated surface system for the wooden footbridge, Harbor Pier, plaza/patio decks, and enterable building floors.
+  - Individual segmented wall/pillar `Box3` colliders leaving doorways open, paired with wall and roof-slab `Box3` camera occluders so `ThirdPersonCamera` smoothly tucks indoors under ceilings.
+  - GPU-instanced trees (4 draw calls with vertex wind-sway), shoreline/stream boulders, and ~3,000 grass tufts & tropical ferns with zero new real-time `PointLight`s.
+- **AAA Top-Center Compass Bar & Zone Discovery (`src/ui/CompassOverlay.ts`, `src/ui/HudOverlay.ts`)**:
+  - Compact glassmorphism horizontal compass ribbon centered at the top of the viewport (responsive on narrow Fold 5 cover & S25 Ultra screens), scrolling with camera yaw (`N..NW`) and rendering POI icons + live meter distances for all 6 zones.
+  - Subtle 2-second zone discovery title banner on first entry into each zone, plus updated `TENGAH ISLAND • v0.4.0 OPEN WORLD` badge.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v0.4.0` — Dynamic Equatorial Weather, Expanded Town & Survival Mechanics
+#### `v0.5.0` — Dynamic Equatorial Weather & Survival Mechanics
 - Dynamic tropical weather states (coastal sea breeze, passing clouds, rain squalls with wet surface sheen and ripple splashes).
-- Multi-block overgrown coastal town lanes, rusted island relics, and enterable sheltered interiors (post station, marine shop, lighthouse stairwell/terrace).
 - Core survival loop: stamina management for sprinting/climbing, hydration & foraging coconuts/supplies, lightweight inventory bar, and context-sensitive mobile interaction button.
 
-#### `v0.5.0` — 3D GLB Asset Pipeline, LOD Streaming & Spatial Audio
+#### `v0.6.0` — 3D GLB Asset Pipeline, LOD Streaming & Spatial Audio
 - Draco/KTX2-compressed modular `.glb` survivor, shophouse, botanical, and clutter assets replacing/augmenting procedural meshes.
 - GPU instancing, distance LODs, and frustum culling budgets tuned for sustained 60 FPS on mobile GPUs.
-- Web Audio API spatial soundscape: breaking surf along the shoreline, rustling palm fronds, surface-aware footsteps (sand, wood pier, asphalt, grass), and distant seabirds.
+- Web Audio API spatial soundscape: breaking surf along the shoreline, flowing rainforest stream, rustling palm fronds, surface-aware footsteps (sand, wood pier/bridge, asphalt, grass, tile), and distant seabirds.

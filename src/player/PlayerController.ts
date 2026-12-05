@@ -11,8 +11,8 @@ import {
 } from './SurvivorMesh';
 import { SurvivorTorch } from './SurvivorTorch';
 
-const WALK_SPEED = 4.2;
-const SPRINT_SPEED = 7.8;
+const WALK_SPEED = 4.6;
+const SPRINT_SPEED = 8.8;
 const GROUND_ACCEL = 16.0;
 const GROUND_DECEL = 14.0;
 const AIR_ACCEL = 6.5;
@@ -68,6 +68,7 @@ export class PlayerController {
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     const prevX = this.position.x;
+    const prevY = this.position.y;
     const prevZ = this.position.z;
     const wasGrounded = this.isGrounded;
     const prevVelY = this.velocity.y;
@@ -144,11 +145,15 @@ export class PlayerController {
     this.position.z += this.velocity.z * dt;
     collisionWorld.resolvePlayerPosition(prevX, prevZ, this.position, PLAYER_RADIUS);
 
-    // Gravity & terrain/pier grounding
+    // Gravity & terrain/pier/bridge/floor grounding
     this.velocity.y -= GRAVITY * dt;
     this.position.y += this.velocity.y * dt;
 
-    const groundY = getWalkableHeight(this.position.x, this.position.z);
+    const groundY = collisionWorld.getSupportHeight(
+      this.position.x,
+      this.position.z,
+      prevY,
+    );
     if (this.position.y <= groundY) {
       this.position.y = groundY;
       this.velocity.y = 0;

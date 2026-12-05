@@ -59,7 +59,7 @@ interface AtmosphereKeyframe {
   moonVisibility: number;
 }
 
-const SHADOW_HALF_EXTENT = 42;
+const SHADOW_HALF_EXTENT = 47.5;
 const SHADOW_MAP_RES = 1024;
 const AUTO_DAY_DURATION_SECONDS = 120;
 
@@ -211,7 +211,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       sunTint: new THREE.Color(0xffaf6e),
       horizonGlow: new THREE.Color(0xff985a),
       fogColor: new THREE.Color(0x7e5456),
-      fogDensity: 0.0046,
+      fogDensity: 0.0028,
       keyColor: new THREE.Color(0xffb478),
       keyIntensity: 0.88,
       hemiSky: new THREE.Color(0x9e8ab4),
@@ -240,7 +240,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       sunTint: new THREE.Color(0xfff1d6),
       horizonGlow: new THREE.Color(0xd7eef2),
       fogColor: new THREE.Color(0x9ec9da),
-      fogDensity: 0.0028,
+      fogDensity: 0.0016,
       keyColor: new THREE.Color(0xfff3de),
       keyIntensity: 2.25,
       hemiSky: new THREE.Color(0xbfe4ff),
@@ -269,7 +269,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       sunTint: new THREE.Color(0xffc978),
       horizonGlow: new THREE.Color(0xffaa58),
       fogColor: new THREE.Color(0xc97856),
-      fogDensity: 0.0044,
+      fogDensity: 0.0024,
       keyColor: new THREE.Color(0xffbe74),
       keyIntensity: 2.35,
       hemiSky: new THREE.Color(0xffd2a0),
@@ -298,7 +298,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       sunTint: new THREE.Color(0xff8e5a),
       horizonGlow: new THREE.Color(0xb65e54),
       fogColor: new THREE.Color(0x463952),
-      fogDensity: 0.0056,
+      fogDensity: 0.0032,
       keyColor: new THREE.Color(0xd2856c),
       keyIntensity: 0.96,
       hemiSky: new THREE.Color(0x8c7ab0),
@@ -327,7 +327,7 @@ function buildKeyframes(): AtmosphereKeyframe[] {
       sunTint: new THREE.Color(0x7898c8),
       horizonGlow: new THREE.Color(0x182b47),
       fogColor: new THREE.Color(0x0c1526),
-      fogDensity: 0.0050,
+      fogDensity: 0.0029,
       keyColor: new THREE.Color(0x88b0e6),
       keyIntensity: 0.68,
       hemiSky: new THREE.Color(0x325086),
@@ -401,7 +401,7 @@ export class AtmosphereSystem {
       skyHorizonColor: new THREE.Color(0xf8af5e),
       skyZenithColor: new THREE.Color(0x1b2449),
       fogColor: new THREE.Color(0xc97856),
-      fogDensity: 0.0044,
+      fogDensity: 0.0024,
       lampFactor: 0.44,
       windowFactor: 0.34,
       lighthouseFactor: 0.58,
@@ -411,15 +411,15 @@ export class AtmosphereSystem {
 
     // Single shadow-casting directional light (Sun by day/sunset/dusk, Moon at night)
     this.keyLight = new THREE.DirectionalLight(0xffbe74, 2.35);
-    this.keyLight.position.copy(this.state.keyLightDir).multiplyScalar(95);
+    this.keyLight.position.copy(this.state.keyLightDir).multiplyScalar(120);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(SHADOW_MAP_RES, SHADOW_MAP_RES);
     this.keyLight.shadow.camera.left = -SHADOW_HALF_EXTENT;
     this.keyLight.shadow.camera.right = SHADOW_HALF_EXTENT;
     this.keyLight.shadow.camera.top = SHADOW_HALF_EXTENT;
     this.keyLight.shadow.camera.bottom = -SHADOW_HALF_EXTENT;
-    this.keyLight.shadow.camera.near = 20;
-    this.keyLight.shadow.camera.far = 210;
+    this.keyLight.shadow.camera.near = 10;
+    this.keyLight.shadow.camera.far = 260;
     this.keyLight.shadow.bias = -0.0005;
     this.keyLight.shadow.normalBias = 0.04;
     this.keyLight.shadow.radius = 2.0;
@@ -427,7 +427,7 @@ export class AtmosphereSystem {
     // Single Hemisphere ambient fill
     this.hemiLight = new THREE.HemisphereLight(0xffd2a0, 0x6e5544, 1.48);
 
-    this.skyGeometry = new THREE.SphereGeometry(420, 32, 20);
+    this.skyGeometry = new THREE.SphereGeometry(1500, 32, 20);
     this.skyMaterial = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
@@ -512,7 +512,8 @@ export class AtmosphereSystem {
     this.evaluateAtTime(this.currentTime, elapsedSeconds);
 
     if (focusPos) {
-      this.updateShadowFocus(focusPos.x, focusPos.z);
+      this.skyMesh.position.set(focusPos.x, 0, focusPos.z);
+      this.updateShadowFocus(focusPos.x, focusPos.y, focusPos.z);
     }
   }
 
@@ -530,7 +531,7 @@ export class AtmosphereSystem {
     this.bgColorRef = null;
   }
 
-  private updateShadowFocus(x: number, z: number): void {
+  private updateShadowFocus(x: number, y: number, z: number): void {
     const dir = this.state.keyLightDir;
     if (Math.abs(dir.y) > 0.99) {
       this.worldUpScratch.set(0, 0, 1);
@@ -541,8 +542,7 @@ export class AtmosphereSystem {
     this.lightRightScratch.crossVectors(this.worldUpScratch, dir).normalize();
     this.lightUpScratch.crossVectors(dir, this.lightRightScratch).normalize();
 
-    // Fixed base elevation y=2.0 keeps vertical hill traversal from shifting shadow texel phase
-    this.focusScratch.set(x, 2.0, z);
+    this.focusScratch.set(x, y, z);
     const texelStep = (SHADOW_HALF_EXTENT * 2) / SHADOW_MAP_RES;
     const uCoord = this.focusScratch.dot(this.lightRightScratch);
     const vCoord = this.focusScratch.dot(this.lightUpScratch);
@@ -562,7 +562,7 @@ export class AtmosphereSystem {
 
     this.keyLight.position
       .copy(this.snappedTargetScratch)
-      .addScaledVector(dir, 95);
+      .addScaledVector(dir, 120);
   }
 
   private evaluateAtTime(time: number, elapsedSeconds: number): void {

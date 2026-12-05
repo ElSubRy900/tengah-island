@@ -6,6 +6,7 @@ import type { InputState } from './input/InputState';
 import { PlayerController } from './player/PlayerController';
 import { ThirdPersonCamera } from './player/ThirdPersonCamera';
 import { HudOverlay } from './ui/HudOverlay';
+import { CompassOverlay } from './ui/CompassOverlay';
 import { TouchControlsOverlay } from './ui/TouchControlsOverlay';
 import { IslandWorld } from './world/IslandWorld';
 import { getZoneName } from './world/Terrain';
@@ -23,6 +24,7 @@ let thirdPersonCamera: ThirdPersonCamera | null = null;
 let engine: Engine | null = null;
 
 const touchControls = new TouchControlsOverlay(hudRoot);
+const compass = new CompassOverlay(hudRoot);
 const inputManager = new InputManager(canvasMount, touchControls);
 
 let wasStarryNight = false;
@@ -114,6 +116,11 @@ const gameWorld: WorldScene = {
     wasStarryNight = isStarryNight;
 
     syncTorchUi(player.isTorchEnabled());
+    compass.update(
+      thirdPersonCamera ? thirdPersonCamera.yaw : 0,
+      player.position.x,
+      player.position.z,
+    );
     hud.setZone(getZoneName(player.position.x, player.position.z));
   },
 
@@ -140,6 +147,7 @@ if (import.meta.hot) {
     engine?.dispose();
     inputManager.dispose();
     touchControls.dispose();
+    compass.dispose();
     hud.dispose();
   });
 }

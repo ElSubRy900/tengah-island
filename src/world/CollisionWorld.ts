@@ -3,8 +3,19 @@ import {
   MAX_WADING_DEPTH,
   PIER_BOUNDS,
   getTerrainHeight,
+  getWalkableHeight,
   isOnPier,
 } from './Terrain';
+
+export interface WalkableSurface {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  getY: (x: number, z: number) => number;
+  maxStepUp: number;
+  overridesWaterClamp: boolean;
+}
 
 interface CircleCollider {
   x: number;
@@ -55,7 +66,7 @@ interface FadeableOccluder {
   isFaded: boolean;
 }
 
-const WORLD_WALK_LIMIT = 110;
+const WORLD_WALK_LIMIT = 275;
 const SIGHTLINE_CAPSULE_RADIUS = 0.44;
 const CAMERA_PROXIMITY_RADIUS = 0.75;
 const FADE_OPACITY_TARGET = 0.22;
@@ -233,6 +244,59 @@ export class CollisionWorld {
   private readonly cameraBoxes: THREE.Box3[] = [];
   private readonly cameraCylinders: CameraCylinder[] = [];
   private readonly fadeables: FadeableOccluder[] = [];
+  private readonly walkableSurfaces: WalkableSurface[] = [];
+
+  public addWalkableSurface(
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+    yOrFn: number | ((x: number, z: number) => number),
+    maxStepUp = 0.75,
+    overridesWaterClamp = false,
+  ): void {
+    const getY = typeof yOrFn === 'number' ? (): number => yOrFn : yOrFn;
+    this.walkableSurfaces.push({
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      getY,
+      maxStepUp,
+      overridesWaterClamp,
+    });
+  }
+
+  public getSupportHeight(x: number, z: number, currentY: number): number {
+    let bestY = getWalkableHeight(x, z);
+
+    for (let i = 0; i < this.walkableSurfaces.length; i += 1) {
+      const s = this.walkableSurfaces[i];
+      if (x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
+        const sy = s.getY(x, z);
+        if (sy <= currentY + s.maxStepUp && sy > bestY) {
+          bestY = sy;
+        }
+      }
+    }
+
+    return bestY;
+  }
+
+  public isOnWaterBridgeSurface(x: number, z: number, currentY: number): boolean {
+    if (isOnPier(x, z)) {
+      return true;
+    }
+    for (let i = 0; i < this.walkableSurfaces.length; i += 1) {
+      const s = this.walkableSurfaces[i];
+      if (s.overridesWaterClamp && x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
+        if (s.getY(x, z) <= currentY + s.maxStepUp) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   public addCircle(x: number, z: number, radius: number): void {
     this.circles.push({ x, z, radius });
@@ -573,6 +637,7 @@ export class CollisionWorld {
     this.cameraBoxes.length = 0;
     this.cameraCylinders.length = 0;
     this.fadeables.length = 0;
+    this.walkableSurfaces.length = 0;
   }
 
   public resolvePlayerPosition(
@@ -589,9 +654,13 @@ export class CollisionWorld {
       this.resolveObstaclesPass(target, playerRadius);
     }
 
-    // Gentle shoreline wading depth clamp & pier boundary safety
-    const onPierNow = isOnPier(target.x, target.z);
-    if (!onPierNow) {
+    // Gentle shoreline wading depth clamp & pier/bridge boundary safety
+    const onElevatedWaterBridge = this.isOnWaterBridgeSurface(
+      target.x,
+      target.z,
+      target.y,
+    );
+    if (!onElevatedWaterBridge) {
       const terrainY = getTerrainHeight(target.x, target.z);
       if (terrainY < MAX_WADING_DEPTH) {
         if (isOnPier(prevX, prevZ)) {
