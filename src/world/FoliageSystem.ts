@@ -179,6 +179,7 @@ export class FoliageSystem {
   private readonly windTimeUniform = { value: 0 };
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
+  private readonly instancedMeshes: THREE.InstancedMesh[] = [];
 
   constructor() {
     this.group.name = 'OvergrownTropicalFoliage';
@@ -361,12 +362,16 @@ export class FoliageSystem {
 
   public dispose(): void {
     this.group.removeFromParent();
+    for (let i = 0; i < this.instancedMeshes.length; i += 1) {
+      this.instancedMeshes[i].dispose();
+    }
     for (let i = 0; i < this.geometries.length; i += 1) {
       this.geometries[i].dispose();
     }
     for (let i = 0; i < this.materials.length; i += 1) {
       this.materials[i].dispose();
     }
+    this.instancedMeshes.length = 0;
     this.geometries.length = 0;
     this.materials.length = 0;
   }
@@ -437,6 +442,7 @@ export class FoliageSystem {
       mesh.instanceColor.needsUpdate = true;
     }
 
+    this.instancedMeshes.push(mesh);
     this.group.add(mesh);
   }
 

@@ -623,13 +623,21 @@ export class AtmosphereSystem {
       s,
     );
 
-    // Sun trajectory: rises in +X at dawn (~0.04), high overhead at Day (0.25),
-    // sets across golden-hour vector (-0.62, 0.22, -0.755) at Sunset (0.50), dips after Dusk (0.67)
-    const dayPhase = (tNorm - 0.04) / 0.68; // 0 = sunrise, ~0.31 = day noon, ~0.68 = sunset, 1 = dusk end
-    const sunAngle = dayPhase * Math.PI;
-    const sunElev = Math.sin(sunAngle) * 0.88;
-    const sunHorizX = THREE.MathUtils.lerp(0.68, -0.72, THREE.MathUtils.clamp(dayPhase, 0, 1));
-    const sunHorizZ = THREE.MathUtils.lerp(-0.36, -0.78, THREE.MathUtils.clamp(dayPhase, 0, 1));
+    // Sun trajectory: rises in +X at dawn (~0.02), high at Day (0.25),
+    // sets low over western sea horizon at Golden Sunset (0.50), dips below horizon before Dusk (0.55)
+    const isDayArc = tNorm >= 0.02 && tNorm <= 0.55;
+    const dayPhase = isDayArc ? (tNorm - 0.02) / 0.53 : 1;
+    let sunElev: number;
+    if (isDayArc) {
+      sunElev = Math.sin(dayPhase * Math.PI) * 0.84;
+    } else {
+      const belowPhase = tNorm > 0.55 ? (tNorm - 0.55) / 0.47 : (tNorm + 0.45) / 0.47;
+      sunElev = -Math.sin(THREE.MathUtils.clamp(belowPhase, 0, 1) * Math.PI) * 0.22;
+    }
+
+    const horizProgress = isDayArc ? dayPhase : 1;
+    const sunHorizX = THREE.MathUtils.lerp(0.68, -0.64, horizProgress);
+    const sunHorizZ = THREE.MathUtils.lerp(-0.36, -0.78, horizProgress);
     const horizLen = Math.hypot(sunHorizX, sunHorizZ) || 1;
     const horizScale = Math.sqrt(Math.max(0.02, 1 - sunElev * sunElev));
 
@@ -639,27 +647,34 @@ export class AtmosphereSystem {
       (sunHorizZ / horizLen) * horizScale,
     ).normalize();
 
-    // Moon trajectory over night arc (0.68 .. 1.04)
-    const nightProgress = tNorm >= 0.68 ? (tNorm - 0.68) / 0.36 : (tNorm + 0.32) / 0.36;
-    const moonElev = Math.sin(THREE.MathUtils.clamp(nightProgress, 0, 1) * Math.PI) * 0.62;
+    // Moon trajectory over twilight/night arc (0.56 .. 1.02)
+    const isNightArc = tNorm >= 0.56 || tNorm < 0.02;
+    const nightProgress = isNightArc
+      ? tNorm >= 0.56
+        ? (tNorm - 0.56) / 0.46
+        : (tNorm + 0.44) / 0.46
+      : 0;
+    const moonElev = isNightArc
+      ? Math.max(0.04, Math.sin(THREE.MathUtils.clamp(nightProgress, 0, 1) * Math.PI) * 0.64)
+      : 0.04;
     const moonX = THREE.MathUtils.lerp(0.58, -0.45, THREE.MathUtils.clamp(nightProgress, 0, 1));
     const moonZ = -0.64;
     const moonH = Math.hypot(moonX, moonZ) || 1;
     const moonScale = Math.sqrt(Math.max(0.05, 1 - moonElev * moonElev));
     this.moonDirScratch.set(
       (moonX / moonH) * moonScale,
-      Math.max(0.06, moonElev),
+      moonElev,
       (moonZ / moonH) * moonScale,
     ).normalize();
 
     this.skySunIntensityUniform.value = THREE.MathUtils.smoothstep(
       this.sunDirScratch.y,
-      -0.02,
-      0.16,
+      -0.04,
+      0.14,
     );
 
-    // Smooth sun -> moon key light handoff around t = 0.72 and t = 0.04 so shadow angles never snap visibly
-    const useMoon = tNorm >= 0.72 || tNorm < 0.04;
+    // Smooth sun -> moon key light handoff around t = 0.58 and t = 0.02 so shadow angles never snap visibly
+    const useMoon = tNorm >= 0.58 || tNorm < 0.02;
     if (useMoon) {
       this.state.keyLightDir.copy(this.moonDirScratch);
     } else {
@@ -668,8 +683,8 @@ export class AtmosphereSystem {
 
     let handoffAtten: number;
     if (useMoon) {
-      const distPastMoonRise = tNorm >= 0.72 ? tNorm - 0.72 : tNorm + 0.28;
-      const distBeforeMoonSet = tNorm < 0.04 ? 0.04 - tNorm : 1.04 - tNorm;
+      const distPastMoonRise = tNorm >= 0.58 ? tNorm - 0.58 : tNorm + 0.42;
+      const distBeforeMoonSet = tNorm < 0.02 ? 0.02 - tNorm : 1.02 - tNorm;
       handoffAtten = THREE.MathUtils.smoothstep(
         Math.min(distPastMoonRise, distBeforeMoonSet),
         0.0,
@@ -677,8 +692,8 @@ export class AtmosphereSystem {
       );
     } else {
       handoffAtten = Math.min(
-        THREE.MathUtils.smoothstep(tNorm, 0.04, 0.09),
-        1 - THREE.MathUtils.smoothstep(tNorm, 0.67, 0.72),
+        THREE.MathUtils.smoothstep(tNorm, 0.02, 0.07),
+        1 - THREE.MathUtils.smoothstep(tNorm, 0.54, 0.58),
       );
     }
 

@@ -63,6 +63,7 @@ export class SurvivorTorch {
   constructor(mountParent: THREE.Group) {
     this.mountGroup = new THREE.Group();
     this.mountGroup.name = 'SurvivorTorchRig';
+    this.mountGroup.rotation.order = 'YXZ';
     mountParent.add(this.mountGroup);
 
     this.barrelMat = new THREE.MeshStandardMaterial({
