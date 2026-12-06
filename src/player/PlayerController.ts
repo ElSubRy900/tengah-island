@@ -1104,16 +1104,17 @@ export class PlayerController {
   }
 
   private async loadExternalSurvivorIfConfigured(): Promise<void> {
-    const result = await this.assetLoader.loadManifestSurvivor();
+    const result = await this.assetLoader.loadManifestCharacters();
     if (!result) {
       return;
     }
     if (this.isDisposed) {
-      result.asset.dispose();
+      result.civilianAsset?.dispose();
+      result.explorerAsset?.dispose();
       return;
     }
 
-    this.mesh.attachGlbModel(result.asset, {
+    this.mesh.attachGlbCharacters(result.civilianAsset, result.explorerAsset, {
       scale: result.manifest.survivorScale,
       yOffset: result.manifest.survivorYOffset,
       yawOffset: result.manifest.survivorYawOffset,

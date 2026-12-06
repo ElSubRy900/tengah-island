@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export interface ModelManifest {
+  civilianGlb?: string | null;
   survivorGlb: string | null;
   survivorScale?: number;
   survivorYOffset?: number;
@@ -21,7 +22,14 @@ export interface SurvivorManifestLoadResult {
   manifest: ModelManifest;
 }
 
+export interface SurvivorCharacterBundle {
+  civilianAsset: LoadedGlbAsset | null;
+  explorerAsset: LoadedGlbAsset | null;
+  manifest: ModelManifest;
+}
+
 const DEFAULT_MANIFEST: ModelManifest = {
+  civilianGlb: null,
   survivorGlb: null,
 };
 
@@ -82,12 +90,17 @@ export class AssetLoader {
       }
 
       const record = raw as Record<string, unknown>;
+      const civilianGlb =
+        typeof record.civilianGlb === 'string' && record.civilianGlb.trim().length > 0
+          ? record.civilianGlb.trim()
+          : null;
       const survivorGlb =
         typeof record.survivorGlb === 'string' && record.survivorGlb.trim().length > 0
           ? record.survivorGlb.trim()
           : null;
 
       return {
+        civilianGlb,
         survivorGlb,
         survivorScale:
           typeof record.survivorScale === 'number' && Number.isFinite(record.survivorScale)
@@ -210,6 +223,45 @@ export class AssetLoader {
       );
       return null;
     }
+  }
+
+  public async loadManifestCharacters(): Promise<SurvivorCharacterBundle | null> {
+    const manifest = await this.loadManifest();
+    if (this.disposed || (!manifest.civilianGlb && !manifest.survivorGlb)) {
+      return null;
+    }
+
+    const loadOptional = async (
+      path: string | null | undefined,
+      label: string,
+    ): Promise<LoadedGlbAsset | null> => {
+      if (!path) {
+        return null;
+      }
+      try {
+        return await this.loadGlb(path);
+      } catch (error) {
+        console.warn(`[AssetLoader] Failed to load ${label} GLB "${path}".`, error);
+        return null;
+      }
+    };
+
+    const [civilianAsset, explorerAsset] = await Promise.all([
+      loadOptional(manifest.civilianGlb, 'civilian'),
+      loadOptional(manifest.survivorGlb, 'explorer'),
+    ]);
+
+    if (this.disposed) {
+      civilianAsset?.dispose();
+      explorerAsset?.dispose();
+      return null;
+    }
+
+    if (!civilianAsset && !explorerAsset) {
+      return null;
+    }
+
+    return { civilianAsset, explorerAsset, manifest };
   }
 
   public dispose(): void {

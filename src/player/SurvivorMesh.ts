@@ -13,7 +13,7 @@ export type SurvivorAnimState =
   | 'boat_seated'
   | 'seated';
 
-export type CharacterModelMode = 'glb' | 'stylized';
+export type CharacterModelMode = 'civilian' | 'explorer' | 'stylized';
 
 export interface GlbAttachOptions {
   scale?: number;
@@ -44,6 +44,26 @@ interface GlbBoneRig {
   rightFoot: THREE.Object3D | null;
 }
 
+interface PreparedGlbRig {
+  asset: LoadedGlbAsset;
+  mixer: THREE.AnimationMixer;
+  bones: GlbBoneRig;
+  allBonesByCleanName: Map<string, THREE.Object3D>;
+  restLocalQuats: Map<THREE.Object3D, THREE.Quaternion>;
+  restLocalPositions: Map<THREE.Object3D, THREE.Vector3>;
+  restWorldQuats: Map<THREE.Object3D, THREE.Quaternion>;
+  parentRestWorldQuats: Map<THREE.Object3D, THREE.Quaternion>;
+  handMountAlignQuat: THREE.Quaternion;
+  handPalmOffsetLocal: THREE.Vector3;
+  idleAction: THREE.AnimationAction | null;
+  walkAction: THREE.AnimationAction | null;
+  runAction: THREE.AnimationAction | null;
+  idleGroundY: number;
+  walkGroundY: number;
+  runGroundY: number;
+  extraTextures: THREE.Texture[];
+}
+
 function wrapAngleRad(angle: number): number {
   let a = angle;
   while (a > Math.PI) a -= Math.PI * 2;
@@ -62,8 +82,12 @@ function dampAngleRad(
 }
 
 const PELVIS_BASE_Y = 0.875;
-const GLB_HAND_MOUNT_ALIGN_QUAT = new THREE.Quaternion().setFromEuler(
-  new THREE.Euler(-Math.PI / 2, 0, Math.PI, 'XYZ'),
+const GLB_DESIRED_MOUNT_TPOSE_QUAT = new THREE.Quaternion().setFromRotationMatrix(
+  new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(0, -1, 0),
+    new THREE.Vector3(0, 0, 1),
+    new THREE.Vector3(-1, 0, 0),
+  ),
 );
 
 function discoverGlbBones(root: THREE.Object3D): GlbBoneRig {
@@ -208,15 +232,10 @@ export class SurvivorMesh {
   private torchRaiseBlend = 0;
   private interactReachTimer = 0;
 
-  private characterModelMode: CharacterModelMode = 'glb';
-  private glbAsset: LoadedGlbAsset | null = null;
-  private glbBones: GlbBoneRig | null = null;
-  private readonly glbRestQuats = new Map<THREE.Object3D, THREE.Quaternion>();
-  private readonly glbRestPositions = new Map<THREE.Object3D, THREE.Vector3>();
+  private characterModelMode: CharacterModelMode = 'civilian';
+  private civilianRig: PreparedGlbRig | null = null;
+  private explorerRig: PreparedGlbRig | null = null;
 
-  private glbIdleAction: THREE.AnimationAction | null = null;
-  private glbWalkAction: THREE.AnimationAction | null = null;
-  private glbRunAction: THREE.AnimationAction | null = null;
   private glbWeightIdle = 1;
   private glbWeightWalk = 0;
   private glbWeightRun = 0;
@@ -232,6 +251,8 @@ export class SurvivorMesh {
   private readonly tmpEuler = new THREE.Euler();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpQuat2 = new THREE.Quaternion();
+  private readonly tmpQuat3 = new THREE.Quaternion();
+  private readonly tmpQuat4 = new THREE.Quaternion();
   private readonly tmpVec3 = new THREE.Vector3();
   private readonly tmpVec3B = new THREE.Vector3();
   private readonly tmpBox3 = new THREE.Box3();
@@ -616,7 +637,11 @@ export class SurvivorMesh {
     );
   }
 
-  public attachGlbModel(asset: LoadedGlbAsset, options: GlbAttachOptions = {}): void {
+  public attachGlbCharacters(
+    civilianAsset: LoadedGlbAsset | null,
+    explorerAsset: LoadedGlbAsset | null,
+    options: GlbAttachOptions = {},
+  ): void {
     if (this.torchMount.parent !== this.rightElbowPivot) {
       this.rightElbowPivot.add(this.torchMount);
       this.torchMount.scale.setScalar(1);
@@ -624,22 +649,60 @@ export class SurvivorMesh {
       this.torchMount.rotation.set(Math.PI / 2, 0, 0);
     }
 
-    if (this.glbAsset) {
-      this.glbAsset.dispose();
-      this.glbAsset = null;
-    }
+    this.disposePreparedRig(this.civilianRig);
+    this.civilianRig = null;
+    this.disposePreparedRig(this.explorerRig);
+    this.explorerRig = null;
 
-    this.glbRestQuats.clear();
-    this.glbRestPositions.clear();
     while (this.glbRootGroup.children.length > 0) {
       this.glbRootGroup.remove(this.glbRootGroup.children[0]);
     }
 
-    this.glbAsset = asset;
     this.glbRootGroup.position.set(0, 0, 0);
     this.glbRootGroup.rotation.set(0, 0, 0);
 
-    asset.scene.traverse((child) => {
+    // Prepare Explorer (Soldier.glb) first so its native Idle/Walk/Run clips can be
+    // retargeted onto Civilian (Michelle.glb) using shared Mixamo world rest poses.
+    if (explorerAsset) {
+      this.explorerRig = this.prepareGlbRig(
+        explorerAsset,
+        1.75,
+        options.yawOffset ?? Math.PI,
+        options.scale ?? 1.0,
+        options.yOffset ?? 0.0,
+        'explorer',
+        null,
+      );
+    }
+
+    if (civilianAsset) {
+      this.civilianRig = this.prepareGlbRig(
+        civilianAsset,
+        1.7,
+        0,
+        options.scale ?? 1.0,
+        options.yOffset ?? 0.0,
+        'civilian',
+        this.explorerRig,
+      );
+    }
+
+    this.glbWeightIdle = 1;
+    this.glbWeightWalk = 0;
+    this.glbWeightRun = 0;
+    this.glbSeatedBlend = 0;
+    this.glbBoatSeatedBlend = 0;
+    this.glbSwimIdleBlend = 0;
+    this.glbSwimStrokeBlend = 0;
+    this.glbJumpBlend = 0;
+    this.glbFishingBlend = 0;
+    this.glbCookingBlend = 0;
+
+    this.applyActiveCharacterRig();
+  }
+
+  private polishCivilianMaterials(root: THREE.Object3D): void {
+    root.traverse((child) => {
       if (child instanceof THREE.Mesh) {
         child.castShadow = true;
         child.receiveShadow = true;
@@ -654,18 +717,237 @@ export class SurvivorMesh {
             mat instanceof THREE.MeshPhysicalMaterial
           ) {
             mat.envMapIntensity = 0.2;
+            mat.metalness = Math.min(mat.metalness, 0.12);
+            mat.roughness = Math.max(mat.roughness, 0.72);
+            mat.needsUpdate = true;
           }
         }
       }
     });
+  }
 
-    // Normalize orientation (+Z forward), standing height (~1.75m), and foot contact (y = 0)
-    // BEFORE attaching to glbRootGroup/this.root so root world height never shifts Box3.min.y,
-    // and pass precise=true so SkinnedMesh bone transforms (0.01 Mixamo root scale) are applied.
+  private restyleExplorerAsCasual(
+    root: THREE.Object3D,
+    extraTextures: THREE.Texture[],
+  ): void {
+    const bootCol = new THREE.Color(0x523929);
+    const denimCol = new THREE.Color(0x344d6e);
+    const jacketCol = new THREE.Color(0xb88658);
+    const hoodCol = new THREE.Color(0x585450);
+    const tmpCol = new THREE.Color();
+    const desatCache = new Map<THREE.Texture, THREE.Texture>();
+
+    const neutralizeTexture = (orig: THREE.Texture): THREE.Texture => {
+      const cached = desatCache.get(orig);
+      if (cached) {
+        return cached;
+      }
+      const img = orig.image as
+        | HTMLImageElement
+        | HTMLCanvasElement
+        | ImageBitmap
+        | undefined;
+      if (typeof document === 'undefined' || !img) {
+        return orig;
+      }
+      const rawW = 'naturalWidth' in img ? img.naturalWidth : img.width;
+      const rawH = 'naturalHeight' in img ? img.naturalHeight : img.height;
+      if (!rawW || !rawH) {
+        return orig;
+      }
+      const scaleDown = Math.min(1, 512 / Math.max(rawW, rawH));
+      const w = Math.max(1, Math.round(rawW * scaleDown));
+      const h = Math.max(1, Math.round(rawH * scaleDown));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        return orig;
+      }
+      ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
+      const imageData = ctx.getImageData(0, 0, w, h);
+      const px = imageData.data;
+      for (let i = 0; i < px.length; i += 4) {
+        const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+        const lifted = Math.min(255, Math.round(lum * 1.15 + 32));
+        px[i] = lifted;
+        px[i + 1] = lifted;
+        px[i + 2] = lifted;
+      }
+      ctx.putImageData(imageData, 0, 0);
+
+      const grayTex = new THREE.CanvasTexture(canvas);
+      grayTex.colorSpace = THREE.SRGBColorSpace;
+      grayTex.flipY = orig.flipY;
+      grayTex.wrapS = orig.wrapS;
+      grayTex.wrapT = orig.wrapT;
+      grayTex.needsUpdate = true;
+
+      desatCache.set(orig, grayTex);
+      extraTextures.push(grayTex);
+      orig.dispose();
+      return grayTex;
+    };
+
+    root.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) {
+        return;
+      }
+      if (/visor/i.test(child.name)) {
+        child.visible = false;
+        child.castShadow = false;
+        child.receiveShadow = false;
+        return;
+      }
+
+      child.castShadow = true;
+      child.receiveShadow = true;
+      if (child instanceof THREE.SkinnedMesh) {
+        child.frustumCulled = false;
+      }
+
+      const posAttr = child.geometry?.getAttribute('position');
+      if (posAttr && posAttr.count > 0) {
+        const colors = new Float32Array(posAttr.count * 3);
+        for (let i = 0; i < posAttr.count; i += 1) {
+          const z = posAttr.getZ(i);
+          if (z < 19) {
+            tmpCol.copy(bootCol);
+          } else if (z < 25) {
+            tmpCol.copy(bootCol).lerp(denimCol, THREE.MathUtils.smoothstep(z, 19, 25));
+          } else if (z < 93) {
+            tmpCol.copy(denimCol);
+          } else if (z < 99) {
+            tmpCol.copy(denimCol).lerp(jacketCol, THREE.MathUtils.smoothstep(z, 93, 99));
+          } else if (z < 148) {
+            tmpCol.copy(jacketCol);
+          } else if (z < 154) {
+            tmpCol.copy(jacketCol).lerp(hoodCol, THREE.MathUtils.smoothstep(z, 148, 154));
+          } else {
+            tmpCol.copy(hoodCol);
+          }
+          colors[i * 3] = tmpCol.r;
+          colors[i * 3 + 1] = tmpCol.g;
+          colors[i * 3 + 2] = tmpCol.b;
+        }
+        child.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      }
+
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (let m = 0; m < mats.length; m += 1) {
+        const mat = mats[m];
+        if (
+          mat instanceof THREE.MeshStandardMaterial ||
+          mat instanceof THREE.MeshPhysicalMaterial
+        ) {
+          if (mat.map) {
+            mat.map = neutralizeTexture(mat.map);
+          }
+          mat.vertexColors = true;
+          mat.color.setHex(0xffffff);
+          mat.roughness = 0.84;
+          mat.metalness = 0.06;
+          mat.envMapIntensity = 0.2;
+          mat.needsUpdate = true;
+        }
+      }
+    });
+  }
+
+  private retargetClipFromSource(
+    srcClip: THREE.AnimationClip,
+    sourceRig: PreparedGlbRig,
+    targetAllBones: Map<string, THREE.Object3D>,
+    targetRestWorldQuats: Map<THREE.Object3D, THREE.Quaternion>,
+    targetParentRestWorldQuats: Map<THREE.Object3D, THREE.Quaternion>,
+  ): THREE.AnimationClip {
+    const tracks: THREE.KeyframeTrack[] = [];
+    const preQ = new THREE.Quaternion();
+    const postQ = new THREE.Quaternion();
+    const srcQ = new THREE.Quaternion();
+    const outQ = new THREE.Quaternion();
+    const prevQ = new THREE.Quaternion();
+
+    for (let t = 0; t < srcClip.tracks.length; t += 1) {
+      const track = srcClip.tracks[t];
+      const dot = track.name.lastIndexOf('.');
+      if (dot <= 0) {
+        continue;
+      }
+      const prop = track.name.slice(dot + 1);
+      if (prop !== 'quaternion') {
+        continue;
+      }
+
+      const rawNode = track.name.slice(0, dot);
+      const clean = rawNode.toLowerCase().replace(/^mixamorig[:_]?/, '');
+      const srcBone = sourceRig.allBonesByCleanName.get(clean);
+      const dstBone = targetAllBones.get(clean);
+      if (!srcBone || !dstBone) {
+        continue;
+      }
+
+      const srcW = sourceRig.restWorldQuats.get(srcBone);
+      const srcPW = sourceRig.parentRestWorldQuats.get(srcBone);
+      const dstW = targetRestWorldQuats.get(dstBone);
+      const dstPW = targetParentRestWorldQuats.get(dstBone);
+      if (!srcW || !srcPW || !dstW || !dstPW) {
+        continue;
+      }
+
+      preQ.copy(dstPW).invert().multiply(srcPW);
+      postQ.copy(srcW).invert().multiply(dstW);
+
+      const srcVals = track.values;
+      const dstVals = new Float32Array(srcVals.length);
+      for (let i = 0; i < srcVals.length; i += 4) {
+        srcQ.set(srcVals[i], srcVals[i + 1], srcVals[i + 2], srcVals[i + 3]);
+        outQ.copy(preQ).multiply(srcQ).multiply(postQ).normalize();
+        if (i > 0 && outQ.dot(prevQ) < 0) {
+          outQ.set(-outQ.x, -outQ.y, -outQ.z, -outQ.w);
+        }
+        prevQ.copy(outQ);
+        dstVals[i] = outQ.x;
+        dstVals[i + 1] = outQ.y;
+        dstVals[i + 2] = outQ.z;
+        dstVals[i + 3] = outQ.w;
+      }
+
+      tracks.push(
+        new THREE.QuaternionKeyframeTrack(
+          `${dstBone.name}.quaternion`,
+          track.times.slice(),
+          dstVals,
+        ),
+      );
+    }
+
+    return new THREE.AnimationClip(srcClip.name, srcClip.duration, tracks);
+  }
+
+  private prepareGlbRig(
+    asset: LoadedGlbAsset,
+    targetHeight: number,
+    yawOffset: number,
+    scaleMultiplier: number,
+    yOffset: number,
+    styleKind: 'civilian' | 'explorer',
+    sourceClipsRig: PreparedGlbRig | null,
+  ): PreparedGlbRig {
+    const extraTextures: THREE.Texture[] = [];
+    if (styleKind === 'civilian') {
+      this.polishCivilianMaterials(asset.scene);
+    } else {
+      this.restyleExplorerAsCasual(asset.scene, extraTextures);
+    }
+
+    // Detached normalization BEFORE parenting to glbRootGroup/this.root so player pier height
+    // never shifts Box3.min.y, using precise=true so SkinnedMesh bone transforms apply cleanly.
     asset.scene.removeFromParent();
     asset.scene.position.set(0, 0, 0);
     asset.scene.scale.setScalar(1);
-    asset.scene.rotation.set(0, options.yawOffset ?? Math.PI, 0);
+    asset.scene.rotation.set(0, yawOffset, 0);
     asset.scene.updateMatrixWorld(true);
     asset.scene.traverse((child) => {
       if (child instanceof THREE.SkinnedMesh && child.skeleton) {
@@ -676,9 +958,8 @@ export class SurvivorMesh {
     this.tmpBox3.setFromObject(asset.scene, true);
     this.tmpBox3.getSize(this.tmpVec3);
     let rawHeight =
-      Number.isFinite(this.tmpVec3.y) && this.tmpVec3.y > 0.05 ? this.tmpVec3.y : 1.75;
+      Number.isFinite(this.tmpVec3.y) && this.tmpVec3.y > 0.05 ? this.tmpVec3.y : targetHeight;
 
-    // Sanity-check against raw un-skinned centimeter bounds (~180 instead of ~1.8m)
     let hasCmAncestor = false;
     asset.scene.traverse((child) => {
       if (child !== asset.scene && child.scale.y > 0 && child.scale.y < 0.05) {
@@ -689,11 +970,11 @@ export class SurvivorMesh {
       rawHeight *= 0.01;
     }
 
-    let autoScale = 1.75 / rawHeight;
+    let autoScale = targetHeight / rawHeight;
     if (hasCmAncestor && autoScale < 0.05) {
       autoScale *= 100;
     }
-    const finalScale = autoScale * (options.scale ?? 1.0);
+    const finalScale = autoScale * scaleMultiplier;
     asset.scene.scale.setScalar(finalScale);
     asset.scene.updateMatrixWorld(true);
     asset.scene.traverse((child) => {
@@ -704,40 +985,141 @@ export class SurvivorMesh {
 
     this.tmpBox3.setFromObject(asset.scene, true);
     const groundOffsetY = Number.isFinite(this.tmpBox3.min.y) ? -this.tmpBox3.min.y : 0;
-    asset.scene.position.set(0, groundOffsetY + (options.yOffset ?? 0), 0);
+    asset.scene.position.set(0, groundOffsetY + yOffset, 0);
+    asset.scene.updateMatrixWorld(true);
 
-    // Attach to meter-space wrapper ONLY AFTER detached normalization & grounding
-    this.glbRootGroup.add(asset.scene);
-    this.glbRootGroup.updateMatrixWorld(true);
+    // Discover skeleton bones & snapshot detached canonical REST transforms (+Z forward)
+    const bones = discoverGlbBones(asset.scene);
+    const allBonesByCleanName = new Map<string, THREE.Object3D>();
+    const restLocalQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+    const restLocalPositions = new Map<THREE.Object3D, THREE.Vector3>();
+    const restWorldQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+    const parentRestWorldQuats = new Map<THREE.Object3D, THREE.Quaternion>();
 
-    // Discover skeleton bones and snapshot REST transforms BEFORE starting mixer clips
-    this.glbBones = discoverGlbBones(asset.scene);
-    const boneValues = Object.values(this.glbBones) as Array<THREE.Object3D | null>;
-    for (let i = 0; i < boneValues.length; i += 1) {
-      const bone = boneValues[i];
-      if (bone) {
-        this.glbRestQuats.set(bone, bone.quaternion.clone());
-        this.glbRestPositions.set(bone, bone.position.clone());
+    asset.scene.traverse((obj) => {
+      if (!obj.name) {
+        return;
+      }
+      const clean = obj.name.toLowerCase().replace(/^mixamorig[:_]?/, '');
+      if (!allBonesByCleanName.has(clean)) {
+        allBonesByCleanName.set(clean, obj);
+      }
+      restLocalQuats.set(obj, obj.quaternion.clone());
+      restLocalPositions.set(obj, obj.position.clone());
+      const worldQ = new THREE.Quaternion();
+      const parentQ = new THREE.Quaternion();
+      obj.getWorldQuaternion(worldQ);
+      if (obj.parent) {
+        obj.parent.getWorldQuaternion(parentQ);
+      }
+      restWorldQuats.set(obj, worldQ);
+      parentRestWorldQuats.set(obj, parentQ);
+    });
+
+    const handMountAlignQuat = new THREE.Quaternion();
+    const handPalmOffsetLocal = new THREE.Vector3(-0.03, 0.088, 0.014);
+    if (bones.rightHand) {
+      const rhW = restWorldQuats.get(bones.rightHand);
+      if (rhW) {
+        handMountAlignQuat.copy(rhW).invert().multiply(GLB_DESIRED_MOUNT_TPOSE_QUAT);
+        handPalmOffsetLocal
+          .set(-0.088, -0.03, 0.014)
+          .applyQuaternion(this.tmpQuat.copy(rhW).invert());
       }
     }
 
-    // Configure Idle / Walk / Run AnimationMixer clips for smooth weight cross-fading
-    let idleAction = findGlbAction(asset.actions, ['idle', 'stand', 'breath']) ?? null;
-    if (!idleAction) {
-      for (const action of asset.actions.values()) {
-        if (!/t[-_]?pose/i.test(action.getClip().name)) {
-          idleAction = action;
-          break;
+    const mixer = asset.mixer ?? new THREE.AnimationMixer(asset.scene);
+    mixer.stopAllAction();
+
+    let idleAction: THREE.AnimationAction | null = null;
+    let walkAction: THREE.AnimationAction | null = null;
+    let runAction: THREE.AnimationAction | null = null;
+    let idleGroundY = 0;
+    let walkGroundY = 0;
+    let runGroundY = 0;
+
+    if (sourceClipsRig) {
+      const findSourceClip = (keywords: readonly string[]): THREE.AnimationClip | null => {
+        const clips = sourceClipsRig.asset.animations;
+        for (let k = 0; k < keywords.length; k += 1) {
+          const kw = keywords[k];
+          for (let i = 0; i < clips.length; i += 1) {
+            const lower = clips[i].name.toLowerCase();
+            if (!/t[-_]?pose/.test(lower) && lower.includes(kw)) {
+              return clips[i];
+            }
+          }
+        }
+        return null;
+      };
+
+      const bindRetargeted = (keywords: readonly string[]): THREE.AnimationAction | null => {
+        const srcClip = findSourceClip(keywords);
+        if (!srcClip) {
+          return null;
+        }
+        const retargeted = this.retargetClipFromSource(
+          srcClip,
+          sourceClipsRig,
+          allBonesByCleanName,
+          restWorldQuats,
+          parentRestWorldQuats,
+        );
+        return mixer.clipAction(retargeted);
+      };
+
+      idleAction = bindRetargeted(['idle', 'stand', 'breath']);
+      walkAction = bindRetargeted(['walk']);
+      runAction = bindRetargeted(['run', 'sprint']);
+
+      const measureClipGroundY = (action: THREE.AnimationAction | null): number => {
+        if (!action) {
+          return 0;
+        }
+        const dur = Math.max(0.05, action.getClip().duration);
+        action.reset();
+        action.enabled = true;
+        action.setEffectiveTimeScale(1);
+        action.setEffectiveWeight(1);
+        action.play();
+
+        let lowestMinY = Infinity;
+        for (let k = 0; k < 5; k += 1) {
+          mixer.setTime((k / 5) * dur);
+          asset.scene.updateMatrixWorld(true);
+          asset.scene.traverse((child) => {
+            if (child instanceof THREE.SkinnedMesh && child.skeleton) {
+              child.skeleton.update();
+            }
+          });
+          this.tmpBox3.setFromObject(asset.scene, true);
+          if (Number.isFinite(this.tmpBox3.min.y)) {
+            lowestMinY = Math.min(lowestMinY, this.tmpBox3.min.y);
+          }
+        }
+        action.stop();
+        return Number.isFinite(lowestMinY) && lowestMinY > 0.002 && lowestMinY < 0.25
+          ? -lowestMinY
+          : 0;
+      };
+
+      idleGroundY = measureClipGroundY(idleAction);
+      walkGroundY = measureClipGroundY(walkAction);
+      runGroundY = measureClipGroundY(runAction);
+    } else {
+      let nativeIdle = findGlbAction(asset.actions, ['idle', 'stand', 'breath']) ?? null;
+      if (!nativeIdle) {
+        for (const action of asset.actions.values()) {
+          if (!/t[-_]?pose/i.test(action.getClip().name)) {
+            nativeIdle = action;
+            break;
+          }
         }
       }
+      idleAction = nativeIdle;
+      walkAction = findGlbAction(asset.actions, ['walk']) ?? null;
+      runAction = findGlbAction(asset.actions, ['run', 'sprint']) ?? null;
     }
-    this.glbIdleAction = idleAction;
-    this.glbWalkAction = findGlbAction(asset.actions, ['walk']) ?? null;
-    this.glbRunAction = findGlbAction(asset.actions, ['run', 'sprint']) ?? null;
-
-    this.glbWeightIdle = 1;
-    this.glbWeightWalk = 0;
-    this.glbWeightRun = 0;
 
     const initAction = (action: THREE.AnimationAction | null, initialWeight: number): void => {
       if (!action) {
@@ -750,24 +1132,48 @@ export class SurvivorMesh {
       action.setEffectiveWeight(initialWeight);
       action.play();
     };
-    initAction(this.glbIdleAction, 1);
-    initAction(this.glbWalkAction, 0);
-    initAction(this.glbRunAction, 0);
-    asset.mixer?.update(0);
+    initAction(idleAction, 1);
+    initAction(walkAction, 0);
+    initAction(runAction, 0);
+    mixer.update(0);
 
-    this.glbSeatedBlend = 0;
-    this.glbBoatSeatedBlend = 0;
-    this.glbSwimIdleBlend = 0;
-    this.glbSwimStrokeBlend = 0;
-    this.glbJumpBlend = 0;
-    this.glbFishingBlend = 0;
-    this.glbCookingBlend = 0;
+    asset.scene.visible = false;
+    this.glbRootGroup.add(asset.scene);
+    this.glbRootGroup.updateMatrixWorld(true);
 
-    this.applyActiveCharacterRig();
+    return {
+      asset,
+      mixer,
+      bones,
+      allBonesByCleanName,
+      restLocalQuats,
+      restLocalPositions,
+      restWorldQuats,
+      parentRestWorldQuats,
+      handMountAlignQuat,
+      handPalmOffsetLocal,
+      idleAction,
+      walkAction,
+      runAction,
+      idleGroundY,
+      walkGroundY,
+      runGroundY,
+      extraTextures,
+    };
+  }
+
+  private getActiveGlbRig(): PreparedGlbRig | null {
+    if (this.characterModelMode === 'stylized') {
+      return null;
+    }
+    if (this.characterModelMode === 'explorer') {
+      return this.explorerRig ?? this.civilianRig;
+    }
+    return this.civilianRig ?? this.explorerRig;
   }
 
   public isUsingGlbModel(): boolean {
-    return this.characterModelMode === 'glb' && this.glbAsset !== null;
+    return this.getActiveGlbRig() !== null;
   }
 
   public getCharacterModelMode(): CharacterModelMode {
@@ -790,16 +1196,24 @@ export class SurvivorMesh {
   }
 
   private applyActiveCharacterRig(): void {
-    const useGlb = this.isUsingGlbModel();
+    const activeRig = this.getActiveGlbRig();
+    if (this.civilianRig) {
+      this.civilianRig.asset.scene.visible = activeRig === this.civilianRig;
+    }
+    if (this.explorerRig) {
+      this.explorerRig.asset.scene.visible = activeRig === this.explorerRig;
+    }
+
+    const useGlb = activeRig !== null;
     this.glbRootGroup.visible = useGlb && this.bodyVisible;
     this.proceduralGroup.visible = !useGlb && this.bodyVisible;
 
-    if (useGlb) {
+    if (activeRig) {
       // Keep handheld props in meter-scaled glbRootGroup (not inside 0.01 Mixamo bones)
       this.glbRootGroup.add(this.torchMount);
       this.torchMount.scale.setScalar(1);
-      if (this.glbBones?.rightHand) {
-        this.syncGlbHandPropMount();
+      if (activeRig.bones.rightHand) {
+        this.syncGlbHandPropMount(activeRig);
       } else {
         this.torchMount.position.set(-0.22, 1.15, 0.24);
         this.torchMount.rotation.set(0, 0, 0);
@@ -812,8 +1226,8 @@ export class SurvivorMesh {
     }
   }
 
-  private syncGlbHandPropMount(): void {
-    const rightHand = this.glbBones?.rightHand;
+  private syncGlbHandPropMount(rig: PreparedGlbRig): void {
+    const rightHand = rig.bones.rightHand;
     if (!rightHand || this.torchMount.parent !== this.glbRootGroup) {
       return;
     }
@@ -822,14 +1236,14 @@ export class SurvivorMesh {
     rightHand.getWorldQuaternion(this.tmpQuat);
 
     // Meter-space palm grip offset along RightHand world orientation
-    this.tmpVec3B.set(-0.032, 0.092, 0.015).applyQuaternion(this.tmpQuat);
+    this.tmpVec3B.copy(rig.handPalmOffsetLocal).applyQuaternion(this.tmpQuat);
     this.tmpVec3.add(this.tmpVec3B);
 
     this.glbRootGroup.worldToLocal(this.tmpVec3);
     this.torchMount.position.copy(this.tmpVec3);
 
     this.glbRootGroup.getWorldQuaternion(this.tmpQuat2).invert();
-    this.tmpQuat2.multiply(this.tmpQuat).multiply(GLB_HAND_MOUNT_ALIGN_QUAT);
+    this.tmpQuat2.multiply(this.tmpQuat).multiply(rig.handMountAlignQuat);
     this.torchMount.quaternion.copy(this.tmpQuat2);
     this.torchMount.scale.setScalar(1);
   }
@@ -1334,17 +1748,11 @@ export class SurvivorMesh {
     if (this.torchMount.parent !== this.rightElbowPivot) {
       this.rightElbowPivot.add(this.torchMount);
     }
-    this.glbRestQuats.clear();
-    this.glbRestPositions.clear();
-    this.glbBones = null;
-    this.glbIdleAction = null;
-    this.glbWalkAction = null;
-    this.glbRunAction = null;
 
-    if (this.glbAsset) {
-      this.glbAsset.dispose();
-      this.glbAsset = null;
-    }
+    this.disposePreparedRig(this.civilianRig);
+    this.civilianRig = null;
+    this.disposePreparedRig(this.explorerRig);
+    this.explorerRig = null;
 
     this.root.removeFromParent();
     for (let i = 0; i < this.geometries.length; i += 1) {
@@ -1357,7 +1765,26 @@ export class SurvivorMesh {
     this.materials.length = 0;
   }
 
-  private blendBoneFromRest(
+  private disposePreparedRig(rig: PreparedGlbRig | null): void {
+    if (!rig) {
+      return;
+    }
+    rig.restLocalQuats.clear();
+    rig.restLocalPositions.clear();
+    rig.restWorldQuats.clear();
+    rig.parentRestWorldQuats.clear();
+    rig.allBonesByCleanName.clear();
+    for (let i = 0; i < rig.extraTextures.length; i += 1) {
+      rig.extraTextures[i].dispose();
+    }
+    rig.extraTextures.length = 0;
+    rig.mixer.stopAllAction();
+    rig.mixer.uncacheRoot(rig.asset.scene);
+    rig.asset.dispose();
+  }
+
+  private blendBoneWorldRel(
+    rig: PreparedGlbRig,
     bone: THREE.Object3D | null | undefined,
     rx: number,
     ry: number,
@@ -1368,13 +1795,14 @@ export class SurvivorMesh {
     if (!bone || weight <= 0.001) {
       return;
     }
-    const restQuat = this.glbRestQuats.get(bone);
-    if (!restQuat) {
+    const boneW = rig.restWorldQuats.get(bone);
+    const parentW = rig.parentRestWorldQuats.get(bone);
+    if (!boneW || !parentW) {
       return;
     }
     this.tmpEuler.set(rx, ry, rz, order);
     this.tmpQuat.setFromEuler(this.tmpEuler);
-    this.tmpQuat2.copy(restQuat).multiply(this.tmpQuat);
+    this.tmpQuat2.copy(parentW).invert().multiply(this.tmpQuat).multiply(boneW);
     if (weight >= 0.999) {
       bone.quaternion.copy(this.tmpQuat2);
     } else {
@@ -1382,12 +1810,66 @@ export class SurvivorMesh {
     }
   }
 
-  private resetHipsToRestPosition(weight: number): void {
-    const hips = this.glbBones?.hips;
+  private blendArmWorld(
+    rig: PreparedGlbRig,
+    isLeft: boolean,
+    armFwd: number,
+    armDrop: number,
+    foreFwd: number,
+    foreInward: number,
+    weight: number,
+  ): void {
+    if (weight <= 0.001) {
+      return;
+    }
+    const sign = isLeft ? -1 : 1;
+    const shoulder = isLeft ? rig.bones.leftShoulder : rig.bones.rightShoulder;
+    const arm = isLeft ? rig.bones.leftArm : rig.bones.rightArm;
+    const fore = isLeft ? rig.bones.leftForeArm : rig.bones.rightForeArm;
+    const hand = isLeft ? rig.bones.leftHand : rig.bones.rightHand;
+
+    this.blendBoneWorldRel(rig, shoulder, 0, 0, 0, 'XYZ', weight);
+
+    this.tmpEuler.set(-armFwd, 0, sign * armDrop, 'XYZ');
+    this.tmpQuat3.setFromEuler(this.tmpEuler);
+    if (arm) {
+      const armW = rig.restWorldQuats.get(arm);
+      const armPW = rig.parentRestWorldQuats.get(arm);
+      if (armW && armPW) {
+        this.tmpQuat2.copy(armPW).invert().multiply(this.tmpQuat3).multiply(armW);
+        if (weight >= 0.999) {
+          arm.quaternion.copy(this.tmpQuat2);
+        } else {
+          arm.quaternion.slerp(this.tmpQuat2, weight);
+        }
+      }
+    }
+
+    if (fore) {
+      const foreW = rig.restWorldQuats.get(fore);
+      const forePW = rig.parentRestWorldQuats.get(fore);
+      if (foreW && forePW) {
+        this.tmpEuler.set(-foreFwd, 0, sign * (armDrop + foreInward), 'XYZ');
+        this.tmpQuat4.setFromEuler(this.tmpEuler);
+        this.tmpQuat.copy(this.tmpQuat3).invert().multiply(this.tmpQuat4);
+        this.tmpQuat2.copy(forePW).invert().multiply(this.tmpQuat).multiply(foreW);
+        if (weight >= 0.999) {
+          fore.quaternion.copy(this.tmpQuat2);
+        } else {
+          fore.quaternion.slerp(this.tmpQuat2, weight);
+        }
+      }
+    }
+
+    this.blendBoneWorldRel(rig, hand, 0, 0, 0, 'XYZ', weight);
+  }
+
+  private resetHipsToRestPosition(rig: PreparedGlbRig, weight: number): void {
+    const hips = rig.bones.hips;
     if (!hips || weight <= 0.001) {
       return;
     }
-    const restPos = this.glbRestPositions.get(hips);
+    const restPos = rig.restLocalPositions.get(hips);
     if (!restPos) {
       return;
     }
@@ -1411,11 +1893,11 @@ export class SurvivorMesh {
     isCooking: boolean,
     cookingProgress: number,
   ): void {
-    const asset = this.glbAsset;
-    const bones = this.glbBones;
-    if (!asset || !asset.mixer) {
+    const rig = this.getActiveGlbRig();
+    if (!rig) {
       return;
     }
+    const bones = rig.bones;
 
     // 1. Smooth AnimationMixer weight cross-fading (~0.2s) & speed-proportional timeScale
     let targetIdle = 1;
@@ -1442,16 +1924,16 @@ export class SurvivorMesh {
       }
     }
 
-    if (!this.glbWalkAction && targetWalk > 0) {
-      if (this.glbRunAction) {
+    if (!rig.walkAction && targetWalk > 0) {
+      if (rig.runAction) {
         targetRun += targetWalk;
       } else {
         targetIdle += targetWalk;
       }
       targetWalk = 0;
     }
-    if (!this.glbRunAction && targetRun > 0) {
-      if (this.glbWalkAction) {
+    if (!rig.runAction && targetRun > 0) {
+      if (rig.walkAction) {
         targetWalk += targetRun;
       } else {
         targetIdle += targetRun;
@@ -1484,31 +1966,27 @@ export class SurvivorMesh {
       this.glbWeightRun = 0;
     }
 
-    if (this.glbIdleAction) {
-      this.glbIdleAction.enabled = this.glbWeightIdle > 0.001;
-      this.glbIdleAction.setEffectiveTimeScale(1.0);
-      this.glbIdleAction.setEffectiveWeight(this.glbWeightIdle);
+    if (rig.idleAction) {
+      rig.idleAction.enabled = this.glbWeightIdle > 0.001;
+      rig.idleAction.setEffectiveTimeScale(1.0);
+      rig.idleAction.setEffectiveWeight(this.glbWeightIdle);
     }
-    if (this.glbWalkAction) {
-      this.glbWalkAction.enabled = this.glbWeightWalk > 0.001;
-      this.glbWalkAction.setEffectiveTimeScale(
+    if (rig.walkAction) {
+      rig.walkAction.enabled = this.glbWeightWalk > 0.001;
+      rig.walkAction.setEffectiveTimeScale(
         THREE.MathUtils.clamp(horizontalSpeed / 3.2, 0.55, 1.85),
       );
-      this.glbWalkAction.setEffectiveWeight(this.glbWeightWalk);
+      rig.walkAction.setEffectiveWeight(this.glbWeightWalk);
     }
-    if (this.glbRunAction) {
-      this.glbRunAction.enabled = this.glbWeightRun > 0.001;
-      this.glbRunAction.setEffectiveTimeScale(
+    if (rig.runAction) {
+      rig.runAction.enabled = this.glbWeightRun > 0.001;
+      rig.runAction.setEffectiveTimeScale(
         THREE.MathUtils.clamp(horizontalSpeed / 5.8, 0.75, 1.85),
       );
-      this.glbRunAction.setEffectiveWeight(this.glbWeightRun);
+      rig.runAction.setEffectiveWeight(this.glbWeightRun);
     }
 
-    asset.mixer.update(deltaSeconds);
-
-    if (!bones) {
-      return;
-    }
+    rig.mixer.update(deltaSeconds);
 
     // 2. Smooth pose blend scalars for post-mixer Mixamo bone overrides
     this.glbSeatedBlend = THREE.MathUtils.damp(
@@ -1554,19 +2032,32 @@ export class SurvivorMesh {
       deltaSeconds,
     );
 
-    let glbRootY = 0;
+    const locoGroundY =
+      rig.idleGroundY * this.glbWeightIdle +
+      rig.walkGroundY * this.glbWeightWalk +
+      rig.runGroundY * this.glbWeightRun;
+    const fullBodyWeight = Math.min(
+      1,
+      this.glbSeatedBlend +
+        this.glbBoatSeatedBlend +
+        this.glbSwimIdleBlend +
+        this.glbSwimStrokeBlend +
+        this.glbJumpBlend,
+    );
+    let glbRootY = locoGroundY * (1 - fullBodyWeight);
     this.glbRootGroup.rotation.set(0, 0, 0);
 
     // 3. Full-body post-mixer poses (Seated, Boat/Rover Seated, Swimming, Jump, Land squash)
     if (this.glbSeatedBlend > 0.001) {
       const w = this.glbSeatedBlend;
       const breath = Math.sin(elapsedSeconds * 1.45);
-      this.resetHipsToRestPosition(w);
+      this.resetHipsToRestPosition(rig, w);
       glbRootY += -0.43 * w;
-      this.blendBoneFromRest(bones.hips, -0.04, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine, 0.05 + breath * 0.012, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine1, 0.03, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(
+      this.blendBoneWorldRel(rig, bones.hips, -0.04, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine, 0.05 + breath * 0.012, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine1, 0.03, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(
+        rig,
         bones.spine2,
         0.02,
         Math.sin(elapsedSeconds * 0.65) * 0.02,
@@ -1574,8 +2065,9 @@ export class SurvivorMesh {
         'XYZ',
         w,
       );
-      this.blendBoneFromRest(bones.neck, -0.02, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(
+      this.blendBoneWorldRel(rig, bones.neck, -0.02, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(
+        rig,
         bones.head,
         -0.02 + Math.sin(elapsedSeconds * 1.1) * 0.02,
         Math.sin(elapsedSeconds * 0.48) * 0.08,
@@ -1584,50 +2076,38 @@ export class SurvivorMesh {
         w,
       );
 
-      this.blendBoneFromRest(bones.leftUpLeg, -1.52, 0, -0.05, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightUpLeg, -1.52, 0, 0.05, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftLeg, 1.52, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightLeg, 1.52, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftFoot, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightFoot, 0, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftUpLeg, -1.52, 0, -0.05, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightUpLeg, -1.52, 0, 0.05, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftLeg, 1.52, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightLeg, 1.52, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftFoot, 0, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightFoot, 0, 0, 0, 'XYZ', w);
 
-      this.blendBoneFromRest(bones.leftShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightArm, 0.28 + breath * 0.01, 0, 1.36, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightForeArm, 0.92, 0, 0.48, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightHand, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftArm, -0.28 - breath * 0.01, 0, 1.36, 'ZXY', w);
-      this.blendBoneFromRest(bones.leftForeArm, -0.92, 0, 0.48, 'ZXY', w);
-      this.blendBoneFromRest(bones.leftHand, 0, 0, 0, 'XYZ', w);
+      this.blendArmWorld(rig, false, 0.28 + breath * 0.01, 1.36, 1.18, 0.39, w);
+      this.blendArmWorld(rig, true, 0.28 + breath * 0.01, 1.36, 1.18, 0.39, w);
     }
 
     if (this.glbBoatSeatedBlend > 0.001) {
       const w = this.glbBoatSeatedBlend;
       const steer = THREE.MathUtils.clamp(steerVisual, -1, 1);
-      this.resetHipsToRestPosition(w);
+      this.resetHipsToRestPosition(rig, w);
       glbRootY += -0.46 * w;
-      this.blendBoneFromRest(bones.hips, -0.05, 0, -steer * 0.04, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine, 0.06, -steer * 0.04, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine1, 0.05, -steer * 0.05, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine2, 0.04, -steer * 0.08, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.neck, -0.02, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.head, -0.04, -steer * 0.12, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.hips, -0.05, 0, -steer * 0.04, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine, 0.06, -steer * 0.04, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine1, 0.05, -steer * 0.05, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine2, 0.04, -steer * 0.08, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.neck, -0.02, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.head, -0.04, -steer * 0.12, 0, 'XYZ', w);
 
-      this.blendBoneFromRest(bones.leftUpLeg, -1.35, 0, -0.08, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightUpLeg, -1.35, 0, 0.08, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftLeg, 1.38, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightLeg, 1.38, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftFoot, 0.12, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightFoot, 0.12, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftUpLeg, -1.35, 0, -0.08, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightUpLeg, -1.35, 0, 0.08, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftLeg, 1.38, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightLeg, 1.38, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftFoot, 0.12, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightFoot, 0.12, 0, 0, 'XYZ', w);
 
-      this.blendBoneFromRest(bones.leftShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightArm, 0.86 + steer * 0.12, 0, 1.32, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightForeArm, 0.58, 0, 0.22, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightHand, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftArm, -0.86 + steer * 0.12, 0, 1.32, 'ZXY', w);
-      this.blendBoneFromRest(bones.leftForeArm, -0.58, 0, 0.22, 'ZXY', w);
-      this.blendBoneFromRest(bones.leftHand, 0, 0, 0, 'XYZ', w);
+      this.blendArmWorld(rig, false, 0.86 + steer * 0.12, 1.32, 1.44 + steer * 0.12, 0.22, w);
+      this.blendArmWorld(rig, true, 0.86 - steer * 0.12, 1.32, 1.44 - steer * 0.12, 0.22, w);
     }
 
     if (this.glbSwimIdleBlend > 0.001) {
@@ -1636,14 +2116,15 @@ export class SurvivorMesh {
       const s = Math.sin(tread);
       const c = Math.cos(tread);
 
-      this.resetHipsToRestPosition(w);
+      this.resetHipsToRestPosition(rig, w);
       glbRootY += (-0.24 + Math.sin(elapsedSeconds * 2.1) * 0.03) * w;
-      this.blendBoneFromRest(bones.hips, 0.34, 0, s * 0.05, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine, 0.06, -s * 0.04, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine1, 0.04, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine2, 0.04, -s * 0.04, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.neck, -0.18, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(
+      this.blendBoneWorldRel(rig, bones.hips, 0.34, 0, s * 0.05, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine, 0.06, -s * 0.04, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine1, 0.04, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine2, 0.04, -s * 0.04, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.neck, -0.18, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(
+        rig,
         bones.head,
         -0.24,
         Math.sin(elapsedSeconds * 0.75) * 0.08,
@@ -1652,17 +2133,13 @@ export class SurvivorMesh {
         w,
       );
 
-      this.blendBoneFromRest(bones.leftUpLeg, -0.32 + s * 0.34, 0, -0.06, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftLeg, 0.52 + Math.max(0, c) * 0.36, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightUpLeg, -0.32 - s * 0.34, 0, 0.06, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightLeg, 0.52 + Math.max(0, -c) * 0.36, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftUpLeg, -0.32 + s * 0.34, 0, -0.06, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftLeg, 0.52 + Math.max(0, c) * 0.36, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightUpLeg, -0.32 - s * 0.34, 0, 0.06, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightLeg, 0.52 + Math.max(0, -c) * 0.36, 0, 0, 'XYZ', w);
 
-      this.blendBoneFromRest(bones.leftShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightArm, 0.52 - c * 0.26, 0, 1.05 - s * 0.16, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightForeArm, 0.68, 0, 0.18, 'ZXY', w);
-      this.blendBoneFromRest(bones.leftArm, -0.52 - c * 0.26, 0, 1.05 + s * 0.16, 'ZXY', w);
-      this.blendBoneFromRest(bones.leftForeArm, -0.68, 0, 0.18, 'ZXY', w);
+      this.blendArmWorld(rig, false, 0.52 - c * 0.26, 1.05 - s * 0.16, 1.15 - c * 0.26, 0.18, w);
+      this.blendArmWorld(rig, true, 0.52 + c * 0.26, 1.05 + s * 0.16, 1.15 + c * 0.26, 0.18, w);
     }
 
     if (this.glbSwimStrokeBlend > 0.001) {
@@ -1679,9 +2156,10 @@ export class SurvivorMesh {
       const kick = Math.sin(this.stridePhase * 2.0);
       const kickAlt = Math.cos(this.stridePhase * 2.0);
 
-      this.resetHipsToRestPosition(w);
+      this.resetHipsToRestPosition(rig, w);
       glbRootY += (-0.05 + Math.abs(rollWave) * 0.025) * w;
-      this.blendBoneFromRest(
+      this.blendBoneWorldRel(
+        rig,
         bones.hips,
         isFast ? 1.24 : 1.12,
         0,
@@ -1689,15 +2167,16 @@ export class SurvivorMesh {
         'XYZ',
         w,
       );
-      this.blendBoneFromRest(bones.spine, -0.04, -rollWave * 0.08, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine1, -0.06, -rollWave * 0.08, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine2, -0.14, -rollWave * 0.12, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.neck, -0.32, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.head, -0.58, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine, -0.04, -rollWave * 0.08, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine1, -0.06, -rollWave * 0.08, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine2, -0.14, -rollWave * 0.12, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.neck, -0.32, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.head, -0.58, 0, 0, 'XYZ', w);
 
       const legAmp = isFast ? 0.36 : 0.26;
-      this.blendBoneFromRest(bones.leftUpLeg, -0.14 + kick * legAmp, 0, -0.04, 'XYZ', w);
-      this.blendBoneFromRest(
+      this.blendBoneWorldRel(rig, bones.leftUpLeg, -0.14 + kick * legAmp, 0, -0.04, 'XYZ', w);
+      this.blendBoneWorldRel(
+        rig,
         bones.leftLeg,
         0.22 + Math.max(0, kickAlt) * (isFast ? 0.32 : 0.22),
         0,
@@ -1705,10 +2184,11 @@ export class SurvivorMesh {
         'XYZ',
         w,
       );
-      this.blendBoneFromRest(bones.leftFoot, 0.45, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftFoot, 0.45, 0, 0, 'XYZ', w);
 
-      this.blendBoneFromRest(bones.rightUpLeg, -0.14 - kick * legAmp, 0, 0.04, 'XYZ', w);
-      this.blendBoneFromRest(
+      this.blendBoneWorldRel(rig, bones.rightUpLeg, -0.14 - kick * legAmp, 0, 0.04, 'XYZ', w);
+      this.blendBoneWorldRel(
+        rig,
         bones.rightLeg,
         0.22 + Math.max(0, -kickAlt) * (isFast ? 0.32 : 0.22),
         0,
@@ -1716,40 +2196,26 @@ export class SurvivorMesh {
         'XYZ',
         w,
       );
-      this.blendBoneFromRest(bones.rightFoot, 0.45, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightFoot, 0.45, 0, 0, 'XYZ', w);
 
-      this.blendBoneFromRest(bones.leftShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(
-        bones.rightArm,
+      const rBend = 0.35 + Math.abs(Math.sin(phaseR)) * (isFast ? 0.72 : 0.62);
+      const lBend = 0.35 + Math.abs(Math.sin(phaseL)) * (isFast ? 0.72 : 0.62);
+      this.blendArmWorld(
+        rig,
+        false,
         -phaseR,
-        0,
         1.15 - Math.max(0, Math.sin(phaseR)) * 0.25,
-        'ZXY',
-        w,
-      );
-      this.blendBoneFromRest(
-        bones.rightForeArm,
-        0.35 + Math.abs(Math.sin(phaseR)) * (isFast ? 0.72 : 0.62),
-        0,
+        -phaseR + rBend,
         0.12,
-        'ZXY',
         w,
       );
-      this.blendBoneFromRest(
-        bones.leftArm,
-        phaseL,
-        0,
+      this.blendArmWorld(
+        rig,
+        true,
+        -phaseL,
         1.15 - Math.max(0, Math.sin(phaseL)) * 0.25,
-        'ZXY',
-        w,
-      );
-      this.blendBoneFromRest(
-        bones.leftForeArm,
-        -0.35 - Math.abs(Math.sin(phaseL)) * (isFast ? 0.72 : 0.62),
-        0,
+        -phaseL + lBend,
         0.12,
-        'ZXY',
         w,
       );
     }
@@ -1757,19 +2223,31 @@ export class SurvivorMesh {
     if (this.glbJumpBlend > 0.001) {
       const w = this.glbJumpBlend;
       const rising = verticalVelocity > 0.8;
-      this.blendBoneFromRest(bones.hips, 0.05, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine, 0.06, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine2, 0.06, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftUpLeg, rising ? -0.56 : -0.36, 0, -0.05, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftLeg, rising ? 0.76 : 0.56, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightUpLeg, rising ? 0.28 : -0.18, 0, 0.05, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightLeg, rising ? 0.36 : 0.44, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftArm, rising ? -0.78 : -0.45, 0, 1.15, 'ZXY', w);
-      this.blendBoneFromRest(bones.leftForeArm, -0.62, 0, 0.15, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightArm, rising ? -0.35 : 0.36, 0, 1.15, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightForeArm, 0.55, 0, 0.15, 'ZXY', w);
+      this.blendBoneWorldRel(rig, bones.hips, 0.05, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine, 0.06, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.spine2, 0.06, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftUpLeg, rising ? -0.56 : -0.36, 0, -0.05, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.leftLeg, rising ? 0.76 : 0.56, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightUpLeg, rising ? 0.28 : -0.18, 0, 0.05, 'XYZ', w);
+      this.blendBoneWorldRel(rig, bones.rightLeg, rising ? 0.36 : 0.44, 0, 0, 'XYZ', w);
+      this.blendArmWorld(
+        rig,
+        true,
+        rising ? 0.78 : 0.45,
+        1.15,
+        rising ? 1.4 : 1.07,
+        0.15,
+        w,
+      );
+      this.blendArmWorld(
+        rig,
+        false,
+        rising ? -0.35 : 0.36,
+        1.15,
+        rising ? 0.2 : 0.91,
+        0.15,
+        w,
+      );
     }
 
     if (
@@ -1796,28 +2274,27 @@ export class SurvivorMesh {
             (state === 'sprint' ? 0.045 : 0.025)
           : Math.sin(elapsedSeconds * 2.0) * 0.015;
 
-      this.blendBoneFromRest(bones.rightShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(
-        bones.rightArm,
+      this.blendArmWorld(
+        rig,
+        false,
         0.82 + aimPitch * 0.55 - carryBob,
-        0,
-        1.38 + aimYaw * 0.35,
-        'ZXY',
-        w,
-      );
-      this.blendBoneFromRest(
-        bones.rightForeArm,
-        0.75 + aimPitch * 0.45 + carryBob * 0.45,
-        0,
+        1.38 + aimYaw * 0.28,
+        1.57 + aimPitch - carryBob * 0.55,
         0.12 + aimYaw * 0.32,
-        'ZXY',
         w,
       );
-      this.blendBoneFromRest(bones.rightHand, 0, 0, 0, 'XYZ', w);
 
       if (state === 'idle') {
-        this.blendBoneFromRest(bones.spine2, 0.04, aimYaw * 0.18, 0, 'XYZ', w * 0.6);
-        this.blendBoneFromRest(bones.head, -aimPitch * 0.16, aimYaw * 0.24, 0, 'XYZ', w * 0.6);
+        this.blendBoneWorldRel(rig, bones.spine2, 0.04, aimYaw * 0.18, 0, 'XYZ', w * 0.6);
+        this.blendBoneWorldRel(
+          rig,
+          bones.head,
+          -aimPitch * 0.16,
+          aimYaw * 0.24,
+          0,
+          'XYZ',
+          w * 0.6,
+        );
       }
     }
 
@@ -1829,9 +2306,7 @@ export class SurvivorMesh {
       state !== 'boat_seated'
     ) {
       const reach = Math.sin((1 - this.interactReachTimer / 0.34) * Math.PI);
-      this.blendBoneFromRest(bones.rightShoulder, 0, 0, 0, 'XYZ', reach);
-      this.blendBoneFromRest(bones.rightArm, 1.18, 0, 1.32, 'ZXY', reach);
-      this.blendBoneFromRest(bones.rightForeArm, 0.34, 0, 0.12, 'ZXY', reach);
+      this.blendArmWorld(rig, false, 1.18, 1.32, 1.52, 0.12, reach);
     }
 
     if (this.glbFishingBlend > 0.001) {
@@ -1872,49 +2347,49 @@ export class SurvivorMesh {
         rForeX = 0.68 + waveNod * 0.5 - nibbleDip * 0.4;
       }
 
-      this.blendBoneFromRest(bones.rightShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.rightArm, rArmX, 0, 1.34 + yawTwist * 0.35, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightForeArm, rForeX, 0, 0.14 + yawTwist * 0.25, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightHand, 0, 0, 0, 'XYZ', w);
+      this.blendArmWorld(
+        rig,
+        false,
+        rArmX,
+        1.34 + yawTwist * 0.25,
+        rArmX + rForeX,
+        0.14 + yawTwist * 0.28,
+        w,
+      );
 
       if (fishingPhase === 'reeling') {
         const crankAngle = p * Math.PI * 8.0;
-        this.blendBoneFromRest(bones.leftShoulder, 0, 0, 0, 'XYZ', w);
-        this.blendBoneFromRest(
-          bones.leftArm,
-          -0.64 + Math.sin(crankAngle) * 0.16,
-          0,
+        const lArmFwd = 0.64 - Math.sin(crankAngle) * 0.16;
+        const lForeBend = 0.88 - Math.cos(crankAngle) * 0.22;
+        this.blendArmWorld(
+          rig,
+          true,
+          lArmFwd,
           1.34 - yawTwist * 0.25,
-          'ZXY',
-          w,
-        );
-        this.blendBoneFromRest(
-          bones.leftForeArm,
-          -0.88 + Math.cos(crankAngle) * 0.22,
-          0,
+          lArmFwd + lForeBend,
           0.38,
-          'ZXY',
           w,
         );
       } else if (state !== 'seated') {
-        this.blendBoneFromRest(bones.leftShoulder, 0, 0, 0, 'XYZ', w);
-        this.blendBoneFromRest(
-          bones.leftArm,
-          -0.52 + idleBreath * 0.6,
-          0,
+        const lArmFwd = 0.52 - idleBreath * 0.6;
+        const lForeBend = 0.76 + fishingBitePull * 0.12;
+        this.blendArmWorld(
+          rig,
+          true,
+          lArmFwd,
           1.32 - yawTwist * 0.25,
-          'ZXY',
+          lArmFwd + lForeBend,
+          0.34,
           w,
         );
-        this.blendBoneFromRest(bones.leftForeArm, -0.76 - fishingBitePull * 0.12, 0, 0.34, 'ZXY', w);
       }
 
       if (state === 'boat_seated' || state === 'seated') {
-        this.blendBoneFromRest(bones.spine2, 0.04, yawTwist * 0.38, 0, 'XYZ', w);
-        this.blendBoneFromRest(bones.head, -0.03, yawTwist * 0.28, 0, 'XYZ', w);
+        this.blendBoneWorldRel(rig, bones.spine2, 0.04, yawTwist * 0.38, 0, 'XYZ', w);
+        this.blendBoneWorldRel(rig, bones.head, -0.03, yawTwist * 0.28, 0, 'XYZ', w);
       } else {
-        this.blendBoneFromRest(bones.spine2, 0.04, yawTwist * 0.26, 0, 'XYZ', w * 0.75);
-        this.blendBoneFromRest(bones.head, -0.02, yawTwist * 0.22, 0, 'XYZ', w * 0.75);
+        this.blendBoneWorldRel(rig, bones.spine2, 0.04, yawTwist * 0.26, 0, 'XYZ', w * 0.75);
+        this.blendBoneWorldRel(rig, bones.head, -0.02, yawTwist * 0.22, 0, 'XYZ', w * 0.75);
       }
     }
 
@@ -1926,9 +2401,18 @@ export class SurvivorMesh {
       const endNod =
         cookingProgress > 0.9 ? Math.sin((cookingProgress - 0.9) * Math.PI * 10) * 0.05 : 0;
 
-      this.blendBoneFromRest(bones.spine, 0.12 + breath * 0.015, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.spine2, 0.1, Math.sin(elapsedSeconds * 0.7) * 0.02, 0, 'XYZ', w);
-      this.blendBoneFromRest(
+      this.blendBoneWorldRel(rig, bones.spine, 0.12 + breath * 0.015, 0, 0, 'XYZ', w);
+      this.blendBoneWorldRel(
+        rig,
+        bones.spine2,
+        0.1,
+        Math.sin(elapsedSeconds * 0.7) * 0.02,
+        0,
+        'XYZ',
+        w,
+      );
+      this.blendBoneWorldRel(
+        rig,
         bones.head,
         0.1 + breath * 0.018 + endNod,
         Math.sin(elapsedSeconds * 0.8) * 0.05,
@@ -1937,30 +2421,27 @@ export class SurvivorMesh {
         w,
       );
 
-      this.blendBoneFromRest(bones.rightShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(bones.leftShoulder, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(
-        bones.rightArm,
+      this.blendArmWorld(
+        rig,
+        false,
         0.84 + turnOsc * 0.045,
-        0,
         1.34 + turnCos * 0.03,
-        'ZXY',
+        1.48 - turnOsc * 0.01,
+        0.24,
         w,
       );
-      this.blendBoneFromRest(bones.rightForeArm, 0.64 - turnOsc * 0.05, 0, 0.24, 'ZXY', w);
-      this.blendBoneFromRest(bones.rightHand, 0, 0, 0, 'XYZ', w);
-      this.blendBoneFromRest(
-        bones.leftArm,
-        -0.76 - turnOsc * 0.045,
-        0,
+      this.blendArmWorld(
+        rig,
+        true,
+        0.76 - turnOsc * 0.045,
         1.34 - turnCos * 0.03,
-        'ZXY',
+        1.32 + turnOsc * 0.01,
+        0.34,
         w,
       );
-      this.blendBoneFromRest(bones.leftForeArm, -0.56 + turnOsc * 0.05, 0, 0.34, 'ZXY', w);
     }
 
-    this.syncGlbHandPropMount();
+    this.syncGlbHandPropMount(rig);
   }
 
   private buildArm(

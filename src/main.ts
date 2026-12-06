@@ -1319,10 +1319,13 @@ const applyCharacterModelMode = (
   player.setCharacterModelMode(mode);
   titleScreen.syncSettings(buildSettingsSnapshot());
   if (showToast) {
-    survivalModal.showToast(
-      mode === 'glb' ? '🧍 Character: Realistic 3D (.GLB)' : '🧑 Character: Classic Stylized',
-      { durationMs: 1600 },
-    );
+    const label =
+      mode === 'civilian'
+        ? '🧍 Character: Casual Civilian'
+        : mode === 'explorer'
+          ? '🧥 Character: Outdoor Explorer (.GLB)'
+          : '🧑 Character: Classic Stylized';
+    survivalModal.showToast(label, { durationMs: 1600 });
   }
 };
 
@@ -1577,7 +1580,11 @@ titleScreen = new TitleScreen(hudRoot, {
   },
   onToggleCharacterModel: () => {
     const nextModel: CharacterModelMode =
-      gameSettings.characterModel === 'glb' ? 'stylized' : 'glb';
+      gameSettings.characterModel === 'civilian'
+        ? 'explorer'
+        : gameSettings.characterModel === 'explorer'
+          ? 'stylized'
+          : 'civilian';
     applyCharacterModelMode(nextModel, appMode !== 'title');
   },
   onEnterPhotoMode: () => {

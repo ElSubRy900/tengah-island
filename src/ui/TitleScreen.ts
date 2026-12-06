@@ -349,19 +349,19 @@ export class TitleScreen {
 
     cameraModeGroup.append(cameraModeLabel, this.cameraModeBtn);
 
-    // Character Model Toggle (Realistic 3D .GLB / Classic Stylized)
+    // Character Style Toggle (Casual Civilian / Outdoor Explorer .GLB / Classic Stylized)
     const characterModelGroup = document.createElement('div');
     characterModelGroup.className = 'settings-group settings-row-between';
 
     const characterModelLabel = document.createElement('span');
     characterModelLabel.className = 'settings-label';
-    characterModelLabel.textContent = 'Character Model';
+    characterModelLabel.textContent = 'Character Style';
 
     this.characterModelBtn = document.createElement('button');
     this.characterModelBtn.id = 'settings-character-model-btn';
     this.characterModelBtn.type = 'button';
     this.characterModelBtn.className = 'settings-toggle-btn touch-control-interactive';
-    this.characterModelBtn.textContent = '🧍 Realistic 3D (.GLB)';
+    this.characterModelBtn.textContent = '🧍 Casual Civilian';
     this.characterModelBtn.setAttribute('aria-pressed', 'true');
 
     characterModelGroup.append(characterModelLabel, this.characterModelBtn);
@@ -677,8 +677,14 @@ export class TitleScreen {
     this.cameraModeBtn.classList.toggle('is-muted', !isFirstPerson);
     this.cameraModeBtn.setAttribute('aria-pressed', isFirstPerson ? 'true' : 'false');
 
-    const isGlb = snapshot.characterModel === 'glb';
-    this.characterModelBtn.textContent = isGlb ? '🧍 Realistic 3D (.GLB)' : '🧑 Classic Stylized';
+    const modelLabel =
+      snapshot.characterModel === 'civilian'
+        ? '🧍 Casual Civilian'
+        : snapshot.characterModel === 'explorer'
+          ? '🧥 Outdoor Explorer (.GLB)'
+          : '🧑 Classic Stylized';
+    const isGlb = snapshot.characterModel !== 'stylized';
+    this.characterModelBtn.textContent = modelLabel;
     this.characterModelBtn.classList.toggle('is-muted', !isGlb);
     this.characterModelBtn.setAttribute('aria-pressed', isGlb ? 'true' : 'false');
 
