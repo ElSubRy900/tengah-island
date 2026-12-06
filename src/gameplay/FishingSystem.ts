@@ -12,7 +12,8 @@ import {
 
 export type FishWaterKind = 'ocean' | 'stream';
 export type FishingSpotSource = 'pier' | 'bridge' | 'boat' | 'shore' | 'stream';
-export type FishingSimEvent = 'none' | 'nibble' | 'bite' | 'escaped';
+export type FishingAnimPhase = 'idle' | 'casting' | 'waiting' | 'biting' | 'reeling';
+export type FishingSimEvent = 'none' | 'nibble' | 'bite' | 'escaped' | 'caught';
 
 export interface FishingSpotCandidate {
   waterKind: FishWaterKind;
@@ -29,11 +30,10 @@ export interface FishCatchResult {
   source: FishingSpotSource;
 }
 
-type FishingPhase = 'idle' | 'casting' | 'waiting' | 'biting';
-
 const LINE_POINT_COUNT = 18;
-const CAST_DURATION_SEC = 0.36;
+const CAST_DURATION_SEC = 0.55;
 const BITE_WINDOW_SEC = 2.8;
+const REEL_DURATION_SEC = 0.85;
 const NIBBLE_DIP_DURATION_SEC = 0.44;
 const SPLASH_RING_DURATION_SEC = 0.72;
 
@@ -41,6 +41,8 @@ const PIER_CAST_DISTS: readonly number[] = [7.0, 6.2, 7.8, 5.2];
 const BRIDGE_CAST_DISTS: readonly number[] = [6.8, 5.8, 4.8, 7.6, 4.0];
 const STREAM_CAST_DISTS: readonly number[] = [6.2, 5.2, 4.4, 7.0, 3.6];
 const SHORE_CAST_DISTS: readonly number[] = [7.0, 7.8, 6.2, 5.4];
+const SEATED_CAST_DISTS: readonly number[] = [6.6, 5.6, 7.6, 4.6, 8.6, 3.6, 9.6];
+const SEATED_SCAN_ANGLES = 24;
 
 interface WaterProbeScratch {
   valid: boolean;
@@ -109,6 +111,9 @@ export class FishingSystem {
   private readonly fpTipAnchor = new THREE.Object3D();
 
   private readonly bobberGroup = new THREE.Group();
+  private readonly caughtFishGroup = new THREE.Group();
+  private readonly caughtFishTailPivot = new THREE.Group();
+  private caughtFishBodyMat: THREE.MeshStandardMaterial | null = null;
   private readonly rippleGroup = new THREE.Group();
   private readonly rippleMeshes: THREE.Mesh[] = [];
   private readonly rippleMaterials: THREE.MeshBasicMaterial[] = [];
@@ -139,8 +144,18 @@ export class FishingSystem {
     waterY: 0,
   };
 
+  private readonly pendingCatchScratch: FishCatchResult = {
+    speciesName: 'Coral Snapper',
+    waterKind: 'ocean',
+    source: 'shore',
+  };
+  private hasPendingCatch = false;
+
   private readonly tipWorldScratch = new THREE.Vector3();
   private readonly bobberWorldScratch = new THREE.Vector3();
+  private readonly castLaunchScratch = new THREE.Vector3();
+  private readonly catchStartScratch = new THREE.Vector3();
+  private readonly catchLandScratch = new THREE.Vector3();
   private readonly fpCamForward = new THREE.Vector3();
   private readonly fpCamRight = new THREE.Vector3();
   private readonly fpCamUp = new THREE.Vector3();
@@ -148,13 +163,14 @@ export class FishingSystem {
   private readonly fpLocalQuat = new THREE.Quaternion();
 
   private initialized = false;
-  private phase: FishingPhase = 'idle';
+  private phase: FishingAnimPhase = 'idle';
   private waterKind: FishWaterKind = 'ocean';
   private spotSource: FishingSpotSource = 'shore';
   private castYawValue = 0;
   private targetX = 0;
   private targetZ = 0;
   private streamBaseWaterY = 0;
+  private hasCastLaunchPoint = false;
 
   private phaseTimer = 0;
   private waitDuration = 4.0;
@@ -178,6 +194,9 @@ export class FishingSystem {
     this.bobberGroup.name = 'FishingFloatingBobber';
     this.bobberGroup.visible = false;
 
+    this.caughtFishGroup.name = 'FishingCaughtFish3D';
+    this.caughtFishGroup.visible = false;
+
     this.rippleGroup.name = 'FishingBobberRipples';
     this.rippleGroup.visible = false;
 
@@ -198,6 +217,32 @@ export class FishingSystem {
     return this.phase === 'biting';
   }
 
+  public get isReeling(): boolean {
+    return this.phase === 'reeling';
+  }
+
+  public get animPhase(): FishingAnimPhase {
+    return this.phase;
+  }
+
+  public get phaseProgress(): number {
+    if (this.phase === 'casting') {
+      return THREE.MathUtils.clamp(this.phaseTimer / CAST_DURATION_SEC, 0, 1);
+    }
+    if (this.phase === 'waiting') {
+      return this.waitDuration > 0
+        ? THREE.MathUtils.clamp(this.phaseTimer / this.waitDuration, 0, 1)
+        : 0;
+    }
+    if (this.phase === 'biting') {
+      return THREE.MathUtils.clamp(this.phaseTimer / BITE_WINDOW_SEC, 0, 1);
+    }
+    if (this.phase === 'reeling') {
+      return THREE.MathUtils.clamp(this.phaseTimer / REEL_DURATION_SEC, 0, 1);
+    }
+    return 0;
+  }
+
   public get castYaw(): number {
     return this.castYawValue;
   }
@@ -212,6 +257,9 @@ export class FishingSystem {
   public get bitePull(): number {
     if (this.phase === 'biting') {
       return 1;
+    }
+    if (this.phase === 'reeling') {
+      return 0.72 * (1 - this.phaseProgress * 0.55);
     }
     if (this.nibbleDipTimer > 0) {
       return Math.sin((this.nibbleDipTimer / NIBBLE_DIP_DURATION_SEC) * Math.PI) * 0.45;
@@ -233,6 +281,9 @@ export class FishingSystem {
     }
     if (this.bobberGroup.parent !== scene) {
       scene.add(this.bobberGroup);
+    }
+    if (this.caughtFishGroup.parent !== scene) {
+      scene.add(this.caughtFishGroup);
     }
     if (this.rippleGroup.parent !== scene) {
       scene.add(this.rippleGroup);
@@ -376,6 +427,92 @@ export class FishingSystem {
     return null;
   }
 
+  public evaluateSeatedSpot(
+    originPos: THREE.Vector3,
+    seatYaw: number,
+    camYaw: number,
+    elapsedSeconds: number,
+  ): FishingSpotCandidate | null {
+    const ox = originPos.x;
+    const oy = originPos.y;
+    const oz = originPos.z;
+    const camDirX = -Math.sin(camYaw);
+    const camDirZ = -Math.cos(camYaw);
+    const seatDirX = Math.sin(seatYaw);
+    const seatDirZ = Math.cos(seatYaw);
+    const onPierSeat = isOnPier(ox, oz) && oy >= PIER_BOUNDS.deckY - 0.65;
+
+    let bestScore = -Infinity;
+    let found = false;
+    let bestWaterKind: FishWaterKind = 'ocean';
+    let bestSource: FishingSpotSource = 'shore';
+    let bestCastYaw = camYaw;
+    let bestTargetX = 0;
+    let bestTargetZ = 0;
+    let bestTargetY = 0;
+
+    for (let a = 0; a < SEATED_SCAN_ANGLES; a += 1) {
+      const angle = (a / SEATED_SCAN_ANGLES) * Math.PI * 2;
+      const dx = Math.sin(angle);
+      const dz = Math.cos(angle);
+      const dotCam = dx * camDirX + dz * camDirZ;
+      const dotSeat = dx * seatDirX + dz * seatDirZ;
+
+      for (let i = 0; i < SEATED_CAST_DISTS.length; i += 1) {
+        const d = SEATED_CAST_DISTS[i];
+        const tx = ox + dx * d;
+        const tz = oz + dz * d;
+        const probe = this.sampleFishableWater(tx, tz, elapsedSeconds);
+        if (!probe.valid) {
+          continue;
+        }
+
+        const waterKind = probe.kind;
+        const waterY = probe.waterY;
+        if (!onPierSeat && oy > waterY + 3.8) {
+          continue;
+        }
+
+        if (!onPierSeat) {
+          const maxRidge = Math.max(oy + 0.65, waterY + 1.25);
+          const h1 = getTerrainHeight(ox + dx * d * 0.35, oz + dz * d * 0.35);
+          const h2 = getTerrainHeight(ox + dx * d * 0.68, oz + dz * d * 0.68);
+          if (h1 > maxRidge || h2 > maxRidge) {
+            continue;
+          }
+        }
+
+        const score =
+          dotCam * 1.8 +
+          dotSeat * 0.28 -
+          Math.abs(d - 6.6) * 0.14 +
+          (waterKind === 'stream' ? 0.12 : 0);
+        if (!found || score > bestScore) {
+          found = true;
+          bestScore = score;
+          bestWaterKind = waterKind;
+          bestSource = onPierSeat ? 'pier' : waterKind === 'stream' ? 'stream' : 'shore';
+          bestCastYaw = angle;
+          bestTargetX = tx;
+          bestTargetZ = tz;
+          bestTargetY = waterY;
+        }
+      }
+    }
+
+    if (!found) {
+      return null;
+    }
+
+    this.spotScratch.waterKind = bestWaterKind;
+    this.spotScratch.source = bestSource;
+    this.spotScratch.castYaw = bestCastYaw;
+    this.spotScratch.targetX = bestTargetX;
+    this.spotScratch.targetZ = bestTargetZ;
+    this.spotScratch.targetY = bestTargetY;
+    return this.spotScratch;
+  }
+
   public startCast(spot: FishingSpotCandidate): void {
     this.phase = 'casting';
     this.waterKind = spot.waterKind;
@@ -384,6 +521,9 @@ export class FishingSystem {
     this.targetX = spot.targetX;
     this.targetZ = spot.targetZ;
     this.streamBaseWaterY = spot.targetY;
+    this.hasCastLaunchPoint = false;
+    this.hasPendingCatch = false;
+    this.caughtFishGroup.visible = false;
 
     this.phaseTimer = 0;
     this.waitDuration = 3.0 + Math.random() * 2.5;
@@ -459,32 +599,60 @@ export class FishingSystem {
         this.cancel();
         return 'escaped';
       }
+      return 'none';
+    }
+
+    if (this.phase === 'reeling') {
+      if (this.phaseTimer >= REEL_DURATION_SEC) {
+        this.cancel();
+        this.populatePendingCatch();
+        this.hasPendingCatch = true;
+        return 'caught';
+      }
     }
 
     return 'none';
   }
 
-  public reelInCatch(): FishCatchResult | null {
+  public beginReelIn(): boolean {
     if (this.phase !== 'biting') {
+      return false;
+    }
+
+    this.phase = 'reeling';
+    this.phaseTimer = 0;
+    this.nibbleDipTimer = 0;
+    this.splashTimer = SPLASH_RING_DURATION_SEC;
+    this.catchStartScratch.copy(this.bobberWorldScratch);
+
+    if (this.caughtFishBodyMat) {
+      if (this.waterKind === 'stream') {
+        this.caughtFishBodyMat.color.setHex(0x6c967d);
+      } else if (this.oceanSpeciesIndex % 2 === 0) {
+        this.caughtFishBodyMat.color.setHex(0xd9614a);
+      } else {
+        this.caughtFishBodyMat.color.setHex(0xa2c0d1);
+      }
+    }
+    this.caughtFishGroup.scale.setScalar(1);
+    return true;
+  }
+
+  public consumeCompletedCatch(): FishCatchResult | null {
+    if (!this.hasPendingCatch) {
       return null;
     }
+    this.hasPendingCatch = false;
+    return this.pendingCatchScratch;
+  }
 
-    let speciesName: string;
-    if (this.waterKind === 'stream') {
-      speciesName = 'Stream Tilapia';
-    } else {
-      speciesName = this.oceanSpeciesIndex % 2 === 0 ? 'Coral Snapper' : 'Silver Trevally';
-      this.oceanSpeciesIndex += 1;
+  public forceCompleteReelIfReeling(): FishCatchResult | null {
+    if (this.phase !== 'reeling') {
+      return null;
     }
-
-    const result: FishCatchResult = {
-      speciesName,
-      waterKind: this.waterKind,
-      source: this.spotSource,
-    };
-
     this.cancel();
-    return result;
+    this.populatePendingCatch();
+    return this.pendingCatchScratch;
   }
 
   public cancel(): void {
@@ -492,11 +660,27 @@ export class FishingSystem {
     this.phaseTimer = 0;
     this.nibbleDipTimer = 0;
     this.splashTimer = 0;
+    this.hasCastLaunchPoint = false;
+    this.hasPendingCatch = false;
     this.handRodGroup.visible = false;
     this.fpRodGroup.visible = false;
     this.bobberGroup.visible = false;
+    this.caughtFishGroup.visible = false;
     this.rippleGroup.visible = false;
     this.lineObject.visible = false;
+  }
+
+  private populatePendingCatch(): void {
+    let speciesName: string;
+    if (this.waterKind === 'stream') {
+      speciesName = 'Stream Tilapia';
+    } else {
+      speciesName = this.oceanSpeciesIndex % 2 === 0 ? 'Coral Snapper' : 'Silver Trevally';
+      this.oceanSpeciesIndex += 1;
+    }
+    this.pendingCatchScratch.speciesName = speciesName;
+    this.pendingCatchScratch.waterKind = this.waterKind;
+    this.pendingCatchScratch.source = this.spotSource;
   }
 
   public updateVisuals(
@@ -505,12 +689,15 @@ export class FishingSystem {
     camera: THREE.PerspectiveCamera | null,
     isFirstPersonView: boolean,
     relativeYaw: number,
+    playerPos: THREE.Vector3,
+    isSeated: boolean,
   ): void {
     if (this.phase === 'idle') {
       if (
         this.handRodGroup.visible ||
         this.fpRodGroup.visible ||
         this.bobberGroup.visible ||
+        this.caughtFishGroup.visible ||
         this.rippleGroup.visible ||
         this.lineObject.visible
       ) {
@@ -521,6 +708,7 @@ export class FishingSystem {
 
     const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
     const castProg = this.castPhase;
+    const reelProg = this.phase === 'reeling' ? this.phaseProgress : 0;
     const nibbleStrength =
       this.nibbleDipTimer > 0
         ? Math.sin((this.nibbleDipTimer / NIBBLE_DIP_DURATION_SEC) * Math.PI)
@@ -528,15 +716,25 @@ export class FishingSystem {
 
     let flexAngle = 0.06;
     if (this.phase === 'casting') {
-      if (castProg < 0.35) {
-        flexAngle = -0.34 * Math.sin((castProg / 0.35) * Math.PI);
+      if (castProg < 0.42) {
+        const windT = castProg / 0.42;
+        flexAngle = -0.28 * Math.sin(windT * Math.PI * 0.5);
       } else {
-        flexAngle = 0.32 * Math.sin(((castProg - 0.35) / 0.65) * Math.PI);
+        const whipT = (castProg - 0.42) / 0.58;
+        flexAngle =
+          -0.28 * (1 - whipT) + Math.sin(whipT * Math.PI) * 0.36 + 0.06 * whipT;
       }
     } else if (this.phase === 'biting') {
-      flexAngle = 0.36 + Math.sin(elapsedSeconds * 24.0) * 0.14;
+      flexAngle = 0.4 + Math.sin(elapsedSeconds * 26.0) * 0.15;
+    } else if (this.phase === 'reeling') {
+      flexAngle =
+        0.38 * (1 - reelProg * 0.58) + 0.08 + Math.sin(elapsedSeconds * 15.0) * 0.045;
     } else {
-      flexAngle = 0.06 + nibbleStrength * 0.24 + Math.sin(elapsedSeconds * 2.1) * 0.015;
+      flexAngle =
+        0.06 +
+        nibbleStrength * 0.28 +
+        Math.sin(elapsedSeconds * 2.5) * 0.026 +
+        Math.cos(elapsedSeconds * 1.4) * 0.014;
     }
 
     this.handTipFlexPivot.rotation.x = flexAngle;
@@ -555,7 +753,7 @@ export class FishingSystem {
       const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * depth;
       const halfW = halfH * camera.aspect;
       const baseX = THREE.MathUtils.clamp(halfW * 0.5, 0.072, 0.235);
-      const baseY = -THREE.MathUtils.clamp(halfH * 0.62, 0.11, 0.19);
+      const baseY = -THREE.MathUtils.clamp(halfH * 0.62, 0.11, 0.19) - (isSeated ? 0.01 : 0);
 
       const idleSwayX = Math.sin(elapsedSeconds * 1.45) * 0.003;
       const idleSwayY = Math.sin(elapsedSeconds * 2.1) * 0.0035;
@@ -563,28 +761,43 @@ export class FishingSystem {
         this.phase === 'biting' ? Math.sin(elapsedSeconds * 23.0) * 0.009 : 0;
       const biteShakeY =
         this.phase === 'biting' ? Math.cos(elapsedSeconds * 27.0) * 0.007 : 0;
+      const reelSwayX =
+        this.phase === 'reeling' ? Math.sin(reelProg * Math.PI * 10.0) * 0.008 : 0;
+      const reelSwayY =
+        this.phase === 'reeling' ? Math.cos(reelProg * Math.PI * 10.0) * 0.006 : 0;
 
-      const castPitchOffset =
-        this.phase === 'casting'
-          ? castProg < 0.35
-            ? -0.26 * Math.sin((castProg / 0.35) * Math.PI)
-            : 0.22 * Math.sin(((castProg - 0.35) / 0.65) * Math.PI)
-          : 0;
+      let castPitchOffset = 0;
+      let castRollOffset = 0;
+      if (this.phase === 'casting') {
+        if (castProg < 0.42) {
+          const windT = castProg / 0.42;
+          const easeWind = Math.sin(windT * Math.PI * 0.5);
+          castPitchOffset = -0.34 * easeWind;
+          castRollOffset = -0.14 * easeWind;
+        } else {
+          const whipT = (castProg - 0.42) / 0.58;
+          castPitchOffset = -0.34 * (1 - whipT) + Math.sin(whipT * Math.PI) * 0.28;
+          castRollOffset = -0.14 * (1 - whipT);
+        }
+      }
+
+      const reelPitchOffset =
+        this.phase === 'reeling' ? -0.25 * Math.sin(reelProg * Math.PI * 0.85) : 0;
       const bitePitchOffset =
         this.phase === 'biting'
-          ? 0.08 + Math.sin(elapsedSeconds * 22.0) * 0.04
+          ? 0.09 + Math.sin(elapsedSeconds * 22.0) * 0.045
           : nibbleStrength * 0.04;
 
       this.fpRodGroup.position
         .copy(camera.position)
-        .addScaledVector(this.fpCamRight, baseX + idleSwayX + biteShakeX)
-        .addScaledVector(this.fpCamUp, baseY + idleSwayY + biteShakeY)
+        .addScaledVector(this.fpCamRight, baseX + idleSwayX + biteShakeX + reelSwayX)
+        .addScaledVector(this.fpCamUp, baseY + idleSwayY + biteShakeY + reelSwayY)
         .addScaledVector(this.fpCamForward, depth);
 
       this.fpLocalEuler.set(
-        0.12 + castPitchOffset + bitePitchOffset,
+        0.12 + castPitchOffset + bitePitchOffset + reelPitchOffset,
         Math.PI + 0.11 + THREE.MathUtils.clamp(relativeYaw * 0.22, -0.22, 0.22),
-        -0.08,
+        -0.08 + castRollOffset,
         'YXZ',
       );
       this.fpLocalQuat.setFromEuler(this.fpLocalEuler);
@@ -602,24 +815,76 @@ export class FishingSystem {
         ? getOceanWaveHeight(this.targetX, this.targetZ, elapsedSeconds)
         : this.streamBaseWaterY + Math.sin(elapsedSeconds * 3.4) * 0.012;
 
+    let rippleAnchorX = this.targetX;
+    let rippleAnchorZ = this.targetZ;
+
     if (this.phase === 'casting') {
-      if (castProg < 0.25) {
-        this.bobberWorldScratch.set(
+      this.caughtFishGroup.visible = false;
+      if (castProg < 0.42) {
+        this.castLaunchScratch.set(
           this.tipWorldScratch.x,
-          this.tipWorldScratch.y - 0.2,
+          this.tipWorldScratch.y - 0.22,
           this.tipWorldScratch.z,
         );
+        this.hasCastLaunchPoint = true;
+        this.bobberWorldScratch.copy(this.castLaunchScratch);
       } else {
-        const flightT = THREE.MathUtils.clamp((castProg - 0.25) / 0.75, 0, 1);
-        const bx = THREE.MathUtils.lerp(this.tipWorldScratch.x, this.targetX, flightT);
-        const bz = THREE.MathUtils.lerp(this.tipWorldScratch.z, this.targetZ, flightT);
+        if (!this.hasCastLaunchPoint) {
+          this.castLaunchScratch.set(
+            this.tipWorldScratch.x,
+            this.tipWorldScratch.y - 0.22,
+            this.tipWorldScratch.z,
+          );
+          this.hasCastLaunchPoint = true;
+        }
+        const flightT = THREE.MathUtils.clamp((castProg - 0.42) / 0.58, 0, 1);
+        const bx = THREE.MathUtils.lerp(this.castLaunchScratch.x, this.targetX, flightT);
+        const bz = THREE.MathUtils.lerp(this.castLaunchScratch.z, this.targetZ, flightT);
         const by =
-          THREE.MathUtils.lerp(this.tipWorldScratch.y - 0.2, liveWaterY, flightT) +
-          Math.sin(flightT * Math.PI) * 1.15;
+          THREE.MathUtils.lerp(this.castLaunchScratch.y, liveWaterY, flightT) +
+          Math.sin(flightT * Math.PI) * 1.24;
         this.bobberWorldScratch.set(bx, by, bz);
       }
       this.bobberGroup.rotation.set(0, 0, 0);
+    } else if (this.phase === 'reeling') {
+      const arcT = THREE.MathUtils.smoothstep(reelProg, 0.04, 0.96);
+      this.catchLandScratch.set(
+        playerPos.x + Math.sin(this.castYawValue) * 0.48,
+        playerPos.y + (isSeated ? 1.12 : 1.38),
+        playerPos.z + Math.cos(this.castYawValue) * 0.48,
+      );
+
+      const fx = THREE.MathUtils.lerp(this.catchStartScratch.x, this.catchLandScratch.x, arcT);
+      const fz = THREE.MathUtils.lerp(this.catchStartScratch.z, this.catchLandScratch.z, arcT);
+      const fy =
+        THREE.MathUtils.lerp(this.catchStartScratch.y, this.catchLandScratch.y, arcT) +
+        Math.sin(arcT * Math.PI) * 1.16;
+
+      this.caughtFishGroup.position.set(fx, fy, fz);
+      this.caughtFishGroup.rotation.set(
+        -0.38 + Math.cos(arcT * Math.PI) * 0.42,
+        this.castYawValue + Math.PI,
+        Math.sin(elapsedSeconds * 24.0) * 0.16,
+        'YXZ',
+      );
+      this.caughtFishTailPivot.rotation.y = Math.sin(elapsedSeconds * 32.0) * 0.44;
+
+      const stowScale =
+        reelProg > 0.88 ? THREE.MathUtils.clamp((1 - reelProg) / 0.12, 0.02, 1) : 1;
+      this.caughtFishGroup.scale.setScalar(stowScale);
+      this.caughtFishGroup.visible = true;
+
+      this.bobberWorldScratch.lerpVectors(
+        this.caughtFishGroup.position,
+        this.tipWorldScratch,
+        0.22,
+      );
+      this.bobberGroup.rotation.set(0.28, 0, Math.sin(elapsedSeconds * 18.0) * 0.25);
+
+      rippleAnchorX = this.catchStartScratch.x;
+      rippleAnchorZ = this.catchStartScratch.z;
     } else {
+      this.caughtFishGroup.visible = false;
       const dipOffset =
         this.phase === 'biting'
           ? 0.145 + Math.sin(elapsedSeconds * 22.0) * 0.045
@@ -633,15 +898,23 @@ export class FishingSystem {
         0,
         Math.cos(elapsedSeconds * 1.9) * 0.07,
       );
+      rippleAnchorX = this.bobberWorldScratch.x;
+      rippleAnchorZ = this.bobberWorldScratch.z;
     }
 
     this.bobberGroup.position.copy(this.bobberWorldScratch);
     this.bobberGroup.visible = true;
 
-    // Update curved THREE.Line connecting active rod tip anchor to top of bobber
-    const bobberTopY = this.bobberWorldScratch.y + 0.125;
+    // Update curved THREE.Line connecting active rod tip anchor to bobber/fish
+    const bobberTopY = this.bobberWorldScratch.y + (this.phase === 'reeling' ? 0.05 : 0.125);
     const sagAmount =
-      this.phase === 'biting' ? 0.05 : this.phase === 'casting' ? 0.12 : 0.28;
+      this.phase === 'reeling'
+        ? 0.03
+        : this.phase === 'biting'
+          ? 0.05
+          : this.phase === 'casting'
+            ? 0.12
+            : 0.28;
     for (let i = 0; i < LINE_POINT_COUNT; i += 1) {
       const t = i / (LINE_POINT_COUNT - 1);
       const px = THREE.MathUtils.lerp(this.tipWorldScratch.x, this.bobberWorldScratch.x, t);
@@ -658,17 +931,15 @@ export class FishingSystem {
     this.lineObject.visible = true;
 
     // Expanding zero-light-cost water ripple rings around the bobber
-    const showRipples = this.phase !== 'casting' || castProg >= 0.92;
+    const showRipples =
+      (this.phase !== 'casting' || castProg >= 0.94) &&
+      (this.phase !== 'reeling' || reelProg < 0.42);
     this.rippleGroup.visible = showRipples;
     if (showRipples) {
-      this.rippleGroup.position.set(
-        this.bobberWorldScratch.x,
-        liveWaterY + 0.045,
-        this.bobberWorldScratch.z,
-      );
-      const rate = this.phase === 'biting' ? 1.55 : 0.62;
+      this.rippleGroup.position.set(rippleAnchorX, liveWaterY + 0.045, rippleAnchorZ);
+      const rate = this.phase === 'biting' || this.phase === 'reeling' ? 1.55 : 0.62;
       this.ripplePhase = (this.ripplePhase + dt * rate) % 1;
-      const baseOpacity = this.phase === 'biting' ? 0.62 : 0.38;
+      const baseOpacity = this.phase === 'biting' || this.phase === 'reeling' ? 0.62 : 0.38;
       for (let i = 0; i < 2; i += 1) {
         const p = (this.ripplePhase + i * 0.5) % 1;
         const scale = 0.24 + p * (this.phase === 'biting' ? 1.15 : 0.72);
@@ -693,8 +964,10 @@ export class FishingSystem {
     this.handRodGroup.removeFromParent();
     this.fpRodGroup.removeFromParent();
     this.bobberGroup.removeFromParent();
+    this.caughtFishGroup.removeFromParent();
     this.rippleGroup.removeFromParent();
     this.lineObject.removeFromParent();
+    this.caughtFishBodyMat = null;
 
     this.lineGeometry.dispose();
     this.lineMaterial.dispose();
@@ -974,6 +1247,69 @@ export class FishingSystem {
     sinkerMesh.position.y = -0.075;
 
     this.bobberGroup.add(upperHemi, lowerHemi, stemMesh, sinkerMesh);
+
+    // 3D Caught Fish Mesh (visible leaping out of water during reel-in)
+    const fishBodyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd9614a,
+        roughness: 0.34,
+        metalness: 0.18,
+      }),
+    );
+    this.caughtFishBodyMat = fishBodyMat;
+    const fishBellyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf1ece2,
+        roughness: 0.44,
+        metalness: 0.08,
+      }),
+    );
+    const fishFinMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd99e5b,
+        roughness: 0.48,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const fishEyeMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x161a1d,
+        roughness: 0.2,
+      }),
+    );
+
+    const bodyGeo = this.trackGeo(new THREE.SphereGeometry(0.115, 14, 10));
+    bodyGeo.scale(0.58, 0.92, 1.85);
+    const bodyMesh = new THREE.Mesh(bodyGeo, fishBodyMat);
+    bodyMesh.castShadow = true;
+
+    const bellyGeo = this.trackGeo(new THREE.SphereGeometry(0.088, 10, 8));
+    bellyGeo.scale(0.52, 0.65, 1.5);
+    const bellyMesh = new THREE.Mesh(bellyGeo, fishBellyMat);
+    bellyMesh.position.set(0, -0.028, 0.02);
+
+    const dorsalGeo = this.trackGeo(new THREE.ConeGeometry(0.068, 0.13, 4));
+    dorsalGeo.scale(0.22, 1.0, 1.6);
+    const dorsalMesh = new THREE.Mesh(dorsalGeo, fishFinMat);
+    dorsalMesh.position.set(0, 0.115, -0.01);
+    dorsalMesh.rotation.x = -0.35;
+
+    const eyeGeo = this.trackGeo(new THREE.SphereGeometry(0.018, 8, 6));
+    const eyeLeft = new THREE.Mesh(eyeGeo, fishEyeMat);
+    eyeLeft.position.set(0.048, 0.028, 0.125);
+    const eyeRight = new THREE.Mesh(eyeGeo, fishEyeMat);
+    eyeRight.position.set(-0.048, 0.028, 0.125);
+
+    this.caughtFishTailPivot.position.set(0, 0, -0.185);
+    const tailGeo = this.trackGeo(new THREE.ConeGeometry(0.085, 0.16, 4));
+    tailGeo.rotateX(Math.PI / 2);
+    tailGeo.scale(0.22, 1.0, 1.0);
+    const tailMesh = new THREE.Mesh(tailGeo, fishFinMat);
+    tailMesh.position.set(0, 0, -0.075);
+    tailMesh.castShadow = true;
+    this.caughtFishTailPivot.add(tailMesh);
+
+    this.caughtFishGroup.add(bodyMesh, bellyMesh, dorsalMesh, eyeLeft, eyeRight, this.caughtFishTailPivot);
 
     // Expanding Water-Ripple Rings (polygonOffset: true, depthWrite: false, zero new lights)
     const rippleTex = this.trackTex(createFishingRippleTexture());

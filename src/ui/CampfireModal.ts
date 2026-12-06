@@ -113,7 +113,7 @@ export class CampfireModal {
     this.cookDescEl = document.createElement('span');
     this.cookDescEl.className = 'campfire-btn-desc';
     this.cookDescEl.textContent =
-      'Uses 1 Ration or Water (+65% Energy, +50% Hydration, Full Stamina)';
+      'Heat over flames (5s) — Uses 1 Ration/Water (+65% Energy, +50% Hydration, Full Stamina)';
 
     cookTextWrap.append(this.cookTitleEl, this.cookDescEl);
     this.cookBtn.append(cookTextWrap);
@@ -134,7 +134,7 @@ export class CampfireModal {
     this.grillFishDescEl = document.createElement('span');
     this.grillFishDescEl.className = 'campfire-btn-desc';
     this.grillFishDescEl.textContent =
-      '1 Raw Fish -> 1 🍖 Grilled Island Fish (+80% Energy, +25% Hydration, Full Stamina)';
+      'Roast 1 Raw Fish over flames (5s) -> 1 🍖 Grilled Island Fish (+80% Energy, +25% Hydration)';
 
     grillTextWrap.append(this.grillFishTitleEl, this.grillFishDescEl);
     this.grillFishBtn.append(grillTextWrap);
@@ -396,15 +396,15 @@ export class CampfireModal {
       if (rations > 0) {
         this.cookTitleEl.textContent = `🍲 Warm & Cook Ration (${rations} in pack)`;
         this.cookDescEl.textContent =
-          'Consumes 1 Canned Ration -> +65% Energy, +50% Hydration, Full Stamina';
+          'Heat over flames (5s) — Consumes 1 Ration (+65% Energy, +50% Hydration, Full Stamina)';
       } else if (water > 0) {
         this.cookTitleEl.textContent = `🍲 Warm & Cook Ration (${water} Water)`;
         this.cookDescEl.textContent =
-          'Boils 1 Mineral Water -> +65% Energy, +50% Hydration, Full Stamina';
+          'Boil over flames (5s) — Uses 1 Water (+65% Energy, +50% Hydration, Full Stamina)';
       } else {
         this.cookTitleEl.textContent = '🍲 Warm by the Fire';
         this.cookDescEl.textContent =
-          'No rations/water in pack — warm up for +35% Energy, +20% Hydration, Full Stamina';
+          'Sit & warm by the flames (5s) — +35% Energy, +20% Hydration, Full Stamina';
       }
       this.cookBtn.disabled =
         state.energy >= 99.5 &&
@@ -418,7 +418,7 @@ export class CampfireModal {
           ? `🍳 Grill Fresh Fish (${rawFish} Raw Fish)`
           : '🍳 Grill Fresh Fish (0 Raw Fish)';
       this.grillFishDescEl.textContent =
-        '1 Raw Fish -> 1 🍖 Grilled Island Fish (+80% Energy, +25% Hydration, Full Stamina)';
+        'Roast 1 Raw Fish over flames (5s) -> 1 🍖 Grilled Island Fish (+80% Energy, +25% Hydration)';
       this.grillFishBtn.disabled = rawFish <= 0 || this.isSleepingState;
     }
 

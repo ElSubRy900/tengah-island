@@ -50,6 +50,11 @@ export interface CampfireInteractCandidate {
   distSq: number;
 }
 
+export type CampfireCookKind = 'fish' | 'ration' | 'water' | 'warm';
+export type CampfireCookingStatus = 'none' | 'sizzle' | 'done';
+
+export const CAMPFIRE_COOK_DURATION_SEC = 5.0;
+
 export type CraftPlacementKind = 'campfire' | 'torch';
 
 export interface MapResourceDot {
@@ -260,6 +265,27 @@ function createEmberTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createSteamTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const c = size * 0.5;
+    const grad = ctx.createRadialGradient(c, c, 0, c, c, c);
+    grad.addColorStop(0.0, 'rgba(246, 249, 252, 0.86)');
+    grad.addColorStop(0.42, 'rgba(232, 238, 245, 0.48)');
+    grad.addColorStop(1.0, 'rgba(220, 228, 236, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function isInsideIndoorRoom(x: number, z: number): boolean {
   // 1. Closed shophouses (index 4.. of TOWN_EXCLUSION_BOXES)
   for (let i = 4; i < TOWN_EXCLUSION_BOXES.length; i += 1) {
@@ -346,6 +372,42 @@ export class CampfireSystem {
   private rusticLogMat: THREE.MeshStandardMaterial | null = null;
   private torchStandMat: THREE.MeshStandardMaterial | null = null;
 
+  // Live 5s seated campfire roasting visual rig
+  private readonly cookRootGroup = new THREE.Group();
+  private readonly cookFoodSpinPivot = new THREE.Group();
+  private readonly cookFishGroup = new THREE.Group();
+  private readonly cookTinGroup = new THREE.Group();
+  private readonly cookFoodAnchor = new THREE.Object3D();
+  private readonly cookSteamGroup = new THREE.Group();
+  private readonly cookSteamSprites: THREE.Sprite[] = [];
+  private readonly cookSteamMats: THREE.SpriteMaterial[] = [];
+  private cookFishMat: THREE.MeshStandardMaterial | null = null;
+  private cookFishBellyMat: THREE.MeshStandardMaterial | null = null;
+  private cookTinMat: THREE.MeshStandardMaterial | null = null;
+
+  private readonly cookHandPosScratch = new THREE.Vector3();
+  private readonly cookFirePosScratch = new THREE.Vector3();
+  private readonly cookFoodWorldScratch = new THREE.Vector3();
+  private readonly cookCamForward = new THREE.Vector3();
+  private readonly cookCamRight = new THREE.Vector3();
+  private readonly cookCamUp = new THREE.Vector3();
+
+  private readonly cookFishRawColor = new THREE.Color(0x7ca9c6);
+  private readonly cookFishMidColor = new THREE.Color(0xc98a4a);
+  private readonly cookFishSearedColor = new THREE.Color(0xa8521b);
+  private readonly cookBellyRawColor = new THREE.Color(0xeef1f5);
+  private readonly cookBellySearedColor = new THREE.Color(0xc7894c);
+  private readonly cookTinRawColor = new THREE.Color(0x8c978d);
+  private readonly cookTinWarmColor = new THREE.Color(0xa68964);
+
+  private cookActive = false;
+  private cookKind: CampfireCookKind = 'fish';
+  private cookSlotIndex = -1;
+  private cookTimer = 0;
+  private cookLabelText = '🍳 Grilling Fresh Fish...';
+  private nextSizzleTickTime = 0.9;
+  private cookSteamPhase = 0;
+
   private readonly interactCandidateScratch: CampfireInteractCandidate = {
     id: '',
     action: 'gather_material',
@@ -378,6 +440,10 @@ export class CampfireSystem {
 
   constructor() {
     this.root.name = 'TengahCampfireSystem';
+    this.cookRootGroup.name = 'CampfireCookingSkewer';
+    this.cookRootGroup.visible = false;
+    this.cookSteamGroup.name = 'CampfireCookingSteam';
+    this.cookSteamGroup.visible = false;
   }
 
   public init(
@@ -396,12 +462,19 @@ export class CampfireSystem {
       this.buildMaterialPickups();
       this.buildCampfireSlots(textures);
       this.buildTorchSlots(textures);
+      this.buildCookingMeshes();
       this.buildShipwreckFirepitCollider(collisionWorld);
       this.buildWatchtowerCot(collisionWorld, textures);
     }
 
     if (this.root.parent !== scene) {
       scene.add(this.root);
+    }
+    if (this.cookRootGroup.parent !== this.root) {
+      this.root.add(this.cookRootGroup);
+    }
+    if (this.cookSteamGroup.parent !== this.root) {
+      this.root.add(this.cookSteamGroup);
     }
 
     this.syncFromState(gatheredIds, placedCampfires, shipwreckPitLit, placedTorches);
@@ -1020,6 +1093,209 @@ export class CampfireSystem {
     return out;
   }
 
+  public get isCooking(): boolean {
+    return this.cookActive;
+  }
+
+  public get cookingProgress(): number {
+    if (!this.cookActive) {
+      return 0;
+    }
+    return THREE.MathUtils.clamp(this.cookTimer / CAMPFIRE_COOK_DURATION_SEC, 0, 1);
+  }
+
+  public get cookingKind(): CampfireCookKind {
+    return this.cookKind;
+  }
+
+  public get cookingSlotIndex(): number {
+    return this.cookSlotIndex;
+  }
+
+  public get cookingLabel(): string {
+    return this.cookLabelText;
+  }
+
+  public startCooking(slotIndex: number, kind: CampfireCookKind, label: string): boolean {
+    if (slotIndex < 0 || slotIndex >= this.campfireSlots.length) {
+      return false;
+    }
+    const slot = this.campfireSlots[slotIndex];
+    if (!slot.visible || !slot.active) {
+      return false;
+    }
+
+    this.cookActive = true;
+    this.cookKind = kind;
+    this.cookSlotIndex = slotIndex;
+    this.cookTimer = 0;
+    this.cookLabelText = label;
+    this.nextSizzleTickTime = 0.9;
+    this.cookSteamPhase = 0;
+
+    this.cookFishGroup.visible = kind === 'fish';
+    this.cookTinGroup.visible = kind !== 'fish';
+    if (this.cookFishMat) {
+      this.cookFishMat.color.copy(this.cookFishRawColor);
+      this.cookFishMat.roughness = 0.32;
+      this.cookFishMat.metalness = 0.22;
+    }
+    if (this.cookFishBellyMat) {
+      this.cookFishBellyMat.color.copy(this.cookBellyRawColor);
+    }
+    if (this.cookTinMat) {
+      this.cookTinMat.color.copy(this.cookTinRawColor);
+    }
+    return true;
+  }
+
+  public cancelCooking(): void {
+    this.cookActive = false;
+    this.cookSlotIndex = -1;
+    this.cookTimer = 0;
+    this.cookRootGroup.visible = false;
+    this.cookSteamGroup.visible = false;
+  }
+
+  public stepCooking(deltaSeconds: number): CampfireCookingStatus {
+    if (!this.cookActive) {
+      return 'none';
+    }
+    if (this.cookSlotIndex < 0 || this.cookSlotIndex >= this.campfireSlots.length) {
+      this.cancelCooking();
+      return 'none';
+    }
+    const slot = this.campfireSlots[this.cookSlotIndex];
+    if (!slot.visible || !slot.active) {
+      this.cancelCooking();
+      return 'none';
+    }
+
+    const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
+    this.cookTimer += dt;
+    if (this.cookTimer >= CAMPFIRE_COOK_DURATION_SEC) {
+      this.cancelCooking();
+      return 'done';
+    }
+
+    if (this.cookTimer >= this.nextSizzleTickTime) {
+      this.nextSizzleTickTime += 1.15;
+      return 'sizzle';
+    }
+    return 'none';
+  }
+
+  public updateCookingVisuals(
+    deltaSeconds: number,
+    elapsedSeconds: number,
+    handMount: THREE.Group,
+    camera: THREE.PerspectiveCamera | null,
+    isFirstPersonView: boolean,
+  ): void {
+    if (
+      !this.cookActive ||
+      this.cookSlotIndex < 0 ||
+      this.cookSlotIndex >= this.campfireSlots.length
+    ) {
+      this.cookRootGroup.visible = false;
+      this.cookSteamGroup.visible = false;
+      return;
+    }
+
+    const slot = this.campfireSlots[this.cookSlotIndex];
+    if (!slot.visible || !slot.active) {
+      this.cookRootGroup.visible = false;
+      this.cookSteamGroup.visible = false;
+      return;
+    }
+
+    const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
+    const prog = this.cookingProgress;
+
+    this.cookFirePosScratch.set(
+      slot.x,
+      slot.y + 0.42 + Math.sin(elapsedSeconds * 4.4) * 0.022,
+      slot.z,
+    );
+
+    if (isFirstPersonView && camera !== null) {
+      this.cookCamForward.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+      this.cookCamRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
+      this.cookCamUp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+      this.cookRootGroup.position
+        .copy(camera.position)
+        .addScaledVector(this.cookCamRight, 0.15)
+        .addScaledVector(this.cookCamUp, -0.22)
+        .addScaledVector(this.cookCamForward, 0.24);
+    } else {
+      handMount.updateWorldMatrix(true, true);
+      handMount.getWorldPosition(this.cookHandPosScratch);
+      this.cookRootGroup.position.copy(this.cookHandPosScratch);
+    }
+
+    this.cookRootGroup.lookAt(this.cookFirePosScratch);
+    const distToFire = this.cookRootGroup.position.distanceTo(this.cookFirePosScratch);
+    const foodZ = THREE.MathUtils.clamp(distToFire - 0.12, 0.48, 0.8);
+    this.cookFoodSpinPivot.position.set(0, 0, foodZ);
+    this.cookFoodSpinPivot.rotation.z =
+      this.cookKind === 'fish'
+        ? elapsedSeconds * 1.45
+        : Math.sin(elapsedSeconds * 1.65) * 0.16;
+
+    if (this.cookKind === 'fish') {
+      if (this.cookFishMat) {
+        if (prog < 0.5) {
+          this.cookFishMat.color.lerpColors(
+            this.cookFishRawColor,
+            this.cookFishMidColor,
+            prog * 2.0,
+          );
+        } else {
+          this.cookFishMat.color.lerpColors(
+            this.cookFishMidColor,
+            this.cookFishSearedColor,
+            (prog - 0.5) * 2.0,
+          );
+        }
+        this.cookFishMat.roughness = THREE.MathUtils.lerp(0.32, 0.58, prog);
+        this.cookFishMat.metalness = THREE.MathUtils.lerp(0.22, 0.04, prog);
+      }
+      if (this.cookFishBellyMat) {
+        this.cookFishBellyMat.color.lerpColors(
+          this.cookBellyRawColor,
+          this.cookBellySearedColor,
+          prog,
+        );
+      }
+    } else if (this.cookTinMat) {
+      this.cookTinMat.color.lerpColors(this.cookTinRawColor, this.cookTinWarmColor, prog);
+    }
+
+    this.cookRootGroup.visible = true;
+    this.cookRootGroup.updateMatrixWorld(true);
+    this.cookFoodAnchor.getWorldPosition(this.cookFoodWorldScratch);
+
+    this.cookSteamPhase = (this.cookSteamPhase + dt * 0.72) % 1;
+    const steamCount = this.cookSteamSprites.length;
+    for (let i = 0; i < steamCount; i += 1) {
+      const sp = (this.cookSteamPhase + i / steamCount) % 1;
+      const sprite = this.cookSteamSprites[i];
+      const mat = this.cookSteamMats[i];
+      const riseY = 0.04 + sp * 0.48;
+      const driftX = Math.sin(elapsedSeconds * 2.3 + i * 1.45) * (0.02 + sp * 0.065);
+      const driftZ = Math.cos(elapsedSeconds * 1.95 + i * 1.8) * (0.02 + sp * 0.065);
+      sprite.position.set(
+        this.cookFoodWorldScratch.x + driftX,
+        this.cookFoodWorldScratch.y + riseY,
+        this.cookFoodWorldScratch.z + driftZ,
+      );
+      const scale = 0.09 + sp * 0.24;
+      sprite.scale.set(scale, scale, 1);
+      mat.opacity = Math.sin(sp * Math.PI) * THREE.MathUtils.lerp(0.18, 0.48, prog);
+    }
+    this.cookSteamGroup.visible = steamCount > 0;
+  }
+
   public getNearestActiveCampfireDistance(pos: THREE.Vector3): number {
     let minSq = Infinity;
     for (let i = 0; i < this.campfireSlots.length; i += 1) {
@@ -1039,6 +1315,9 @@ export class CampfireSystem {
   }
 
   public dispose(): void {
+    this.cancelCooking();
+    this.cookRootGroup.removeFromParent();
+    this.cookSteamGroup.removeFromParent();
     this.root.removeFromParent();
     for (let i = 0; i < this.geometries.length; i += 1) {
       this.geometries[i].dispose();
@@ -1056,6 +1335,11 @@ export class CampfireSystem {
     this.materialEntries.length = 0;
     this.campfireSlots.length = 0;
     this.torchSlots.length = 0;
+    this.cookSteamSprites.length = 0;
+    this.cookSteamMats.length = 0;
+    this.cookFishMat = null;
+    this.cookFishBellyMat = null;
+    this.cookTinMat = null;
     this.collisionWorldRef = null;
 
     this.pickupRingGeo = null;
@@ -1084,6 +1368,146 @@ export class CampfireSystem {
     this.rusticLogMat = null;
     this.torchStandMat = null;
     this.initialized = false;
+  }
+
+  private buildCookingMeshes(): void {
+    const stickMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x735235,
+        roughness: 0.88,
+      }),
+    );
+    const tipCharMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b291a,
+        roughness: 0.92,
+      }),
+    );
+
+    const stickGeo = this.trackGeo(new THREE.CylinderGeometry(0.011, 0.015, 0.96, 8));
+    stickGeo.rotateX(Math.PI / 2);
+    const stickMesh = new THREE.Mesh(stickGeo, stickMat);
+    stickMesh.position.set(0, 0, 0.38);
+    stickMesh.castShadow = true;
+
+    const tipGeo = this.trackGeo(new THREE.ConeGeometry(0.011, 0.09, 7));
+    tipGeo.rotateX(Math.PI / 2);
+    const tipMesh = new THREE.Mesh(tipGeo, tipCharMat);
+    tipMesh.position.set(0, 0, 0.9);
+    this.cookRootGroup.add(stickMesh, tipMesh);
+
+    this.cookFoodSpinPivot.position.set(0, 0, 0.68);
+    this.cookRootGroup.add(this.cookFoodSpinPivot);
+
+    this.cookFoodAnchor.position.set(0, 0.05, 0);
+    this.cookFoodSpinPivot.add(this.cookFoodAnchor);
+
+    // 3D Fish Mesh impaled on skewer (lerps raw silver-blue -> golden-brown crust)
+    this.cookFishMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x7ca9c6,
+        roughness: 0.32,
+        metalness: 0.22,
+      }),
+    );
+    this.cookFishBellyMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xeef1f5,
+        roughness: 0.42,
+      }),
+    );
+    const fishFinMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xc29b6b,
+        roughness: 0.54,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const fishEyeMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x16181c,
+        roughness: 0.25,
+      }),
+    );
+
+    const bodyGeo = this.trackGeo(new THREE.SphereGeometry(0.088, 12, 10));
+    bodyGeo.scale(0.55, 0.88, 1.85);
+    const bodyMesh = new THREE.Mesh(bodyGeo, this.cookFishMat);
+    bodyMesh.castShadow = true;
+
+    const bellyGeo = this.trackGeo(new THREE.SphereGeometry(0.068, 10, 8));
+    bellyGeo.scale(0.48, 0.62, 1.48);
+    const bellyMesh = new THREE.Mesh(bellyGeo, this.cookFishBellyMat);
+    bellyMesh.position.set(0, -0.022, 0.01);
+
+    const tailGeo = this.trackGeo(new THREE.ConeGeometry(0.068, 0.125, 4));
+    tailGeo.rotateX(Math.PI / 2);
+    tailGeo.scale(0.22, 1.0, 1.0);
+    const tailMesh = new THREE.Mesh(tailGeo, fishFinMat);
+    tailMesh.position.set(0, 0, -0.18);
+
+    const dorsalGeo = this.trackGeo(new THREE.ConeGeometry(0.048, 0.095, 4));
+    dorsalGeo.scale(0.22, 1.0, 1.55);
+    const dorsalMesh = new THREE.Mesh(dorsalGeo, fishFinMat);
+    dorsalMesh.position.set(0, 0.088, -0.01);
+    dorsalMesh.rotation.x = -0.3;
+
+    const eyeGeo = this.trackGeo(new THREE.SphereGeometry(0.014, 6, 6));
+    const eyeL = new THREE.Mesh(eyeGeo, fishEyeMat);
+    eyeL.position.set(0.036, 0.022, 0.095);
+    const eyeR = new THREE.Mesh(eyeGeo, fishEyeMat);
+    eyeR.position.set(-0.036, 0.022, 0.095);
+
+    this.cookFishGroup.add(bodyMesh, bellyMesh, tailMesh, dorsalMesh, eyeL, eyeR);
+    this.cookFoodSpinPivot.add(this.cookFishGroup);
+
+    // Compact metal campfire ration tin
+    this.cookTinMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x8c978d,
+        roughness: 0.42,
+        metalness: 0.58,
+      }),
+    );
+    const brothMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xa45e2b,
+        emissive: 0x3b1a06,
+        emissiveIntensity: 0.25,
+        roughness: 0.28,
+      }),
+    );
+    const tinGeo = this.trackGeo(new THREE.CylinderGeometry(0.068, 0.062, 0.095, 12));
+    const tinMesh = new THREE.Mesh(tinGeo, this.cookTinMat);
+    tinMesh.castShadow = true;
+    const brothGeo = this.trackGeo(new THREE.CircleGeometry(0.062, 12));
+    brothGeo.rotateX(-Math.PI / 2);
+    const brothMesh = new THREE.Mesh(brothGeo, brothMat);
+    brothMesh.position.y = 0.044;
+    this.cookTinGroup.add(tinMesh, brothMesh);
+    this.cookTinGroup.visible = false;
+    this.cookFoodSpinPivot.add(this.cookTinGroup);
+
+    // Rising translucent steam puffs (zero new WebGL lights)
+    const steamTex = createSteamTexture();
+    this.texturesToDispose.push(steamTex);
+    const steamCount = 8;
+    for (let i = 0; i < steamCount; i += 1) {
+      const mat = this.trackMat(
+        new THREE.SpriteMaterial({
+          map: steamTex,
+          color: 0xf4f7fb,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+        }),
+      );
+      const sprite = new THREE.Sprite(mat);
+      sprite.renderOrder = 6;
+      this.cookSteamMats.push(mat);
+      this.cookSteamSprites.push(sprite);
+      this.cookSteamGroup.add(sprite);
+    }
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {

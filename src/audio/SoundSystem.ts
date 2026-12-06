@@ -1060,8 +1060,9 @@ export class SoundSystem {
       return;
     }
     const now = this.ctx.currentTime;
+    const whooshStart = now + 0.16;
 
-    // 1. Soft rod whip whoosh
+    // 1. Soft rod whip whoosh synced with forward swing
     if (this.whiteNoiseBuffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.whiteNoiseBuffer;
@@ -1070,13 +1071,13 @@ export class SoundSystem {
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'bandpass';
       filter.Q.value = 1.25;
-      filter.frequency.setValueAtTime(1450, now);
-      filter.frequency.exponentialRampToValueAtTime(520, now + 0.18);
+      filter.frequency.setValueAtTime(1450, whooshStart);
+      filter.frequency.exponentialRampToValueAtTime(520, whooshStart + 0.18);
 
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.07, now + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+      gain.gain.setValueAtTime(0.0001, whooshStart);
+      gain.gain.linearRampToValueAtTime(0.07, whooshStart + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, whooshStart + 0.19);
 
       src.connect(filter);
       filter.connect(gain);
@@ -1091,17 +1092,17 @@ export class SoundSystem {
           // Ignore already disconnected audio nodes
         }
       };
-      src.start(now, offset, 0.2);
+      src.start(whooshStart, offset, 0.2);
     }
 
     const whooshOsc = this.ctx.createOscillator();
     const whooshGain = this.ctx.createGain();
     whooshOsc.type = 'sine';
-    whooshOsc.frequency.setValueAtTime(480, now);
-    whooshOsc.frequency.exponentialRampToValueAtTime(240, now + 0.16);
-    whooshGain.gain.setValueAtTime(0.0001, now);
-    whooshGain.gain.linearRampToValueAtTime(0.045, now + 0.025);
-    whooshGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+    whooshOsc.frequency.setValueAtTime(480, whooshStart);
+    whooshOsc.frequency.exponentialRampToValueAtTime(240, whooshStart + 0.16);
+    whooshGain.gain.setValueAtTime(0.0001, whooshStart);
+    whooshGain.gain.linearRampToValueAtTime(0.045, whooshStart + 0.025);
+    whooshGain.gain.exponentialRampToValueAtTime(0.0001, whooshStart + 0.17);
     whooshOsc.connect(whooshGain);
     whooshGain.connect(this.sfxBus);
     whooshOsc.onended = () => {
@@ -1113,11 +1114,11 @@ export class SoundSystem {
         // Ignore already disconnected audio nodes
       }
     };
-    whooshOsc.start(now);
-    whooshOsc.stop(now + 0.18);
+    whooshOsc.start(whooshStart);
+    whooshOsc.stop(whooshStart + 0.18);
 
-    // 2. Delayed bobber water plop at +0.28s
-    const plopStart = now + 0.28;
+    // 2. Delayed bobber water plop at +0.54s matching parabolic splashdown
+    const plopStart = now + 0.54;
     const plopOsc = this.ctx.createOscillator();
     const plopGain = this.ctx.createGain();
     plopOsc.type = 'sine';
@@ -1221,6 +1222,47 @@ export class SoundSystem {
     this.playTone(1318.51, now + 0.065, 0.2, 0.095, 'triangle');
   }
 
+  public playFishingReelStart(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (this.whiteNoiseBuffer) {
+      this.playNoiseBurst(this.whiteNoiseBuffer, 'bandpass', 1480, 0.95, 0.072, 0.14);
+    }
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'lowpass', 480, 0.85, 0.055, 0.15);
+    }
+
+    for (let i = 0; i < 5; i += 1) {
+      const clickAt = now + 0.06 + i * 0.11;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const startFreq = 860 + (i % 2) * 140;
+      osc.frequency.setValueAtTime(startFreq, clickAt);
+      osc.frequency.exponentialRampToValueAtTime(520, clickAt + 0.024);
+
+      gain.gain.setValueAtTime(0.0001, clickAt);
+      gain.gain.linearRampToValueAtTime(0.045, clickAt + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, clickAt + 0.028);
+
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.onended = () => {
+        osc.onended = null;
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already disconnected audio nodes
+        }
+      };
+      osc.start(clickAt);
+      osc.stop(clickAt + 0.032);
+    }
+  }
+
   public playFishingCatchFanfare(): void {
     if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
       return;
@@ -1264,6 +1306,16 @@ export class SoundSystem {
     };
     osc.start(now);
     osc.stop(now + 0.085);
+  }
+
+  public playCookSizzleTick(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus || !this.whiteNoiseBuffer) {
+      return;
+    }
+    this.playNoiseBurst(this.whiteNoiseBuffer, 'bandpass', 3800, 1.0, 0.032, 0.26);
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'bandpass', 2400, 1.2, 0.015, 0.14);
+    }
   }
 
   public playMorningWakeChime(): void {

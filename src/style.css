@@ -3032,3 +3032,84 @@ canvas,
   border-color: rgba(255, 198, 92, 0.56);
   background: linear-gradient(135deg, rgba(238, 154, 48, 0.24), rgba(164, 86, 22, 0.18));
 }
+
+/* Live 5s Seated Campfire Roasting Progress Pill */
+.cooking-progress-bar {
+  position: absolute;
+  left: 50%;
+  bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 10px 13px 11px;
+  border-radius: 15px;
+  background: rgba(24, 15, 12, 0.86);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  border: 1px solid rgba(255, 192, 108, 0.42);
+  box-shadow:
+    0 12px 28px rgba(6, 5, 10, 0.52),
+    0 0 20px rgba(255, 138, 48, 0.2);
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.cooking-progress-bar[hidden] {
+  display: none;
+}
+
+.cooking-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cooking-progress-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffe8c8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cooking-cancel-btn {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 158, 146, 0.42);
+  background: rgba(255, 118, 102, 0.18);
+  color: #ffd9d4;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.cooking-cancel-btn:active {
+  transform: scale(0.95);
+  background: rgba(255, 118, 102, 0.3);
+}
+
+.cooking-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.cooking-progress-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff8f3a 0%, #ffc857 60%, #ffe699 100%);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+}

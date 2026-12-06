@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AssetLoader } from '../core/AssetLoader';
+import type { FishingAnimPhase } from '../gameplay/FishingSystem';
 import type { SeatAnchor } from '../gameplay/SeatSystem';
 import type { InputState } from '../input/InputState';
 import type { CollisionWorld } from '../world/CollisionWorld';
@@ -113,9 +114,13 @@ export class PlayerController {
   private hasPreSitPos = false;
   private offshoreCurrentTriggered = false;
   private fishingActiveState = false;
-  private fishingCastPhase = 0;
+  private fishingPhase: FishingAnimPhase = 'idle';
+  private fishingPhaseProgress = 0;
   private fishingBitePull = 0;
   private fishingRelativeYaw = 0;
+  private cookingActiveState = false;
+  private cookingProgress = 0;
+  private seatedStandBlockTimer = 0;
 
   private yaw: number = PLAYER_SPAWN.yaw;
   private isGrounded = true;
@@ -273,6 +278,7 @@ export class PlayerController {
     }
     this.seatedState = true;
     this.activeSeat = seat;
+    this.seatedStandBlockTimer = 0;
     this.torch.setEnabled(false);
     this.torch.forceZeroBeam();
     this.torch.setHandheldVisible(false);
@@ -300,9 +306,10 @@ export class PlayerController {
     const seat = this.activeSeat;
     this.seatedState = false;
     this.activeSeat = null;
+    this.seatedStandBlockTimer = 0;
     this.torch.setEnabled(this.torchWasEnabledBeforeSit);
     this.torchWasEnabledBeforeSit = false;
-    this.torch.setHandheldVisible(true);
+    this.torch.setHandheldVisible(!this.fishingActiveState && !this.cookingActiveState);
     this.velocity.set(0, 0, 0);
     this.isSwimmingState = false;
     this.coyoteTimer = 0;
@@ -471,18 +478,49 @@ export class PlayerController {
     this.mesh.triggerInteractReach();
   }
 
+  public getActiveSeatId(): string | null {
+    return this.seatedState && this.activeSeat ? this.activeSeat.id : null;
+  }
+
+  public getActiveSeatYaw(): number {
+    return this.seatedState && this.activeSeat ? this.activeSeat.yaw : this.yaw;
+  }
+
+  public blockSeatedStandBriefly(seconds: number): void {
+    this.seatedStandBlockTimer = Math.max(this.seatedStandBlockTimer, seconds);
+  }
+
   public setFishingState(
     active: boolean,
-    castPhase = 0,
+    phase: FishingAnimPhase = 'idle',
+    phaseProgress = 0,
     bitePull = 0,
     relativeYaw = 0,
   ): void {
     this.fishingActiveState = active;
-    this.fishingCastPhase = active ? castPhase : 0;
+    this.fishingPhase = active ? phase : 'idle';
+    this.fishingPhaseProgress = active ? phaseProgress : 0;
     this.fishingBitePull = active ? bitePull : 0;
     this.fishingRelativeYaw = active ? relativeYaw : 0;
     this.torch.setHandheldVisible(
-      !this.isInVehicle && !this.seatedState && !this.fishingActiveState,
+      !this.isInVehicle &&
+        !this.seatedState &&
+        !this.fishingActiveState &&
+        !this.cookingActiveState,
+    );
+    if (active) {
+      this.torch.setFirstPersonMeshVisible(false);
+    }
+  }
+
+  public setCookingState(active: boolean, progress = 0): void {
+    this.cookingActiveState = active;
+    this.cookingProgress = active ? progress : 0;
+    this.torch.setHandheldVisible(
+      !this.isInVehicle &&
+        !this.seatedState &&
+        !this.fishingActiveState &&
+        !this.cookingActiveState,
     );
     if (active) {
       this.torch.setFirstPersonMeshVisible(false);
@@ -494,6 +532,15 @@ export class PlayerController {
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
     const blend = 1 - Math.exp(-14.0 * Math.min(Math.max(deltaSeconds, 0), 0.05));
+    this.yaw += diff * blend;
+    this.mesh.root.rotation.y = this.yaw;
+  }
+
+  public faceSeatedYawSmooth(targetYaw: number, deltaSeconds: number): void {
+    let diff = targetYaw - this.yaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const blend = 1 - Math.exp(-12.0 * Math.min(Math.max(deltaSeconds, 0), 0.05));
     this.yaw += diff * blend;
     this.mesh.root.rotation.y = this.yaw;
   }
@@ -538,9 +585,12 @@ export class PlayerController {
       0,
       steerVisual,
       this.fishingActiveState,
-      this.fishingCastPhase,
+      this.fishingPhase,
+      this.fishingPhaseProgress,
       this.fishingBitePull,
       this.fishingRelativeYaw,
+      this.cookingActiveState,
+      this.cookingProgress,
     );
   }
 
@@ -559,8 +609,12 @@ export class PlayerController {
     const dt = Math.min(deltaSeconds, 0.05);
 
     if (this.seatedState) {
+      if (this.seatedStandBlockTimer > 0) {
+        this.seatedStandBlockTimer = Math.max(0, this.seatedStandBlockTimer - dt);
+      }
       const standTriggeredByJump = input.jumpQueued;
-      if (input.moveMagnitude > 0.22 || standTriggeredByJump) {
+      const canStand = this.seatedStandBlockTimer <= 0;
+      if (canStand && (input.moveMagnitude > 0.22 || standTriggeredByJump)) {
         this.standUp(collisionWorld);
         if (standTriggeredByJump) {
           if (input.torchToggleQueued) {
@@ -598,7 +652,13 @@ export class PlayerController {
         this.torch.setHandheldVisible(false);
         if (this.activeSeat) {
           this.position.set(this.activeSeat.x, this.activeSeat.y - 0.48, this.activeSeat.z);
-          this.yaw = this.activeSeat.yaw;
+          if (!(this.fishingActiveState && this.activeSeat.id.startsWith('campfire_log_'))) {
+            let diff = this.activeSeat.yaw - this.yaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            const blend = 1 - Math.exp(-10.0 * dt);
+            this.yaw += diff * blend;
+          }
         }
         this.velocity.set(0, 0, 0);
         this.isGrounded = true;
@@ -619,6 +679,14 @@ export class PlayerController {
           false,
           0,
           0,
+          0,
+          this.fishingActiveState,
+          this.fishingPhase,
+          this.fishingPhaseProgress,
+          this.fishingBitePull,
+          this.fishingRelativeYaw,
+          this.cookingActiveState,
+          this.cookingProgress,
         );
         return;
       }
@@ -930,9 +998,12 @@ export class PlayerController {
       torchAimPitch,
       0,
       this.fishingActiveState,
-      this.fishingCastPhase,
+      this.fishingPhase,
+      this.fishingPhaseProgress,
       this.fishingBitePull,
       this.fishingRelativeYaw,
+      this.cookingActiveState,
+      this.cookingProgress,
     );
 
     if (isFirstPerson) {
