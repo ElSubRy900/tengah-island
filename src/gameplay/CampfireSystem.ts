@@ -802,7 +802,7 @@ export class CampfireSystem {
     pushTransformedPart(logParts, ashMound, mat4, 0x3b3532);
     ashMound.dispose();
 
-    this.logsGeo = this.trackGeo(mergeAndDisposeParts(logParts, { keepColor: true }));
+    this.logsGeo = this.trackGeo(mergeAndDisposeParts(logParts, { keepColor: true, keepUv: true }));
     this.logsMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         vertexColors: true,
