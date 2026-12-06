@@ -1140,7 +1140,7 @@ export class CampfireSystem {
       const glowNightBoost = THREE.MathUtils.lerp(0.28, 0.76, nightFactor);
       slot.glowMat.opacity = glowNightBoost * (0.88 + 0.12 * flickerA);
       const glowScale = 0.96 + 0.08 * flickerB;
-      slot.glowDecal.scale.set(glowScale, glowScale, 1);
+      slot.glowDecal.scale.set(glowScale, 1, glowScale);
 
       const coalBright = 0.78 + 0.22 * flickerA;
       slot.coalMat.color.setRGB(1.0 * coalBright, 0.34 * coalBright, 0.08 * coalBright);
@@ -1235,7 +1235,7 @@ export class CampfireSystem {
       const glowBoost = THREE.MathUtils.lerp(0.24, 0.68, nightFactor);
       slot.glowMat.opacity = glowBoost * (0.88 + 0.12 * flickerA);
       const glowScale = 0.96 + 0.08 * flickerB;
-      slot.glowDecal.scale.set(glowScale, glowScale, 1);
+      slot.glowDecal.scale.set(glowScale, 1, glowScale);
     }
   }
 
@@ -1447,8 +1447,9 @@ export class CampfireSystem {
         transparent: true,
         opacity: 0.68,
         blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        depthTest: true,
         depthWrite: false,
-        side: THREE.DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -4,
@@ -1713,6 +1714,8 @@ export class CampfireSystem {
           transparent: true,
           opacity: 0.45,
           blending: THREE.AdditiveBlending,
+          side: THREE.FrontSide,
+          depthTest: true,
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -4,
@@ -1875,6 +1878,8 @@ export class CampfireSystem {
           transparent: true,
           opacity: 0.36,
           blending: THREE.AdditiveBlending,
+          side: THREE.FrontSide,
+          depthTest: true,
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -4,

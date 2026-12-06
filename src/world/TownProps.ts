@@ -334,6 +334,8 @@ export class TownProps {
         transparent: true,
         opacity: 0.0,
         blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        depthTest: true,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -4,
@@ -348,6 +350,8 @@ export class TownProps {
         transparent: true,
         opacity: 0.0,
         blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        depthTest: true,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -4,
@@ -362,6 +366,8 @@ export class TownProps {
         transparent: true,
         opacity: 0.0,
         blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        depthTest: true,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -5,
@@ -376,6 +382,8 @@ export class TownProps {
         transparent: true,
         opacity: 0.24,
         blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        depthTest: true,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -4,
@@ -1874,6 +1882,32 @@ export class TownProps {
     rooftopMesh.receiveShadow = true;
     voidDeck.add(rooftopMesh);
 
+    const voidDeckCeilingMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xe6dfd0,
+        roughness: 0.96,
+        metalness: 0.0,
+        envMapIntensity: 0.0,
+        side: THREE.FrontSide,
+      }),
+    );
+    const groundCeilingGeo = this.trackGeo(new THREE.PlaneGeometry(18.5, 18.5));
+    groundCeilingGeo.rotateX(Math.PI / 2);
+    const groundCeilingMesh = new THREE.Mesh(groundCeilingGeo, voidDeckCeilingMat);
+    groundCeilingMesh.name = 'VoidDeckGroundCeiling';
+    groundCeilingMesh.position.set(cx, ceilingY - 0.012, cz);
+    groundCeilingMesh.castShadow = false;
+    groundCeilingMesh.receiveShadow = false;
+
+    const pavilionCeilingGeo = this.trackGeo(new THREE.PlaneGeometry(5.76, 7.16));
+    pavilionCeilingGeo.rotateX(Math.PI / 2);
+    const pavilionCeilingMesh = new THREE.Mesh(pavilionCeilingGeo, voidDeckCeilingMat);
+    pavilionCeilingMesh.name = 'VoidDeckPavilionCeiling';
+    pavilionCeilingMesh.position.set(26.3, rooftopY + 2.856, 20.8);
+    pavilionCeilingMesh.castShadow = false;
+    pavilionCeilingMesh.receiveShadow = false;
+    voidDeck.add(groundCeilingMesh, pavilionCeilingMesh);
+
     // Register stair ramp, top landing, and 2nd-floor rooftop terrace in getSupportHeight()
     collisionWorld.addWalkableSurface(
       9.75,
@@ -2110,6 +2144,21 @@ export class TownProps {
     }
     bollardPostGeo.dispose();
 
+    const ceilingHousingGeo = new THREE.BoxGeometry(1.56, 0.032, 0.3);
+    for (const [hx, hz] of [
+      [17, 17],
+      [25, 17],
+      [17, 25],
+      [25, 25],
+    ]) {
+      dummy.position.set(hx, ceilingY - 0.022, hz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      pushTransformedPart(tealMacroParts, ceilingHousingGeo, dummy.matrix);
+    }
+    ceilingHousingGeo.dispose();
+
     const tealMacroMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(tealMacroParts, { keepUv: false })),
       tealAccentMat,
@@ -2288,9 +2337,9 @@ export class TownProps {
     voidDeck.add(plazaMicroGroup);
     this.registerDistanceCull(plazaMicroGroup, cx, cz, MICRO_CULL_DIST + 10);
 
-    // 7. 4 Ground Ceiling Light Troughs + 4 Rooftop Bollard Caps merged into 1 mesh
+    // 7. 4 Ground Ceiling Light Lenses + 4 Rooftop Bollard Caps + 2 Flush Pavilion Strips merged into 1 mesh
     const tubeParts: THREE.BufferGeometry[] = [];
-    const tubeBase = new THREE.BoxGeometry(1.5, 0.08, 0.24);
+    const tubeBase = new THREE.BoxGeometry(1.48, 0.042, 0.22);
     const lightSpots: Array<[number, number]> = [
       [17, 17],
       [25, 17],
@@ -2299,7 +2348,7 @@ export class TownProps {
     ];
     for (let i = 0; i < lightSpots.length; i += 1) {
       const [lx, lz] = lightSpots[i];
-      dummy.position.set(lx, ceilingY - 0.05, lz);
+      dummy.position.set(lx, ceilingY - 0.044, lz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.setScalar(1);
       dummy.updateMatrix();
@@ -2323,9 +2372,9 @@ export class TownProps {
     }
     bollardCapGeo.dispose();
 
-    const stripGeo = new THREE.BoxGeometry(0.14, 0.055, 4.4);
-    for (const sx of [25.3, 27.3]) {
-      dummy.position.set(sx, rooftopY + 2.815, 20.8);
+    const stripGeo = new THREE.BoxGeometry(3.4, 0.032, 0.14);
+    for (const sz of [19.67, 22.03]) {
+      dummy.position.set(26.3, rooftopY + 2.842, sz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.setScalar(1);
       dummy.updateMatrix();

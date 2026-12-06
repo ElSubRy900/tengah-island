@@ -1211,8 +1211,8 @@ export class SoundSystem {
     // 4. Tropical rain & storm sub-chain routed through crisp shelter lowpass filter
     this.rainShelterFilter = ctx.createBiquadFilter();
     this.rainShelterFilter.type = 'lowpass';
-    this.rainShelterFilter.frequency.value = 5500;
-    this.rainShelterFilter.Q.value = 0.7;
+    this.rainShelterFilter.frequency.value = 1900;
+    this.rainShelterFilter.Q.value = 0.5;
 
     this.rainMasterGain = ctx.createGain();
     this.rainMasterGain.gain.value = 0.0;
@@ -1458,19 +1458,19 @@ export class SoundSystem {
       0.014 * ridgeBoost * breezeSwell * weatherWindBoost * (indoors ? 0.35 : 1.0);
     this.breezeGain.gain.setTargetAtTime(targetBreeze, now, 0.25);
 
-    // 4. Rain & storm high-clarity shelter filtering (~2200 Hz sheltered <-> ~5500 Hz outdoor, ~65% softer indoors)
+    // 4. Warm low-pass rain filtering (~1150 Hz sheltered <-> ~1900 Hz outdoor, gentle gain <= 0.030)
     if (
       this.rainShelterFilter &&
       this.rainMasterGain &&
       this.rainBodyGain &&
       this.rainSheetGain
     ) {
-      const targetCutoff = indoors ? 2200 : 5500;
+      const targetCutoff = indoors ? 1150 : 1900;
       this.rainShelterFilter.frequency.setTargetAtTime(targetCutoff, now, 0.14);
 
-      const rainBodyTarget = rain * (0.042 + 0.032 * storm);
-      const rainSheetTarget = rain * (0.045 + 0.035 * storm);
-      const rainMasterTarget = rain > 0.01 ? (indoors ? 0.35 : 1.0) : 0.0;
+      const rainBodyTarget = rain * (0.014 + 0.008 * storm);
+      const rainSheetTarget = rain * (0.018 + 0.012 * storm);
+      const rainMasterTarget = rain > 0.01 ? (indoors ? 0.42 : 1.0) : 0.0;
 
       this.rainBodyGain.gain.setTargetAtTime(rainBodyTarget, now, 0.22);
       this.rainSheetGain.gain.setTargetAtTime(rainSheetTarget, now, 0.22);
