@@ -264,8 +264,8 @@
 
 ---
 
-### 🚧 Current — `v1.6.0`: 3D Coastal & Boat Fishing + Campfire Fish Grilling
-*In progress on branch `feat/v1.6-fishing-campfire-grill`*
+### ✅ Completed — `v1.6.0`: 3D Coastal & Boat Fishing + Campfire Fish Grilling
+*Merged via [PR #16](https://github.com/ElSubRy900/tengah-island/pull/16)*
 - **Craftable `🎣 Bamboo Fishing Rod` (`src/gameplay/SaveSystem.ts`, `src/gameplay/SurvivalState.ts`, `src/ui/SurvivalModalOverlay.ts`)**:
   - Added a permanent 1-time tool recipe inside `🎒 -> 🔨 Craft`: **`🎣 Bamboo Fishing Rod` (`1 Driftwood`)**, persisted as `hasFishingRod` in `SaveSystem` (`✓ Crafted` once owned).
 - **3D Shore, Pier, Bridge & `CoastalBoat` (`🚤`) Fishing Loop (`src/gameplay/FishingSystem.ts`, `src/player/`, `src/audio/SoundSystem.ts`)**:
@@ -277,7 +277,19 @@
 
 ---
 
+### 🚧 Current — `v1.7.0`: Real Motion-Captured GLB 3D Survivor & Skeletal Animation System
+*In progress on branch `feat/v1.7-mocap-glb-survivor`*
+- **Bundled Motion-Captured 65-Bone `.GLB` Human Survivor (`public/models/survivor.glb`, `public/models/manifest.json`, `src/core/AssetLoader.ts`)**:
+  - Ships official Three.js `Soldier.glb` (`public/models/survivor.glb`, wired via `"survivorGlb": "./models/survivor.glb"`) with `SkinnedMesh` `castShadow = true`, `frustumCulled = false`, balanced indoor/outdoor `envMapIntensity = 0.2`, `~1.75m` standing scale normalization, `y = 0` foot grounding via `Box3`, and inner `Math.PI` Y-rotation so the survivor faces forward `+Z` along movement direction.
+- **Smooth Cross-Faded `AnimationMixer` Locomotion & Post-Mixer Bone Poses (`src/player/SurvivorMesh.ts`, `src/player/PlayerController.ts`)**:
+  - Blends `Idle`, `Walk`, and `Run` `AnimationClip`s with smooth `~0.2s` weight cross-fading and speed-proportional `Walk`/`Run` `timeScale` modulation (`zero` per-frame heap allocations).
+  - Applies post-mixer overrides strictly **after `mixer.update(dt)`** across discovered `mixamorig*` skeleton bones: scale-compensated `RightHand` bone-attached props (Flashlight when `Torch` is ON, Bamboo Fishing Rod when fishing, Roasting Skewer when cooking), natural **Seated** pose (lowered hips, ~90° bent thighs/knees, hands resting cleanly on lap, zero phantom torch beam), **Boat/Rover Seated** steering pose, **Swimming** tread & freestyle strokes, **Airborne/Jump**, and clean body hiding in `1st-Person` view.
+- **Seamless Character Model Toggle (`src/ui/TitleScreen.ts`, `src/gameplay/SaveSystem.ts`, `src/main.ts`)**:
+  - Added **`Character Model`** toggle (`🧍 Realistic 3D (.GLB)` default vs `🧑 Classic Stylized`) inside `⚙️ Quick Settings` persisted in `SaveSystem`, alongside updated `v1.7.0` Title Screen, Settings badge, and PWA cache (`tengah-v1.7`).
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.7.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
+#### `v1.8.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.

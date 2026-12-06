@@ -1,4 +1,5 @@
 import type { FxMode } from '../core/Engine';
+import type { CharacterModelMode } from '../player/SurvivorMesh';
 import type { CameraViewMode } from '../player/ThirdPersonCamera';
 import type { TimePreset } from '../world/AtmosphereSystem';
 import type { ZoneName } from '../world/Terrain';
@@ -22,6 +23,7 @@ export interface SettingsSnapshot {
   weatherMode: WeatherMode;
   showFps: boolean;
   cameraMode: CameraViewMode;
+  characterModel: CharacterModelMode;
 }
 
 export interface TitleScreenCallbacks {
@@ -39,6 +41,7 @@ export interface TitleScreenCallbacks {
   onSelectWeatherMode: (mode: WeatherMode) => void;
   onToggleShowFps: () => void;
   onToggleCameraMode: () => void;
+  onToggleCharacterModel: () => void;
   onEnterPhotoMode: () => void;
   onReturnToTitle: () => void;
   onSettingsPauseChange: (open: boolean) => void;
@@ -98,6 +101,7 @@ export class TitleScreen {
   private readonly fxButtons = new Map<FxMode, HTMLButtonElement>();
   private readonly showFpsBtn: HTMLButtonElement;
   private readonly cameraModeBtn: HTMLButtonElement;
+  private readonly characterModelBtn: HTMLButtonElement;
   private readonly sensitivitySlider: HTMLInputElement;
   private readonly sensitivityValueEl: HTMLSpanElement;
   private readonly settingsMuteBtn: HTMLButtonElement;
@@ -141,7 +145,7 @@ export class TitleScreen {
 
     const versionPill = document.createElement('span');
     versionPill.className = 'title-version-pill';
-    versionPill.textContent = 'TENGAH ISLAND • v1.6.0';
+    versionPill.textContent = 'TENGAH ISLAND • v1.7.0';
 
     const actions = document.createElement('div');
     actions.className = 'title-actions';
@@ -204,7 +208,7 @@ export class TitleScreen {
 
     const versionTag = document.createElement('span');
     versionTag.className = 'settings-version-tag';
-    versionTag.textContent = 'TENGAH ISLAND • v1.6.0';
+    versionTag.textContent = 'TENGAH ISLAND • v1.7.0';
 
     headerTitleWrap.append(headerTitle, versionTag);
 
@@ -344,6 +348,23 @@ export class TitleScreen {
     this.cameraModeBtn.setAttribute('aria-pressed', 'false');
 
     cameraModeGroup.append(cameraModeLabel, this.cameraModeBtn);
+
+    // Character Model Toggle (Realistic 3D .GLB / Classic Stylized)
+    const characterModelGroup = document.createElement('div');
+    characterModelGroup.className = 'settings-group settings-row-between';
+
+    const characterModelLabel = document.createElement('span');
+    characterModelLabel.className = 'settings-label';
+    characterModelLabel.textContent = 'Character Model';
+
+    this.characterModelBtn = document.createElement('button');
+    this.characterModelBtn.id = 'settings-character-model-btn';
+    this.characterModelBtn.type = 'button';
+    this.characterModelBtn.className = 'settings-toggle-btn touch-control-interactive';
+    this.characterModelBtn.textContent = '🧍 Realistic 3D (.GLB)';
+    this.characterModelBtn.setAttribute('aria-pressed', 'true');
+
+    characterModelGroup.append(characterModelLabel, this.characterModelBtn);
 
     // Touch Look Sensitivity Slider (0.5x – 2.0x)
     const sensGroup = document.createElement('div');
@@ -501,6 +522,7 @@ export class TitleScreen {
       fxGroup,
       fpsGroup,
       cameraModeGroup,
+      characterModelGroup,
       sensGroup,
       audioGroup,
       musicGroup,
@@ -529,6 +551,7 @@ export class TitleScreen {
     fxSegmented.addEventListener('click', this.onFxSegmentClick);
     this.showFpsBtn.addEventListener('click', this.onShowFpsClick);
     this.cameraModeBtn.addEventListener('click', this.onCameraModeClick);
+    this.characterModelBtn.addEventListener('click', this.onCharacterModelClick);
     this.sensitivitySlider.addEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.addEventListener('click', this.onSettingsMuteClick);
     this.musicSlider.addEventListener('input', this.onMusicInput);
@@ -654,6 +677,11 @@ export class TitleScreen {
     this.cameraModeBtn.classList.toggle('is-muted', !isFirstPerson);
     this.cameraModeBtn.setAttribute('aria-pressed', isFirstPerson ? 'true' : 'false');
 
+    const isGlb = snapshot.characterModel === 'glb';
+    this.characterModelBtn.textContent = isGlb ? '🧍 Realistic 3D (.GLB)' : '🧑 Classic Stylized';
+    this.characterModelBtn.classList.toggle('is-muted', !isGlb);
+    this.characterModelBtn.setAttribute('aria-pressed', isGlb ? 'true' : 'false');
+
     for (const [preset, btn] of this.timeButtons.entries()) {
       const active = preset === snapshot.timePreset;
       btn.classList.toggle('is-active', active);
@@ -698,6 +726,7 @@ export class TitleScreen {
     this.fxSegmentedRef.removeEventListener('click', this.onFxSegmentClick);
     this.showFpsBtn.removeEventListener('click', this.onShowFpsClick);
     this.cameraModeBtn.removeEventListener('click', this.onCameraModeClick);
+    this.characterModelBtn.removeEventListener('click', this.onCharacterModelClick);
     this.sensitivitySlider.removeEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.removeEventListener('click', this.onSettingsMuteClick);
     this.musicSlider.removeEventListener('input', this.onMusicInput);
@@ -857,6 +886,11 @@ export class TitleScreen {
   private readonly onCameraModeClick = (e: MouseEvent): void => {
     e.stopPropagation();
     this.callbacks.onToggleCameraMode();
+  };
+
+  private readonly onCharacterModelClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.callbacks.onToggleCharacterModel();
   };
 
   private readonly onSensitivityInput = (): void => {

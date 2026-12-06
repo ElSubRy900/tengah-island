@@ -31,7 +31,7 @@ function resolvePublicPath(pathOrUrl: string): string {
   }
   const base = import.meta.env.BASE_URL || '/';
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  const trimmedPath = pathOrUrl.replace(/^\/+/, '');
+  const trimmedPath = pathOrUrl.replace(/^(?:\.\/|\/)+/, '');
   return `${normalizedBase}${trimmedPath}`;
 }
 
@@ -116,6 +116,19 @@ export class AssetLoader {
       if (child instanceof THREE.Mesh) {
         child.castShadow = true;
         child.receiveShadow = true;
+        if (child instanceof THREE.SkinnedMesh) {
+          child.frustumCulled = false;
+        }
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (let m = 0; m < mats.length; m += 1) {
+          const mat = mats[m];
+          if (
+            mat instanceof THREE.MeshStandardMaterial ||
+            mat instanceof THREE.MeshPhysicalMaterial
+          ) {
+            mat.envMapIntensity = 0.2;
+          }
+        }
       }
     });
 

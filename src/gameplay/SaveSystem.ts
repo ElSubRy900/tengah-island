@@ -1,4 +1,5 @@
 import type { FxMode } from '../core/Engine';
+import type { CharacterModelMode } from '../player/SurvivorMesh';
 import type { CameraViewMode } from '../player/ThirdPersonCamera';
 import type { TimePreset } from '../world/AtmosphereSystem';
 import type { WeatherMode } from '../world/WeatherSystem';
@@ -43,6 +44,7 @@ export interface GameSettingsData {
   fxMode: FxMode;
   showFps: boolean;
   cameraMode: CameraViewMode;
+  characterModel: CharacterModelMode;
 }
 
 export interface SavedGameData {
@@ -420,6 +422,7 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
     fxMode: '120hz',
     showFps: false,
     cameraMode: 'third',
+    characterModel: 'glb',
   };
 
   try {
@@ -462,7 +465,19 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
     const cameraMode: CameraViewMode =
       record.cameraMode === 'first' ? 'first' : defaults.cameraMode;
 
-    return { lookSensitivity, audioMuted, musicVolume, sfxVolume, fxMode, showFps, cameraMode };
+    const characterModel: CharacterModelMode =
+      record.characterModel === 'stylized' ? 'stylized' : defaults.characterModel;
+
+    return {
+      lookSensitivity,
+      audioMuted,
+      musicVolume,
+      sfxVolume,
+      fxMode,
+      showFps,
+      cameraMode,
+      characterModel,
+    };
   } catch {
     return defaults;
   }
@@ -481,6 +496,7 @@ export function writeGameSettings(settings: GameSettingsData): void {
       fxMode: VALID_FX_MODES.has(settings.fxMode) ? settings.fxMode : '120hz',
       showFps: settings.showFps === true,
       cameraMode: settings.cameraMode === 'first' ? 'first' : 'third',
+      characterModel: settings.characterModel === 'stylized' ? 'stylized' : 'glb',
     };
     window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
   } catch {
