@@ -268,6 +268,7 @@ export class CampfireModal {
     onMidpoint: () => void,
     onFadeInStart: () => void,
     onComplete: () => void,
+    customCaption?: string,
   ): void {
     if (this.isSleepingState) {
       return;
@@ -285,9 +286,10 @@ export class CampfireModal {
     this.callbacks.onPauseChange(true);
 
     this.sleepCaption.textContent =
-      this.modeValue === 'cot'
+      customCaption ??
+      (this.modeValue === 'cot'
         ? '🛏️ Resting in Watchtower Shelter…'
-        : '🔥 Resting by the Campfire…';
+        : '🔥 Resting by the Campfire…');
     this.sleepOverlay.hidden = false;
     this.sleepOverlay.setAttribute('aria-hidden', 'false');
     this.sleepOverlay.classList.remove('is-active');

@@ -10,6 +10,7 @@ import {
   LIGHTHOUSE_POS,
   RADIO_TOWER_POS,
   SHIPWRECK_POS,
+  SIGNAL_BUNKER_POS,
   STREAM_SAMPLES,
   STREET_BOUNDS,
   getDirtPathFactor,
@@ -69,6 +70,10 @@ function isNearBuildingDoorwayOrPatio(x: number, z: number): boolean {
   }
   // Bus shelter boarding bay (-10..-5.8, z = 12..21)
   if (x >= -10.5 && x <= -5.6 && z >= 11.5 && z <= 21.6) {
+    return true;
+  }
+  // West Guesthouse Safehouse north doorway & veranda
+  if (x >= -42.4 && x <= -30.0 && z >= 4.2 && z <= 16.5) {
     return true;
   }
   return false;
@@ -557,6 +562,13 @@ export class TropicalFlora {
       if (Math.hypot(x - RADIO_TOWER_POS.x, z - RADIO_TOWER_POS.z) < 15.5) {
         return false;
       }
+      if (
+        Math.abs(x - SIGNAL_BUNKER_POS.x) < 11.5 &&
+        z >= SIGNAL_BUNKER_POS.z - 11.5 &&
+        z <= SIGNAL_BUNKER_POS.z + 12.5
+      ) {
+        return false;
+      }
       if (Math.hypot(x - SHIPWRECK_POS.x, z - SHIPWRECK_POS.z) < 14.2) {
         return false;
       }
@@ -714,6 +726,13 @@ export class TropicalFlora {
         return;
       }
       if (isNearBuildingDoorwayOrPatio(x, z)) {
+        return;
+      }
+      if (
+        Math.abs(x - SIGNAL_BUNKER_POS.x) < 11.5 &&
+        z >= SIGNAL_BUNKER_POS.z - 11.5 &&
+        z <= SIGNAL_BUNKER_POS.z + 12.5
+      ) {
         return;
       }
       if (getDirtPathFactor(x, z) > 0.35) {

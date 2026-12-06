@@ -128,6 +128,11 @@ export class SurvivalState {
   public missionStage: MissionStage = 1;
   public readonly collectedFuseIds = new Set<string>();
   public rescueCompleted = false;
+  public safehouseLightsOn = true;
+  public hasBunkerKeycard = false;
+  public bunkerUnlocked = false;
+  public bunkerDiscovered = false;
+  public bunkerArchiveRead = false;
 
   private dirty = false;
   private autoSaveTimer = 0;
@@ -157,6 +162,11 @@ export class SurvivalState {
       this.placedCampfires.length = 0;
       this.placedTorches.length = 0;
       this.shipwreckPitLit = false;
+      this.safehouseLightsOn = true;
+      this.hasBunkerKeycard = false;
+      this.bunkerUnlocked = false;
+      this.bunkerDiscovered = false;
+      this.bunkerArchiveRead = false;
       return;
     }
 
@@ -284,6 +294,11 @@ export class SurvivalState {
       }
     }
     this.shipwreckPitLit = saved.shipwreckPitLit === true;
+    this.safehouseLightsOn = saved.safehouseLightsOn ?? true;
+    this.hasBunkerKeycard = saved.hasBunkerKeycard === true;
+    this.bunkerUnlocked = saved.bunkerUnlocked === true;
+    this.bunkerDiscovered = saved.bunkerDiscovered === true || this.bunkerUnlocked;
+    this.bunkerArchiveRead = saved.bunkerArchiveRead === true;
 
     this.dirty = false;
     this.autoSaveTimer = 0;
@@ -360,6 +375,11 @@ export class SurvivalState {
         }
         return out;
       }),
+      safehouseLightsOn: this.safehouseLightsOn,
+      hasBunkerKeycard: this.hasBunkerKeycard,
+      bunkerUnlocked: this.bunkerUnlocked,
+      bunkerDiscovered: this.bunkerDiscovered,
+      bunkerArchiveRead: this.bunkerArchiveRead,
     };
 
     writeSavedGame(payload);
@@ -833,6 +853,58 @@ export class SurvivalState {
     this.saveNow();
   }
 
+  public toggleSafehouseLights(): boolean {
+    this.safehouseLightsOn = !this.safehouseLightsOn;
+    this.saveNow();
+    return this.safehouseLightsOn;
+  }
+
+  public collectBunkerKeycard(): boolean {
+    if (this.hasBunkerKeycard) {
+      return false;
+    }
+    this.hasBunkerKeycard = true;
+    this.saveNow();
+    return true;
+  }
+
+  public markBunkerDiscovered(): boolean {
+    if (this.bunkerDiscovered) {
+      return false;
+    }
+    this.bunkerDiscovered = true;
+    this.saveNow();
+    return true;
+  }
+
+  public unlockSignalBunker(): boolean {
+    if (this.bunkerUnlocked) {
+      return false;
+    }
+    this.bunkerUnlocked = true;
+    this.bunkerDiscovered = true;
+    this.saveNow();
+    return true;
+  }
+
+  public markBunkerArchiveRead(): boolean {
+    if (this.bunkerArchiveRead) {
+      return false;
+    }
+    this.bunkerArchiveRead = true;
+    this.saveNow();
+    return true;
+  }
+
+  public isSignalBunkerVisibleOnMap(): boolean {
+    return (
+      this.bunkerDiscovered ||
+      this.hasBunkerKeycard ||
+      this.bunkerUnlocked ||
+      this.readNoteIds.has('note_watchtower')
+    );
+  }
+
   public getSavedZoneName(): ZoneName {
     return getZoneName(this.playerX, this.playerZ);
   }
@@ -884,6 +956,11 @@ export class SurvivalState {
     this.missionStage = 1;
     this.collectedFuseIds.clear();
     this.rescueCompleted = false;
+    this.safehouseLightsOn = true;
+    this.hasBunkerKeycard = false;
+    this.bunkerUnlocked = false;
+    this.bunkerDiscovered = false;
+    this.bunkerArchiveRead = false;
 
     this.dirty = false;
     this.autoSaveTimer = 0;

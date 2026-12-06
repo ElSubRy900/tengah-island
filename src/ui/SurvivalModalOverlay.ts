@@ -1,5 +1,6 @@
 import type { SurvivalState } from '../gameplay/SurvivalState';
 import {
+  CLASSIFIED_BUNKER_DOSSIER,
   CONSUMABLE_META,
   CONSUMABLE_ORDER,
   type ConsumableType,
@@ -434,6 +435,26 @@ export class SurvivalModalOverlay {
     this.syncVisibility();
   }
 
+  public openClassifiedDossier(dossier: LoreNoteDef, returnToBag = false): void {
+    this.returnToBagOnLoreClose = returnToBag;
+    this.bagOpen = false;
+    this.loreOpen = true;
+
+    this.loreZoneEl.textContent = 'SIGNAL BUNKER 04 • CLASSIFIED';
+    this.loreMetaEl.textContent = `${dossier.timestamp} • ${dossier.source}`;
+    this.loreTitleEl.textContent = dossier.title;
+    this.loreProgressEl.textContent = '🔐 CLASSIFIED ARCHIVE • BONUS DOSSIER';
+
+    this.loreBodyEl.replaceChildren();
+    for (let i = 0; i < dossier.paragraphs.length; i += 1) {
+      const p = document.createElement('p');
+      p.textContent = dossier.paragraphs[i];
+      this.loreBodyEl.append(p);
+    }
+
+    this.syncVisibility();
+  }
+
   public refreshIfOpen(state: SurvivalState): void {
     this.lastStateRef = state;
     if (this.bagOpen) {
@@ -657,6 +678,42 @@ export class SurvivalModalOverlay {
 
       this.notesPane.append(card);
     }
+
+    if (state.bunkerArchiveRead) {
+      const bonusCard = document.createElement('div');
+      bonusCard.className = 'note-row';
+
+      const bonusInfo = document.createElement('div');
+      bonusInfo.className = 'note-info';
+
+      const bonusHeader = document.createElement('div');
+      bonusHeader.className = 'note-header-line';
+
+      const bonusTitle = document.createElement('span');
+      bonusTitle.className = 'note-title';
+      bonusTitle.textContent = `🔐 ${CLASSIFIED_BUNKER_DOSSIER.title}`;
+
+      const bonusZone = document.createElement('span');
+      bonusZone.className = 'note-zone';
+      bonusZone.textContent = 'Bonus Dossier';
+
+      bonusHeader.append(bonusTitle, bonusZone);
+
+      const bonusDesc = document.createElement('span');
+      bonusDesc.className = 'note-excerpt';
+      bonusDesc.textContent = `${CLASSIFIED_BUNKER_DOSSIER.timestamp} — ${CLASSIFIED_BUNKER_DOSSIER.paragraphs[0]}`;
+
+      bonusInfo.append(bonusHeader, bonusDesc);
+
+      const readBonusBtn = document.createElement('button');
+      readBonusBtn.type = 'button';
+      readBonusBtn.className = 'note-read-btn touch-control-interactive';
+      readBonusBtn.dataset.noteId = CLASSIFIED_BUNKER_DOSSIER.id;
+      readBonusBtn.textContent = 'READ';
+
+      bonusCard.append(bonusInfo, readBonusBtn);
+      this.notesPane.append(bonusCard);
+    }
   }
 
   private syncVisibility(): void {
@@ -781,6 +838,10 @@ export class SurvivalModalOverlay {
     }
     e.stopPropagation();
     const noteId = btn.dataset.noteId;
+    if (noteId === CLASSIFIED_BUNKER_DOSSIER.id) {
+      this.openClassifiedDossier(CLASSIFIED_BUNKER_DOSSIER, true);
+      return;
+    }
     const note = LORE_NOTES.find((n) => n.id === noteId);
     if (note) {
       this.openLoreNote(note, this.lastStateRef.getReadNoteCount(), true);

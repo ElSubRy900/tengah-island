@@ -6,6 +6,8 @@ import {
 } from '../gameplay/SaveSystem';
 import {
   ISLAND_POIS,
+  SAFEHOUSE_POS,
+  SIGNAL_BUNKER_POS,
   type IslandPoi,
   type PoiIconType,
 } from '../world/Terrain';
@@ -130,6 +132,20 @@ export class CompassOverlay {
   private roverDomVisible = false;
   private lastRoverPx = Number.NaN;
   private lastRoverText = '';
+
+  private readonly safehouseEl: HTMLDivElement;
+  private readonly safehouseTextEl: HTMLSpanElement;
+  private safehouseDomVisible = false;
+  private lastSafehousePx = Number.NaN;
+  private lastSafehouseText = '';
+
+  private readonly bunkerEl: HTMLDivElement;
+  private readonly bunkerTextEl: HTMLSpanElement;
+  private bunkerTracked = false;
+  private bunkerUnlockedState = false;
+  private bunkerDomVisible = false;
+  private lastBunkerPx = Number.NaN;
+  private lastBunkerText = '';
 
   private readonly campfireSlots: CampfireMarkerSlot[] = [];
   private readonly questSlots: QuestMarkerSlot[] = [];
@@ -279,6 +295,30 @@ export class CompassOverlay {
     this.roverEl.append(this.roverTextEl);
     this.poiRow.append(this.roverEl);
 
+    // West Guesthouse Safehouse marker (🏠)
+    this.safehouseEl = document.createElement('div');
+    this.safehouseEl.id = 'hud-compass-safehouse';
+    this.safehouseEl.className = 'hud-compass-safehouse';
+    this.safehouseEl.style.display = 'none';
+
+    this.safehouseTextEl = document.createElement('span');
+    this.safehouseTextEl.className = 'hud-compass-safehouse-text';
+    this.safehouseTextEl.textContent = '🏠 --m';
+    this.safehouseEl.append(this.safehouseTextEl);
+    this.poiRow.append(this.safehouseEl);
+
+    // Hillside Signal Bunker marker (🔐 / 🔓)
+    this.bunkerEl = document.createElement('div');
+    this.bunkerEl.id = 'hud-compass-bunker';
+    this.bunkerEl.className = 'hud-compass-bunker';
+    this.bunkerEl.style.display = 'none';
+
+    this.bunkerTextEl = document.createElement('span');
+    this.bunkerTextEl.className = 'hud-compass-bunker-text';
+    this.bunkerTextEl.textContent = '🔐 --m';
+    this.bunkerEl.append(this.bunkerTextEl);
+    this.poiRow.append(this.bunkerEl);
+
     // Active Campfire markers (🔥)
     for (let i = 0; i < MAX_COMPASS_CAMPFIRES; i += 1) {
       const cEl = document.createElement('div');
@@ -414,6 +454,21 @@ export class CompassOverlay {
     if (moved) {
       this.lastYawApplied = Number.NaN;
     }
+  }
+
+  public setSignalBunkerState(visible: boolean, unlocked: boolean): void {
+    if (this.bunkerTracked === visible && this.bunkerUnlockedState === unlocked) {
+      return;
+    }
+    this.bunkerTracked = visible;
+    this.bunkerUnlockedState = unlocked;
+    if (!visible && this.bunkerDomVisible) {
+      this.bunkerEl.style.display = 'none';
+      this.bunkerDomVisible = false;
+    }
+    this.lastBunkerPx = Number.NaN;
+    this.lastBunkerText = '';
+    this.lastYawApplied = Number.NaN;
   }
 
   public setCampfires(campfires: readonly SavedCampfireCoords[]): void {
@@ -779,6 +834,100 @@ export class CompassOverlay {
       this.roverDomVisible = false;
     }
 
+    // Pass 0.79: West Guesthouse Safehouse marker (🏠)
+    {
+      const sdx = SAFEHOUSE_POS.x - playerX;
+      const sdz = SAFEHOUSE_POS.z - playerZ;
+      const sDist = Math.hypot(sdx, sdz);
+      const sBearing = Math.atan2(sdx, -sdz);
+      const sDelta = wrapAngleRad(sBearing - cameraBearing);
+      const sNorm = sDelta / COMPASS_HALF_FOV_RAD;
+      const sPx = Math.round(sNorm * halfW * 2) * 0.5;
+
+      let showSafe = sDist >= 6.5 && Math.abs(sNorm) <= 1.0;
+      if (showSafe) {
+        for (let j = 0; j < this.acceptedPxScratch.length; j += 1) {
+          if (Math.abs(sPx - this.acceptedPxScratch[j]) < POI_MIN_SPACING_PX) {
+            showSafe = false;
+            break;
+          }
+        }
+      }
+
+      if (!showSafe) {
+        if (this.safehouseDomVisible) {
+          this.safehouseEl.style.display = 'none';
+          this.safehouseDomVisible = false;
+        }
+      } else {
+        if (!this.safehouseDomVisible) {
+          this.safehouseEl.style.display = 'inline-flex';
+          this.safehouseDomVisible = true;
+        }
+        if (sPx !== this.lastSafehousePx) {
+          this.lastSafehousePx = sPx;
+          this.safehouseEl.style.transform = `translate3d(calc(-50% + ${sPx.toFixed(1)}px), 0, 0)`;
+        }
+        if (updateDistText || this.lastSafehouseText.length === 0) {
+          const label = `🏠 ${Math.round(sDist)}m`;
+          if (label !== this.lastSafehouseText) {
+            this.lastSafehouseText = label;
+            this.safehouseTextEl.textContent = label;
+          }
+        }
+        this.acceptedPxScratch.push(sPx);
+      }
+    }
+
+    // Pass 0.795: Secret Hillside Signal Bunker marker (🔐 / 🔓)
+    if (this.bunkerTracked) {
+      const kdx = SIGNAL_BUNKER_POS.x - playerX;
+      const kdz = SIGNAL_BUNKER_POS.z - playerZ;
+      const kDist = Math.hypot(kdx, kdz);
+      const kBearing = Math.atan2(kdx, -kdz);
+      const kDelta = wrapAngleRad(kBearing - cameraBearing);
+      const kNorm = kDelta / COMPASS_HALF_FOV_RAD;
+      const kPx = Math.round(kNorm * halfW * 2) * 0.5;
+
+      let showBunker = kDist >= 6.5 && Math.abs(kNorm) <= 1.0;
+      if (showBunker) {
+        for (let j = 0; j < this.acceptedPxScratch.length; j += 1) {
+          if (Math.abs(kPx - this.acceptedPxScratch[j]) < POI_MIN_SPACING_PX) {
+            showBunker = false;
+            break;
+          }
+        }
+      }
+
+      if (!showBunker) {
+        if (this.bunkerDomVisible) {
+          this.bunkerEl.style.display = 'none';
+          this.bunkerDomVisible = false;
+        }
+      } else {
+        if (!this.bunkerDomVisible) {
+          this.bunkerEl.style.display = 'inline-flex';
+          this.bunkerDomVisible = true;
+        }
+        if (kPx !== this.lastBunkerPx) {
+          this.lastBunkerPx = kPx;
+          this.bunkerEl.style.transform = `translate3d(calc(-50% + ${kPx.toFixed(1)}px), 0, 0)`;
+        }
+        if (updateDistText || this.lastBunkerText.length === 0) {
+          const icon = this.bunkerUnlockedState ? '🔓' : '🔐';
+          const label = `${icon} ${Math.round(kDist)}m`;
+          if (label !== this.lastBunkerText) {
+            this.lastBunkerText = label;
+            this.bunkerTextEl.textContent = label;
+          }
+        }
+        this.acceptedPxScratch.push(kPx);
+      }
+    } else if (this.bunkerDomVisible) {
+      this.bunkerEl.style.display = 'none';
+      this.bunkerDomVisible = false;
+    }
+
     // Pass 0.8: Active Campfire markers (🔥)
     for (let i = 0; i < this.campfireSlots.length; i += 1) {
       const cf = this.campfireSlots[i];
@@ -943,6 +1092,14 @@ export class CompassOverlay {
     this.boatDomVisible = false;
     this.lastBoatPx = Number.NaN;
     this.lastBoatText = '';
+    this.safehouseDomVisible = false;
+    this.lastSafehousePx = Number.NaN;
+    this.lastSafehouseText = '';
+    this.bunkerTracked = false;
+    this.bunkerUnlockedState = false;
+    this.bunkerDomVisible = false;
+    this.lastBunkerPx = Number.NaN;
+    this.lastBunkerText = '';
   }
 
   private measureTrack(): void {

@@ -12,7 +12,9 @@ import {
   LIGHTHOUSE_POS,
   PIER_BOUNDS,
   RADIO_TOWER_POS,
+  SAFEHOUSE_POS,
   SHIPWRECK_POS,
+  SIGNAL_BUNKER_POS,
   STREAM_SAMPLES,
   STREET_BOUNDS,
   type ZoneName,
@@ -35,6 +37,8 @@ export interface WorldMapData {
   roverPos?: RoverMapPose | null;
   campfires: readonly SavedCampfireCoords[];
   materials?: readonly MapResourceDot[];
+  showSignalBunker?: boolean;
+  signalBunkerUnlocked?: boolean;
 }
 
 export interface WorldMapCallbacks {
@@ -187,6 +191,8 @@ export class WorldMapModal {
       materials: data.materials
         ? data.materials.map((m) => ({ x: m.x, z: m.z, kind: m.kind }))
         : undefined,
+      showSignalBunker: data.showSignalBunker === true,
+      signalBunkerUnlocked: data.signalBunkerUnlocked === true,
     };
 
     this.isOpenState = true;
@@ -241,6 +247,8 @@ export class WorldMapModal {
       materials: data.materials
         ? data.materials.map((m) => ({ x: m.x, z: m.z, kind: m.kind }))
         : undefined,
+      showSignalBunker: data.showSignalBunker === true,
+      signalBunkerUnlocked: data.signalBunkerUnlocked === true,
     };
     this.syncHeaderAndFooter();
     this.redraw();
@@ -981,6 +989,103 @@ export class WorldMapModal {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('🔥', cx, cy + 0.5);
+      ctx.restore();
+    }
+
+    // 5.8 Personal West Guesthouse Safehouse (🏠)
+    {
+      const sx = clamp(toX(SAFEHOUSE_POS.x), 14, cssSize - 14);
+      const sy = clamp(toY(SAFEHOUSE_POS.z), 14, cssSize - 14);
+
+      ctx.save();
+      const sHalo = ctx.createRadialGradient(sx, sy, 2, sx, sy, 13);
+      sHalo.addColorStop(0, 'rgba(255, 214, 128, 0.72)');
+      sHalo.addColorStop(1, 'rgba(255, 214, 128, 0)');
+      ctx.fillStyle = sHalo;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 13, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(34, 24, 14, 0.92)';
+      ctx.strokeStyle = 'rgba(246, 206, 118, 0.92)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '10.5px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🏠', sx, sy + 0.5);
+
+      const safeTag = '🏠 Safehouse';
+      ctx.font = '700 8.5px Inter, system-ui, sans-serif';
+      const stw = ctx.measureText(safeTag).width + 8;
+      const tagX = clamp(sx, stw * 0.5 + 6, cssSize - stw * 0.5 - 6);
+      const tagY = clamp(sy + 14, 14, cssSize - 14);
+      ctx.fillStyle = 'rgba(28, 20, 12, 0.9)';
+      ctx.strokeStyle = 'rgba(246, 206, 118, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(tagX - stw * 0.5, tagY - 6.5, stw, 13, 4.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff2cf';
+      ctx.fillText(safeTag, tagX, tagY + 0.5);
+      ctx.restore();
+    }
+
+    // 5.9 Secret Hillside Signal Bunker (🔐 / 🔓 shown once discovered or hinted)
+    if (data.showSignalBunker) {
+      const bx = clamp(toX(SIGNAL_BUNKER_POS.x), 14, cssSize - 14);
+      const by = clamp(toY(SIGNAL_BUNKER_POS.z), 14, cssSize - 14);
+      const bunkerUnlocked = data.signalBunkerUnlocked === true;
+      const badgeIcon = bunkerUnlocked ? '🔓' : '🔐';
+
+      ctx.save();
+      const bHalo = ctx.createRadialGradient(bx, by, 2, bx, by, 14);
+      bHalo.addColorStop(
+        0,
+        bunkerUnlocked ? 'rgba(98, 245, 200, 0.78)' : 'rgba(98, 228, 255, 0.76)',
+      );
+      bHalo.addColorStop(1, 'rgba(98, 228, 255, 0)');
+      ctx.fillStyle = bHalo;
+      ctx.beginPath();
+      ctx.arc(bx, by, 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(14, 24, 34, 0.94)';
+      ctx.strokeStyle = bunkerUnlocked
+        ? 'rgba(110, 248, 204, 0.92)'
+        : 'rgba(98, 228, 255, 0.92)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(bx, by, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '10.5px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeIcon, bx, by + 0.5);
+
+      const bTag = `${badgeIcon} Signal Bunker`;
+      ctx.font = '700 8.5px Inter, system-ui, sans-serif';
+      const btw = ctx.measureText(bTag).width + 8;
+      const tagX = clamp(bx, btw * 0.5 + 6, cssSize - btw * 0.5 - 6);
+      const tagY = clamp(by + 14, 14, cssSize - 14);
+      ctx.fillStyle = 'rgba(12, 22, 32, 0.92)';
+      ctx.strokeStyle = bunkerUnlocked
+        ? 'rgba(110, 248, 204, 0.78)'
+        : 'rgba(98, 228, 255, 0.78)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(tagX - btw * 0.5, tagY - 6.5, btw, 13, 4.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#d8fbff';
+      ctx.fillText(bTag, tagX, tagY + 0.5);
       ctx.restore();
     }
 

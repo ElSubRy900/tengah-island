@@ -76,6 +76,11 @@ export interface SavedGameData {
   campfires?: SavedCampfireCoords[];
   shipwreckPitLit?: boolean;
   torches?: SavedTorchCoords[];
+  safehouseLightsOn?: boolean;
+  hasBunkerKeycard?: boolean;
+  bunkerUnlocked?: boolean;
+  bunkerDiscovered?: boolean;
+  bunkerArchiveRead?: boolean;
 }
 
 const VALID_TIME_PRESETS: ReadonlySet<string> = new Set<TimePreset>([
@@ -367,6 +372,13 @@ export function loadSavedGame(): SavedGameData | null {
       }
       data.torches = torches;
     }
+
+    data.safehouseLightsOn =
+      typeof record.safehouseLightsOn === 'boolean' ? record.safehouseLightsOn : true;
+    data.hasBunkerKeycard = record.hasBunkerKeycard === true;
+    data.bunkerUnlocked = record.bunkerUnlocked === true;
+    data.bunkerDiscovered = record.bunkerDiscovered === true || data.bunkerUnlocked;
+    data.bunkerArchiveRead = record.bunkerArchiveRead === true;
 
     return data;
   } catch {

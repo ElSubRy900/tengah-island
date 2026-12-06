@@ -1062,6 +1062,136 @@ export class SoundSystem {
     this.playTone(880.0, now + 0.38, 0.62, 0.07, 'sine');
   }
 
+  public playLightSwitchClick(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    this.playTone(1480, now, 0.028, 0.08, 'triangle');
+    this.playTone(640, now + 0.018, 0.036, 0.055, 'square');
+  }
+
+  public playKeycardPickup(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    this.playTone(783.99, now, 0.09, 0.075, 'sine');
+    this.playTone(1046.5, now + 0.07, 0.11, 0.08, 'sine');
+    this.playTone(1318.51, now + 0.14, 0.24, 0.085, 'triangle');
+  }
+
+  public playBlastDoorHydraulicOpen(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+
+    // 1. Electronic RFID badge acceptance double-beep
+    this.playTone(987.77, now, 0.08, 0.07, 'sine');
+    this.playTone(1318.51, now + 0.11, 0.14, 0.085, 'sine');
+
+    // 2. Pneumatic seal release hiss
+    if (this.whiteNoiseBuffer) {
+      const hissSrc = this.ctx.createBufferSource();
+      hissSrc.buffer = this.whiteNoiseBuffer;
+      hissSrc.loop = true;
+
+      const hissFilter = this.ctx.createBiquadFilter();
+      hissFilter.type = 'bandpass';
+      hissFilter.Q.value = 1.1;
+      hissFilter.frequency.setValueAtTime(2400, now + 0.2);
+      hissFilter.frequency.exponentialRampToValueAtTime(520, now + 0.78);
+
+      const hissGain = this.ctx.createGain();
+      hissGain.gain.setValueAtTime(0.0001, now + 0.2);
+      hissGain.gain.linearRampToValueAtTime(0.085, now + 0.26);
+      hissGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+
+      hissSrc.connect(hissFilter);
+      hissFilter.connect(hissGain);
+      hissGain.connect(this.sfxBus);
+      hissSrc.onended = () => {
+        hissSrc.onended = null;
+        try {
+          hissSrc.disconnect();
+          hissFilter.disconnect();
+          hissGain.disconnect();
+        } catch {
+          // Ignore already disconnected audio nodes
+        }
+      };
+      hissSrc.start(now + 0.2, Math.random() * 0.5);
+      hissSrc.stop(now + 0.84);
+    }
+
+    // 3. Deep hydraulic piston & heavy sliding steel door rumble
+    const slideStart = now + 0.28;
+    const slideDur = 1.85;
+    const slideFilter = this.ctx.createBiquadFilter();
+    slideFilter.type = 'lowpass';
+    slideFilter.Q.value = 1.4;
+    slideFilter.frequency.setValueAtTime(220, slideStart);
+    slideFilter.frequency.linearRampToValueAtTime(380, slideStart + 0.45);
+    slideFilter.frequency.exponentialRampToValueAtTime(140, slideStart + slideDur);
+
+    const slideBus = this.ctx.createGain();
+    slideBus.gain.setValueAtTime(0.0001, slideStart);
+    slideBus.gain.linearRampToValueAtTime(0.16, slideStart + 0.2);
+    slideBus.gain.linearRampToValueAtTime(0.13, slideStart + slideDur * 0.75);
+    slideBus.gain.exponentialRampToValueAtTime(0.0001, slideStart + slideDur);
+
+    slideFilter.connect(slideBus);
+    slideBus.connect(this.sfxBus);
+
+    const oscLow = this.ctx.createOscillator();
+    oscLow.type = 'sawtooth';
+    oscLow.frequency.setValueAtTime(58, slideStart);
+    oscLow.frequency.linearRampToValueAtTime(44, slideStart + slideDur);
+
+    const oscSub = this.ctx.createOscillator();
+    oscSub.type = 'triangle';
+    oscSub.frequency.setValueAtTime(86, slideStart);
+    oscSub.frequency.linearRampToValueAtTime(66, slideStart + slideDur);
+
+    const subGain = this.ctx.createGain();
+    subGain.gain.value = 0.7;
+
+    oscLow.connect(slideFilter);
+    oscSub.connect(subGain);
+    subGain.connect(slideFilter);
+
+    oscLow.onended = () => {
+      oscLow.onended = null;
+      try {
+        oscLow.disconnect();
+        oscSub.disconnect();
+        subGain.disconnect();
+        slideFilter.disconnect();
+        slideBus.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    oscSub.onended = () => {
+      oscSub.onended = null;
+      try {
+        oscSub.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+
+    oscLow.start(slideStart);
+    oscSub.start(slideStart);
+    oscLow.stop(slideStart + slideDur + 0.04);
+    oscSub.stop(slideStart + slideDur + 0.04);
+
+    // 4. Heavy steel latch end-stop thud
+    this.playTone(88, now + 2.06, 0.2, 0.11, 'triangle');
+    this.playTone(132, now + 2.07, 0.14, 0.06, 'sine');
+  }
+
   private playShipHornBlast(
     startOffsetSec: number,
     gainScale: number,

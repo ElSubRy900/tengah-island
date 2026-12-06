@@ -39,6 +39,7 @@ interface DistanceCullEntry {
 
 interface ShophouseSpec {
   name: string;
+  signIndex: number;
   cx: number;
   cz: number;
   yaw: number; // 0 faces +X, Math.PI faces -X, Math.PI/2 faces -Z, -Math.PI/2 faces +Z
@@ -61,6 +62,7 @@ const MICRO_CULL_DIST = 95;
 const SHOPHOUSE_SPECS: readonly ShophouseSpec[] = [
   {
     name: 'HarborProvisionShophouse',
+    signIndex: 0,
     cx: 10.6,
     cz: 48,
     yaw: Math.PI,
@@ -79,6 +81,7 @@ const SHOPHOUSE_SPECS: readonly ShophouseSpec[] = [
   },
   {
     name: 'MarineSupplyShop',
+    signIndex: 1,
     cx: -10.6,
     cz: 46,
     yaw: 0,
@@ -97,6 +100,7 @@ const SHOPHOUSE_SPECS: readonly ShophouseSpec[] = [
   },
   {
     name: 'TerracottaMerchantHouse',
+    signIndex: 2,
     cx: 10.6,
     cz: -38,
     yaw: Math.PI,
@@ -115,6 +119,7 @@ const SHOPHOUSE_SPECS: readonly ShophouseSpec[] = [
   },
   {
     name: 'CoastalPostStation',
+    signIndex: 3,
     cx: -10.6,
     cz: -36,
     yaw: 0,
@@ -132,25 +137,8 @@ const SHOPHOUSE_SPECS: readonly ShophouseSpec[] = [
     cullRegion: 'north',
   },
   {
-    name: 'WestAvenueGuesthouse',
-    cx: -36,
-    cz: 10.6,
-    yaw: Math.PI / 2,
-    widthDepth: 6.4,
-    frontSpan: 8.4,
-    stories: 2,
-    wallColor: 0x9cb3ab,
-    trimColor: 0xe6dac4,
-    roofColor: 0x6f4335,
-    shutterColor: 0x5f4232,
-    signColor: 0x664935,
-    hasBalcony: false,
-    litGroundWindowIndex: null,
-    litUpperWindowIndex: 2,
-    cullRegion: 'avenue',
-  },
-  {
     name: 'EastAvenueHardware',
+    signIndex: 5,
     cx: 40,
     cz: -10.6,
     yaw: -Math.PI / 2,
@@ -208,6 +196,15 @@ export const MAP_BUILDING_FOOTPRINTS: readonly MapBuildingFootprint[] = [
     kind: 'enterable',
   },
   {
+    id: 'west_guesthouse',
+    label: 'SAFEHOUSE',
+    minX: -41.4,
+    maxX: -31.0,
+    minZ: 5.5,
+    maxZ: 15.8,
+    kind: 'enterable',
+  },
+  {
     id: 'bus_shelter',
     minX: -11.4,
     maxX: -7.2,
@@ -239,6 +236,8 @@ export const TOWN_EXCLUSION_BOXES: readonly ExclusionBox[] = [
   { minX: 11.6, maxX: 25.4, minZ: -22.4, maxZ: -6.0 },
   // Bus Interchange shelter & bay
   { minX: -12.4, maxX: -5.8, minZ: 11.8, maxZ: 21.4 },
+  // Enterable 2-Storey West Guesthouse Safehouse + front porch
+  { minX: -42.4, maxX: -30.0, minZ: 5.0, maxZ: 16.8 },
   // Shophouse footprints
   ...SHOPHOUSE_SPECS.map((s) => {
     const isZRotated = Math.abs(Math.sin(s.yaw)) > 0.5;
@@ -3851,7 +3850,7 @@ export class TownProps {
       // Signboard backing (batched) + distance-culled textured faceplate
       pushLocal(macroTrimParts, signBackBase, frontX + 0.1, 2.98, 0, 0, 0, 0, 1, 1, 1, s.signColor);
 
-      const signTex = textures.shophouseSigns[i % textures.shophouseSigns.length];
+      const signTex = textures.shophouseSigns[s.signIndex % textures.shophouseSigns.length];
       const signFaceMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           map: signTex,
@@ -4453,7 +4452,7 @@ export class TownProps {
         [-11.35, TOWN_ELEVATION, -13.75, 0.8, 0x3b6b6c],
         [7.15, TOWN_ELEVATION, 51.4, 1.7, 0x8f4632],
         [-7.15, TOWN_ELEVATION, -32.8, 2.4, 0x456056],
-        [-32.5, TOWN_ELEVATION, 7.15, 0.3, 0x9c7634],
+        [-29.8, TOWN_ELEVATION, 7.6, 0.3, 0x9c7634],
         [36.5, TOWN_ELEVATION, -7.15, 1.9, 0x994b34],
       ],
       0,

@@ -101,6 +101,19 @@ export const ROVER_HOME_POSE = {
   yaw: Math.PI,
 } as const;
 
+export const SAFEHOUSE_POS = {
+  x: -36.2,
+  z: 11.6,
+  entryZ: 7.4,
+} as const;
+
+export const SIGNAL_BUNKER_POS = {
+  x: 18,
+  z: -118,
+  floorY: 14.35,
+  entryZ: -112.8,
+} as const;
+
 export const ISLAND_POIS: readonly IslandPoi[] = [
   {
     id: 'pier',
@@ -624,6 +637,20 @@ export function getTerrainHeight(x: number, z: number): number {
   const eastAbutDist = Math.hypot(x - BRIDGE_BOUNDS.maxX, z - BRIDGE_BOUNDS.centerZ);
   if (eastAbutDist < 6.2) {
     height = THREE.MathUtils.lerp(height, 2.32, smoothstep(6.2, 1.8, eastAbutDist));
+  }
+
+  // Flat hillside cut for Secret Signal Bunker chamber (x: 13..23, z: -123..-113) + entry apron (z: -113..-110)
+  const bDx = Math.max(0, Math.abs(x - SIGNAL_BUNKER_POS.x) - 6.2);
+  const bDz =
+    z < SIGNAL_BUNKER_POS.z - 6.2
+      ? SIGNAL_BUNKER_POS.z - 6.2 - z
+      : z > SIGNAL_BUNKER_POS.z + 8.2
+        ? z - (SIGNAL_BUNKER_POS.z + 8.2)
+        : 0;
+  const bunkerPadDist = Math.hypot(bDx, bDz);
+  if (bunkerPadDist < 7.0) {
+    const bunkerFlatT = 1 - smoothstep(0.0, 7.0, bunkerPadDist);
+    height = THREE.MathUtils.lerp(height, SIGNAL_BUNKER_POS.floorY - 0.17, bunkerFlatT);
   }
 
   return height;

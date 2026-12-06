@@ -13,6 +13,7 @@ import { FoliageSystem } from './FoliageSystem';
 import { OceanSurface } from './Ocean';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
 import { type FerryMapPose, RescueFerry } from './RescueFerry';
+import { SignalBunker } from './SignalBunker';
 import {
   BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
@@ -32,6 +33,7 @@ import {
   type WeatherState,
   WeatherSystem,
 } from './WeatherSystem';
+import { WestGuesthouseSafehouse } from './WestGuesthouseSafehouse';
 import { WildlifeSystem } from './WildlifeSystem';
 import { ZoneLandmarks } from './ZoneLandmarks';
 
@@ -84,6 +86,8 @@ export class IslandWorld {
   private atmosphere: AtmosphereSystem | null = null;
   private ocean: OceanSurface | null = null;
   private townProps: TownProps | null = null;
+  private safehouse: WestGuesthouseSafehouse | null = null;
+  private signalBunker: SignalBunker | null = null;
   private landmarks: ZoneLandmarks | null = null;
   private foliage: FoliageSystem | null = null;
   private tropicalFlora: TropicalFlora | null = null;
@@ -111,6 +115,7 @@ export class IslandWorld {
   private lighthouseCalibratedLevel = 0;
 
   private readonly seabirds: SeabirdRig[] = [];
+  private readonly worldSeats: SeatAnchor[] = [];
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
   private readonly geometriesToDispose: THREE.BufferGeometry[] = [];
   private readonly materialsToDispose: THREE.Material[] = [];
@@ -156,6 +161,23 @@ export class IslandWorld {
     this.townProps.updateNightLighting(atmState.lampFactor, atmState.windowFactor, 0, 0, 0);
     this.rootGroup.add(this.townProps.group);
 
+    this.safehouse = new WestGuesthouseSafehouse(this.collisionWorld, this.textures);
+    this.rootGroup.add(this.safehouse.group);
+
+    this.signalBunker = new SignalBunker(this.collisionWorld, this.textures);
+    this.rootGroup.add(this.signalBunker.group);
+
+    this.worldSeats.length = 0;
+    for (let i = 0; i < this.townProps.seatAnchors.length; i += 1) {
+      this.worldSeats.push(this.townProps.seatAnchors[i]);
+    }
+    for (let i = 0; i < this.safehouse.seatAnchors.length; i += 1) {
+      this.worldSeats.push(this.safehouse.seatAnchors[i]);
+    }
+    for (let i = 0; i < this.signalBunker.seatAnchors.length; i += 1) {
+      this.worldSeats.push(this.signalBunker.seatAnchors[i]);
+    }
+
     this.landmarks = new ZoneLandmarks(this.collisionWorld, this.textures);
     this.landmarks.update(0, atmState);
     this.rootGroup.add(this.landmarks.group);
@@ -171,8 +193,12 @@ export class IslandWorld {
 
     this.weather = new WeatherSystem();
     this.weather.registerShelters(this.townProps.roofShelters);
+    this.weather.registerShelters(this.safehouse.roofShelters);
+    this.weather.registerShelters(this.signalBunker.roofShelters);
     this.weather.registerShelters(this.landmarks.roofShelters);
     this.weather.registerWetSurfaces(this.townProps.wetSurfaces);
+    this.weather.registerWetSurfaces(this.safehouse.wetSurfaces);
+    this.weather.registerWetSurfaces(this.signalBunker.wetSurfaces);
     this.weather.registerWetSurfaces(this.landmarks.wetSurfaces);
     this.weather.registerWetSurfaces([
       {
@@ -215,7 +241,19 @@ export class IslandWorld {
   }
 
   public getWorldSeats(): readonly SeatAnchor[] {
-    return this.townProps ? this.townProps.seatAnchors : [];
+    return this.worldSeats;
+  }
+
+  public setSafehouseLightsOn(on: boolean, instant = false): void {
+    this.safehouse?.setLightsOn(on, instant);
+  }
+
+  public setBunkerKeycardVisible(visible: boolean): void {
+    this.safehouse?.setKeycardVisible(visible);
+  }
+
+  public setSignalBunkerUnlocked(unlocked: boolean, instant = false): void {
+    this.signalBunker?.setUnlocked(unlocked, instant);
   }
 
   public setPowerRestored(restored: boolean, instant = false): void {
@@ -384,6 +422,8 @@ export class IslandWorld {
         wetness,
         deltaSeconds,
       );
+      this.safehouse?.update(deltaSeconds, elapsedSeconds, atm.lampFactor);
+      this.signalBunker?.update(deltaSeconds, elapsedSeconds);
       this.landmarks?.update(elapsedSeconds, atm);
       this.weather?.syncRainTint(atm);
       this.rescueFerry?.update(deltaSeconds, elapsedSeconds, atm);
@@ -437,6 +477,8 @@ export class IslandWorld {
         }
       }
     } else {
+      this.safehouse?.update(deltaSeconds, elapsedSeconds, 0.2);
+      this.signalBunker?.update(deltaSeconds, elapsedSeconds);
       this.landmarks?.update(elapsedSeconds, null);
       this.rescueFerry?.update(deltaSeconds, elapsedSeconds, null);
     }
@@ -500,6 +542,14 @@ export class IslandWorld {
 
     this.townProps?.dispose();
     this.townProps = null;
+
+    this.safehouse?.dispose();
+    this.safehouse = null;
+
+    this.signalBunker?.dispose();
+    this.signalBunker = null;
+
+    this.worldSeats.length = 0;
 
     this.landmarks?.dispose();
     this.landmarks = null;
