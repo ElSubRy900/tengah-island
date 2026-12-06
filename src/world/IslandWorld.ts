@@ -10,10 +10,7 @@ import { CoastalBirds } from './CoastalBirds';
 import { CollisionWorld } from './CollisionWorld';
 import { EnvironmentHdri } from './EnvironmentHdri';
 import { FoliageSystem } from './FoliageSystem';
-import {
-  applyBoulderTriplanarShader,
-  createSculptedMossyBoulderGeometry,
-} from './GeometryUtils';
+import { loadNatureGlb, type NatureModelTemplate } from './NatureAssetLoader';
 import { OceanSurface } from './Ocean';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
 import { type FerryMapPose, RescueFerry } from './RescueFerry';
@@ -130,8 +127,11 @@ export class IslandWorld {
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
   private readonly geometriesToDispose: THREE.BufferGeometry[] = [];
   private readonly materialsToDispose: THREE.Material[] = [];
+  private readonly loadedNatureTemplates: NatureModelTemplate[] = [];
+  private disposed = false;
 
   public init(scene: THREE.Scene, renderer?: THREE.WebGLRenderer): void {
+    this.disposed = false;
     this.collisionWorld.clear();
     this.lighthouseCalibratedTarget = 0;
     this.lighthouseCalibratedLevel = 0;
@@ -196,7 +196,7 @@ export class IslandWorld {
     this.landmarks.update(0, atmState);
     this.rootGroup.add(this.landmarks.group);
 
-    this.foliage = new FoliageSystem(this.textures, this.floraWindUniforms);
+    this.foliage = new FoliageSystem(this.floraWindUniforms);
     this.rootGroup.add(this.foliage.group);
 
     this.tropicalFlora = new TropicalFlora(
@@ -210,6 +210,7 @@ export class IslandWorld {
     this.rootGroup.add(this.particles.mesh);
 
     this.weather = new WeatherSystem();
+    this.landmarks.attachWeather(this.weather);
     this.weather.registerShelters(this.townProps.roofShelters);
     this.weather.registerShelters(this.safehouse.roofShelters);
     this.weather.registerShelters(this.signalBunker.roofShelters);
@@ -238,7 +239,7 @@ export class IslandWorld {
     this.rootGroup.add(this.rescueFerry.group);
 
     this.buildLighthouse(this.rootGroup, this.textures);
-    this.buildShorelineBoulders(this.rootGroup, this.textures);
+    this.buildShorelineBoulders(this.rootGroup);
 
     this.fallbackSeabirdsGroup = new THREE.Group();
     this.fallbackSeabirdsGroup.name = 'FallbackProceduralSeabirds';
@@ -540,6 +541,7 @@ export class IslandWorld {
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.environmentHdri?.dispose();
     this.environmentHdri = null;
 
@@ -598,6 +600,9 @@ export class IslandWorld {
     for (let i = 0; i < this.materialsToDispose.length; i += 1) {
       this.materialsToDispose[i].dispose();
     }
+    for (let i = 0; i < this.loadedNatureTemplates.length; i += 1) {
+      this.loadedNatureTemplates[i].dispose();
+    }
 
     this.textures?.dispose();
     this.textures = null;
@@ -605,6 +610,7 @@ export class IslandWorld {
     this.instancedMeshes.length = 0;
     this.geometriesToDispose.length = 0;
     this.materialsToDispose.length = 0;
+    this.loadedNatureTemplates.length = 0;
     this.seabirds.length = 0;
     this.beaconCoreBeams.length = 0;
     this.collisionWorld.clear();
@@ -884,46 +890,13 @@ export class IslandWorld {
     this.collisionWorld.addCameraCylinder(lx, lz, 2.45, baseHeight, baseHeight + 13.8);
   }
 
-  private buildShorelineBoulders(
-    parent: THREE.Group,
-    textures: ProceduralTextureLibrary,
-  ): void {
-    const boulderGeo = this.trackGeometry(
-      createSculptedMossyBoulderGeometry({ seed: 1.7, mossStrength: 0.88 }),
-    );
-    const boulderMat = this.trackMaterial(
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        map: textures.graniteRock.map,
-        roughnessMap: textures.graniteRock.roughnessMap,
-        normalMap: textures.graniteRock.normalMap,
-        normalScale: new THREE.Vector2(0.85, 0.85),
-        roughness: 0.94,
-        metalness: 0.03,
-        envMapIntensity: 0.28,
-        vertexColors: true,
-        flatShading: false,
-      }),
-    );
-    applyBoulderTriplanarShader(boulderMat);
-    this.weather?.registerWetSurfaces([
-      {
-        material: boulderMat,
-        dryRoughness: 0.94,
-        wetRoughness: 0.44,
-        dryEnvMapIntensity: 0.28,
-        wetEnvMapIntensity: 0.62,
-        dryColorHex: 0xffffff,
-        wetColorHex: 0xcfd4ce,
-      },
-    ]);
-
+  private buildShorelineBoulders(parent: THREE.Group): void {
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 91.7 + 143.3) * 43758.5453;
       return v - Math.floor(v);
     };
 
-    const tintPalette = [0xf7f5ef, 0xebe8e0, 0xf2f4ee, 0xe2e5df];
+    const tintPalette = [0xffffff, 0xf2efe8, 0xf6f6f0, 0xeae7df];
     const buckets: Record<
       'NW' | 'NE' | 'SW' | 'SE',
       Array<{ matrix: THREE.Matrix4; colorHex: number }>
@@ -973,14 +946,15 @@ export class IslandWorld {
         continue;
       }
 
-      const sx = 1.0 + rand(i * 5 + 1) * 1.65;
-      const sy = 0.72 + rand(i * 5 + 2) * 0.95;
-      const sz = 1.0 + rand(i * 5 + 3) * 1.55;
-      const rotY = rand(i * 5 + 4) * Math.PI * 2;
-      const tiltX = (rand(i * 5 + 5) - 0.5) * 0.22;
-      const tiltZ = (rand(i * 5 + 6) - 0.5) * 0.22;
+      const baseScale = 0.85 + rand(i * 5 + 1) * 1.15;
+      const sx = baseScale * (0.9 + rand(i * 5 + 2) * 0.25);
+      const sy = baseScale * (1.25 + rand(i * 5 + 3) * 0.6);
+      const sz = baseScale * (0.9 + rand(i * 5 + 4) * 0.25);
+      const rotY = rand(i * 5 + 5) * Math.PI * 2;
+      const tiltX = (rand(i * 5 + 6) - 0.5) * 0.2;
+      const tiltZ = (rand(i * 5 + 7) - 0.5) * 0.2;
 
-      dummy.position.set(x, y + sy * 0.22, z);
+      dummy.position.set(x, y - sy * 0.14, z);
       dummy.rotation.set(tiltX, rotY, tiltZ);
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
@@ -999,35 +973,73 @@ export class IslandWorld {
       });
       totalPlaced += 1;
 
-      this.collisionWorld.addCircle(x, z, Math.max(sx, sz) * 0.8);
+      this.collisionWorld.addCircle(x, z, Math.max(sx, sz) * 0.88);
     }
 
-    const tintColor = new THREE.Color();
-    const quadrantOrder: ReadonlyArray<'NW' | 'NE' | 'SW' | 'SE'> = ['NW', 'NE', 'SW', 'SE'];
-    for (let q = 0; q < quadrantOrder.length; q += 1) {
-      const quadKey = quadrantOrder[q];
-      const items = buckets[quadKey];
-      if (items.length === 0) {
-        continue;
+    void this.loadShorelineBoulderGlb(parent, buckets);
+  }
+
+  private async loadShorelineBoulderGlb(
+    parent: THREE.Group,
+    buckets: Record<'NW' | 'NE' | 'SW' | 'SE', Array<{ matrix: THREE.Matrix4; colorHex: number }>>,
+  ): Promise<void> {
+    try {
+      const template = await loadNatureGlb('models/nature/boulder.glb', {
+        targetMaxHoriz: 1.9,
+        recenterHoriz: true,
+        foliageNormalBias: 'none',
+      });
+      if (this.disposed) {
+        template.dispose();
+        return;
       }
-      const boulders = new THREE.InstancedMesh(boulderGeo, boulderMat, items.length);
-      boulders.name = `InstancedShorelineBoulders_${quadKey}`;
-      boulders.castShadow = true;
-      boulders.receiveShadow = true;
-      boulders.frustumCulled = true;
-      for (let i = 0; i < items.length; i += 1) {
-        boulders.setMatrixAt(i, items[i].matrix);
-        tintColor.setHex(items[i].colorHex);
-        boulders.setColorAt(i, tintColor);
+      this.loadedNatureTemplates.push(template);
+
+      const tintColor = new THREE.Color();
+      const quadrantOrder: ReadonlyArray<'NW' | 'NE' | 'SW' | 'SE'> = ['NW', 'NE', 'SW', 'SE'];
+
+      for (let p = 0; p < template.primitives.length; p += 1) {
+        const prim = template.primitives[p];
+        this.weather?.registerWetSurfaces([
+          {
+            material: prim.material,
+            dryRoughness: 0.92,
+            wetRoughness: 0.42,
+            dryEnvMapIntensity: 0.28,
+            wetEnvMapIntensity: 0.62,
+            dryColorHex: 0xffffff,
+            wetColorHex: 0xcfd4ce,
+          },
+        ]);
+
+        for (let q = 0; q < quadrantOrder.length; q += 1) {
+          const quadKey = quadrantOrder[q];
+          const items = buckets[quadKey];
+          if (items.length === 0) {
+            continue;
+          }
+          const boulders = new THREE.InstancedMesh(prim.geometry, prim.material, items.length);
+          boulders.name = `InstancedShorelineBoulders_${p}_${quadKey}`;
+          boulders.castShadow = true;
+          boulders.receiveShadow = true;
+          boulders.frustumCulled = true;
+          for (let i = 0; i < items.length; i += 1) {
+            boulders.setMatrixAt(i, items[i].matrix);
+            tintColor.setHex(items[i].colorHex);
+            boulders.setColorAt(i, tintColor);
+          }
+          boulders.instanceMatrix.needsUpdate = true;
+          if (boulders.instanceColor) {
+            boulders.instanceColor.needsUpdate = true;
+          }
+          boulders.computeBoundingBox();
+          boulders.computeBoundingSphere();
+          this.instancedMeshes.push(boulders);
+          parent.add(boulders);
+        }
       }
-      boulders.instanceMatrix.needsUpdate = true;
-      if (boulders.instanceColor) {
-        boulders.instanceColor.needsUpdate = true;
-      }
-      boulders.computeBoundingBox();
-      boulders.computeBoundingSphere();
-      this.instancedMeshes.push(boulders);
-      parent.add(boulders);
+    } catch (err) {
+      console.warn('[IslandWorld] Failed to load models/nature/boulder.glb:', err);
     }
   }
 

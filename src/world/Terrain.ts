@@ -825,13 +825,13 @@ export function createIslandTerrainMesh(
   const submergedSand = new THREE.Color(0x7c6c52);
   const wetSand = new THREE.Color(0xc4a878);
   const dryBeachSand = new THREE.Color(0xe4ce9e);
-  const coastalGrass = new THREE.Color(0x688649);
-  const lushHillGrass = new THREE.Color(0x4b6e3b);
-  const rainforestEmerald = new THREE.Color(0x3a6434);
-  const cliffRock = new THREE.Color(0x7d746a);
-  const riverBedStone = new THREE.Color(0x7c7d6d);
-  const packedDirt = new THREE.Color(0xa3825c);
-  const townVergeGrass = new THREE.Color(0x728a4c);
+  const coastalGrass = new THREE.Color(0xc2caa6);
+  const lushHillGrass = new THREE.Color(0x9fb289);
+  const rainforestEmerald = new THREE.Color(0x88a178);
+  const cliffRock = new THREE.Color(0xb6afa5);
+  const riverBedStone = new THREE.Color(0xb2b3a5);
+  const packedDirt = new THREE.Color(0xd8c3a2);
+  const townVergeGrass = new THREE.Color(0xc7cda9);
   const tempColor = new THREE.Color();
 
   for (let row = 0; row < vertsPerSide; row += 1) {
@@ -917,7 +917,7 @@ export function createIslandTerrainMesh(
     metalness: 0.02,
   });
 
-  material.customProgramCacheKey = (): string => 'tengah-terrain-pbr-v2';
+  material.customProgramCacheKey = (): string => 'tengah-terrain-pbr-v3';
   material.onBeforeCompile = (shader): void => {
     shader.uniforms.uSandMap = { value: textures.terrainSand.map };
     shader.uniforms.uSandRoughnessMap = { value: textures.terrainSand.roughnessMap };
@@ -943,7 +943,13 @@ export function createIslandTerrainMesh(
         '#include <map_fragment>',
         [
           '#ifdef USE_MAP',
-          '  vec4 grassDiffuse = texture2D( map, vMapUv );',
+          '  vec2 macroGrassUv = vec2(',
+          '    vMapUv.x * 0.23 - vMapUv.y * 0.17,',
+          '    vMapUv.x * 0.17 + vMapUv.y * 0.23',
+          '  );',
+          '  vec4 grassNear = texture2D( map, vMapUv );',
+          '  vec4 grassMacro = texture2D( map, macroGrassUv );',
+          '  vec4 grassDiffuse = mix( grassNear, grassMacro, 0.34 );',
           '  vec4 sandDiffuse = texture2D( uSandMap, vMapUv );',
           '  diffuseColor *= mix( grassDiffuse, sandDiffuse, clamp( vSandWeight, 0.0, 1.0 ) );',
           '#endif',
@@ -954,9 +960,17 @@ export function createIslandTerrainMesh(
         [
           'float roughnessFactor = roughness;',
           '#ifdef USE_ROUGHNESSMAP',
-          '  vec4 texelGrassRoughness = texture2D( roughnessMap, vRoughnessMapUv );',
+          '  vec2 macroRoughUv = vec2(',
+          '    vRoughnessMapUv.x * 0.23 - vRoughnessMapUv.y * 0.17,',
+          '    vRoughnessMapUv.x * 0.17 + vRoughnessMapUv.y * 0.23',
+          '  );',
+          '  float texelGrassRough = mix(',
+          '    texture2D( roughnessMap, vRoughnessMapUv ).g,',
+          '    texture2D( roughnessMap, macroRoughUv ).g,',
+          '    0.34',
+          '  );',
           '  vec4 texelSandRoughness = texture2D( uSandRoughnessMap, vRoughnessMapUv );',
-          '  roughnessFactor *= mix( texelGrassRoughness.g, texelSandRoughness.g, clamp( vSandWeight, 0.0, 1.0 ) );',
+          '  roughnessFactor *= mix( texelGrassRough, texelSandRoughness.g, clamp( vSandWeight, 0.0, 1.0 ) );',
           '#endif',
         ].join('\n'),
       );

@@ -2,13 +2,12 @@ import * as THREE from 'three';
 import type { AtmosphereState } from './AtmosphereSystem';
 import type { CollisionWorld } from './CollisionWorld';
 import {
-  applyBoulderTriplanarShader,
   createFramedCrateGeometry,
-  createSculptedMossyBoulderGeometry,
   createSteelDrumGeometry,
   mergeAndDisposeParts,
   pushTransformedPart,
 } from './GeometryUtils';
+import { loadNatureGlb, type NatureModelTemplate } from './NatureAssetLoader';
 import type { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
   BRIDGE_BOUNDS,
@@ -18,7 +17,7 @@ import {
   getBridgeDeckY,
   getTerrainHeight,
 } from './Terrain';
-import type { RoofShelterBounds, WetSurfaceSpec } from './WeatherSystem';
+import type { RoofShelterBounds, WeatherSystem, WetSurfaceSpec } from './WeatherSystem';
 
 const STREAM_TINT_DEEP = new THREE.Color(0x144e56);
 const STREAM_TINT_SHALLOW = new THREE.Color(0x32928a);
@@ -106,7 +105,10 @@ export class ZoneLandmarks {
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
+  private readonly loadedTemplates: NatureModelTemplate[] = [];
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
+  private weather: WeatherSystem | null = null;
+  private disposed = false;
 
   private readonly streamTimeUniform = { value: 0 };
   private readonly streamSunDirUniform = { value: new THREE.Vector3(-0.6, 0.3, -0.7).normalize() };
@@ -177,9 +179,13 @@ export class ZoneLandmarks {
 
     this.buildRainforestStream(textures);
     this.buildRainforestFootbridge(collisionWorld, textures);
-    this.buildStreamBoulders(collisionWorld, textures);
+    this.buildStreamBoulders(collisionWorld);
     this.buildRadioWatchtowerRidge(collisionWorld, textures);
     this.buildShipwreckCove(collisionWorld, textures);
+  }
+
+  public attachWeather(weather: WeatherSystem): void {
+    this.weather = weather;
   }
 
   public setWatchtowerTransmitting(active: boolean): void {
@@ -240,6 +246,8 @@ export class ZoneLandmarks {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.weather = null;
     this.group.removeFromParent();
     for (let i = 0; i < this.instancedMeshes.length; i += 1) {
       this.instancedMeshes[i].dispose();
@@ -250,9 +258,13 @@ export class ZoneLandmarks {
     for (let i = 0; i < this.materials.length; i += 1) {
       this.materials[i].dispose();
     }
+    for (let i = 0; i < this.loadedTemplates.length; i += 1) {
+      this.loadedTemplates[i].dispose();
+    }
     this.instancedMeshes.length = 0;
     this.geometries.length = 0;
     this.materials.length = 0;
+    this.loadedTemplates.length = 0;
     this.bridgeHalos.length = 0;
     this.beaconRedHalos.length = 0;
     this.roofShelters.length = 0;
@@ -726,45 +738,14 @@ export class ZoneLandmarks {
     this.group.add(bridge);
   }
 
-  private buildStreamBoulders(
-    collisionWorld: CollisionWorld,
-    textures: ProceduralTextureLibrary,
-  ): void {
-    const boulderGeo = this.trackGeo(
-      createSculptedMossyBoulderGeometry({ seed: 4.3, mossStrength: 1.0 }),
-    );
-    const boulderMat = this.trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        map: textures.graniteRock.map,
-        roughnessMap: textures.graniteRock.roughnessMap,
-        normalMap: textures.graniteRock.normalMap,
-        normalScale: new THREE.Vector2(0.85, 0.85),
-        roughness: 0.92,
-        metalness: 0.03,
-        envMapIntensity: 0.3,
-        vertexColors: true,
-        flatShading: false,
-      }),
-    );
-    applyBoulderTriplanarShader(boulderMat);
-    this.wetSurfaces.push({
-      material: boulderMat,
-      dryRoughness: 0.92,
-      wetRoughness: 0.4,
-      dryEnvMapIntensity: 0.3,
-      wetEnvMapIntensity: 0.65,
-      dryColorHex: 0xffffff,
-      wetColorHex: 0xcad2c8,
-    });
-
+  private buildStreamBoulders(collisionWorld: CollisionWorld): void {
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 78.233 + 19.37) * 43758.5453;
       return v - Math.floor(v);
     };
 
     const transforms: THREE.Matrix4[] = [];
-    const tintPalette = [0xf5f4ed, 0xe8e7de, 0xf0f4eb, 0xe0e6dc];
+    const tintPalette = [0xffffff, 0xf2f0ea, 0xf6f6f0, 0xeae8e0];
     const tints: number[] = [];
     const dummy = new THREE.Object3D();
 
@@ -787,44 +768,84 @@ export class ZoneLandmarks {
       const by = getTerrainHeight(bx, bz);
       if (by < -0.2) continue;
 
-      const sx = 0.7 + rand(i * 5 + 1) * 1.15;
-      const sy = 0.55 + rand(i * 5 + 2) * 0.72;
-      const sz = 0.7 + rand(i * 5 + 3) * 1.1;
-      const rotY = rand(i * 5 + 4) * Math.PI * 2;
-      const tiltX = (rand(i * 5 + 5) - 0.5) * 0.2;
-      const tiltZ = (rand(i * 5 + 6) - 0.5) * 0.2;
+      const baseScale = 0.58 + rand(i * 5 + 1) * 0.72;
+      const sx = baseScale * (0.85 + rand(i * 5 + 2) * 0.3);
+      const sy = baseScale * (1.2 + rand(i * 5 + 3) * 0.55);
+      const sz = baseScale * (0.85 + rand(i * 5 + 4) * 0.3);
+      const rotY = rand(i * 5 + 5) * Math.PI * 2;
+      const tiltX = (rand(i * 5 + 6) - 0.5) * 0.2;
+      const tiltZ = (rand(i * 5 + 7) - 0.5) * 0.2;
 
-      dummy.position.set(bx, by + sy * 0.2, bz);
+      dummy.position.set(bx, by - 0.09 * sy, bz);
       dummy.rotation.set(tiltX, rotY, tiltZ);
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       transforms.push(dummy.matrix.clone());
       tints.push(tintPalette[tints.length % tintPalette.length]);
 
-      if (Math.max(sx, sz) > 0.95) {
-        collisionWorld.addCircle(bx, bz, Math.max(sx, sz) * 0.78);
+      if (Math.max(sx, sz) > 0.8) {
+        collisionWorld.addCircle(bx, bz, Math.max(sx, sz) * 0.85);
       }
     }
 
-    if (transforms.length > 0) {
-      const inst = new THREE.InstancedMesh(boulderGeo, boulderMat, transforms.length);
-      inst.name = 'StreamBankBoulders';
-      inst.castShadow = false;
-      inst.receiveShadow = true;
+    void this.loadStreamBoulderGlb(transforms, tints);
+  }
+
+  private async loadStreamBoulderGlb(
+    transforms: readonly THREE.Matrix4[],
+    tints: readonly number[],
+  ): Promise<void> {
+    if (transforms.length === 0) {
+      return;
+    }
+    try {
+      const template = await loadNatureGlb('models/nature/boulder.glb', {
+        targetMaxHoriz: 1.9,
+        recenterHoriz: true,
+        foliageNormalBias: 'none',
+      });
+      if (this.disposed) {
+        template.dispose();
+        return;
+      }
+      this.loadedTemplates.push(template);
+
       const tintColor = new THREE.Color();
-      for (let i = 0; i < transforms.length; i += 1) {
-        inst.setMatrixAt(i, transforms[i]);
-        tintColor.setHex(tints[i]);
-        inst.setColorAt(i, tintColor);
+      for (let p = 0; p < template.primitives.length; p += 1) {
+        const prim = template.primitives[p];
+        const wetSpec: WetSurfaceSpec = {
+          material: prim.material,
+          dryRoughness: 0.92,
+          wetRoughness: 0.4,
+          dryEnvMapIntensity: 0.28,
+          wetEnvMapIntensity: 0.65,
+          dryColorHex: 0xffffff,
+          wetColorHex: 0xcad2c8,
+        };
+        this.wetSurfaces.push(wetSpec);
+        this.weather?.registerWetSurfaces([wetSpec]);
+
+        const inst = new THREE.InstancedMesh(prim.geometry, prim.material, transforms.length);
+        inst.name = `StreamBankBoulders_${p}`;
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        inst.frustumCulled = true;
+        for (let i = 0; i < transforms.length; i += 1) {
+          inst.setMatrixAt(i, transforms[i]);
+          tintColor.setHex(tints[i]);
+          inst.setColorAt(i, tintColor);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) {
+          inst.instanceColor.needsUpdate = true;
+        }
+        inst.computeBoundingBox();
+        inst.computeBoundingSphere();
+        this.instancedMeshes.push(inst);
+        this.group.add(inst);
       }
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) {
-        inst.instanceColor.needsUpdate = true;
-      }
-      inst.computeBoundingBox();
-      inst.computeBoundingSphere();
-      this.instancedMeshes.push(inst);
-      this.group.add(inst);
+    } catch (err) {
+      console.warn('[ZoneLandmarks] Failed to load models/nature/boulder.glb:', err);
     }
   }
 

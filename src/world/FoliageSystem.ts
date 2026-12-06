@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import type { ProceduralTextureLibrary } from './ProceduralTextures';
+import {
+  applyFoliageWindAndLightShader,
+  loadNatureGlb,
+  syncWindUniformsOnMaterials,
+  type NatureModelTemplate,
+} from './NatureAssetLoader';
 import {
   BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
@@ -28,22 +33,15 @@ interface FoliageInstance {
   colorHex: number;
 }
 
-interface CompiledWindShader {
-  uniforms: {
-    uTime: { value: number };
-    uWindStrength: { value: number };
-  };
-}
-
 function createGrassTuftGeometry(): THREE.BufferGeometry {
   const blades = 9;
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
 
-  const cRoot = new THREE.Color(0x284320);
-  const cMid = new THREE.Color(0x4c6e32);
-  const cTip = new THREE.Color(0x6d863f);
+  const cRoot = new THREE.Color(0x3b4828);
+  const cMid = new THREE.Color(0x627343);
+  const cTip = new THREE.Color(0x899a5c);
 
   const pushTri = (
     ax: number, ay: number, az: number, ca: THREE.Color,
@@ -108,118 +106,6 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
   return geometry;
 }
 
-function createTropicalFernGeometry(): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const uvs: number[] = [];
-  const colors: number[] = [];
-
-  const cRoot = new THREE.Color(0x4e6b48);
-  const cMid = new THREE.Color(0x94ad84);
-  const cTip = new THREE.Color(0xbed2aa);
-  const colA = new THREE.Color();
-  const colB = new THREE.Color();
-  const nTemp = new THREE.Vector3();
-
-  const pushVert = (
-    x: number,
-    y: number,
-    z: number,
-    u: number,
-    v: number,
-    c: THREE.Color,
-  ): void => {
-    positions.push(x, y, z);
-    uvs.push(u, v);
-    colors.push(c.r, c.g, c.b);
-    nTemp.set(x * 0.95, y * 1.4 + 0.35, z * 0.95).normalize();
-    normals.push(nTemp.x, nTemp.y, nTemp.z);
-  };
-
-  // 8 gracefully arched alpha-cutout fern frond cards (5 outer sweeping + 3 inner rising)
-  const fronds = 8;
-  const steps = 5;
-
-  for (let f = 0; f < fronds; f += 1) {
-    const isInner = f >= 5;
-    const tierIdx = isInner ? f - 5 : f;
-    const tierTotal = isInner ? 3 : 5;
-    const angle = (tierIdx / tierTotal) * Math.PI * 2 + (isInner ? 0.62 : (f % 2) * 0.16);
-
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    const perpX = -sin;
-    const perpZ = cos;
-
-    const length = isInner ? 0.44 + (tierIdx % 2) * 0.06 : 0.68 + (f % 3) * 0.06;
-    const archH = isInner ? 0.38 + (tierIdx % 2) * 0.04 : 0.3 + (f % 2) * 0.05;
-    const droop = isInner ? 0.09 : 0.25 + (f % 2) * 0.05;
-    const halfWidth = isInner ? 0.13 : 0.175;
-
-    for (let s = 0; s < steps; s += 1) {
-      const t0 = s / steps;
-      const t1 = (s + 1) / steps;
-
-      const r0 = 0.02 + t0 * length;
-      const r1 = 0.02 + t1 * length;
-      const y0 = Math.max(0.01, Math.sin(t0 * Math.PI * 0.72) * archH - Math.pow(t0, 2.0) * droop);
-      const y1 = Math.max(0.01, Math.sin(t1 * Math.PI * 0.72) * archH - Math.pow(t1, 2.0) * droop);
-
-      const cx0 = cos * r0;
-      const cz0 = sin * r0;
-      const cx1 = cos * r1;
-      const cz1 = sin * r1;
-
-      if (t0 < 0.5) {
-        colA.copy(cRoot).lerp(cMid, t0 * 2);
-      } else {
-        colA.copy(cMid).lerp(cTip, (t0 - 0.5) * 2);
-      }
-      if (t1 < 0.5) {
-        colB.copy(cRoot).lerp(cMid, t1 * 2);
-      } else {
-        colB.copy(cMid).lerp(cTip, (t1 - 0.5) * 2);
-      }
-
-      const fold = 0.025;
-      const l0x = cx0 - perpX * halfWidth;
-      const l0z = cz0 - perpZ * halfWidth;
-      const r0x = cx0 + perpX * halfWidth;
-      const r0z = cz0 + perpZ * halfWidth;
-
-      const l1x = cx1 - perpX * halfWidth;
-      const l1z = cz1 - perpZ * halfWidth;
-      const r1x = cx1 + perpX * halfWidth;
-      const r1z = cz1 + perpZ * halfWidth;
-
-      // Left blade wing (UV u: 0..0.5, v: t0..t1)
-      pushVert(cx0, y0, cz0, 0.5, t0, colA);
-      pushVert(l0x, Math.max(0, y0 - fold), l0z, 0.0, t0, colA);
-      pushVert(l1x, Math.max(0, y1 - fold), l1z, 0.0, t1, colB);
-
-      pushVert(cx0, y0, cz0, 0.5, t0, colA);
-      pushVert(l1x, Math.max(0, y1 - fold), l1z, 0.0, t1, colB);
-      pushVert(cx1, y1, cz1, 0.5, t1, colB);
-
-      // Right blade wing (UV u: 0.5..1.0, v: t0..t1)
-      pushVert(cx0, y0, cz0, 0.5, t0, colA);
-      pushVert(r1x, Math.max(0, y1 - fold), r1z, 1.0, t1, colB);
-      pushVert(r0x, Math.max(0, y0 - fold), r0z, 1.0, t0, colA);
-
-      pushVert(cx0, y0, cz0, 0.5, t0, colA);
-      pushVert(cx1, y1, cz1, 0.5, t1, colB);
-      pushVert(r1x, Math.max(0, y1 - fold), r1z, 1.0, t1, colB);
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  return geometry;
-}
-
 function isInsideTownExclusion(x: number, z: number, margin = 0.35): boolean {
   for (let i = 0; i < TOWN_EXCLUSION_BOXES.length; i += 1) {
     const b = TOWN_EXCLUSION_BOXES[i];
@@ -252,41 +138,43 @@ export class FoliageSystem {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly windMaterials: THREE.MeshStandardMaterial[] = [];
+  private readonly loadedTemplates: NatureModelTemplate[] = [];
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
+  private disposed = false;
 
-  constructor(textures: ProceduralTextureLibrary, windUniforms: FloraWindUniforms) {
+  constructor(windUniforms: FloraWindUniforms) {
     this.group.name = 'OvergrownTropicalFoliage';
     this.windUniforms = windUniforms;
 
     const grassGeo = this.trackGeo(createGrassTuftGeometry());
-    const fernGeo = this.trackGeo(createTropicalFernGeometry());
-
     const grassMat = this.trackMat(
-      this.createWindSwayMaterial({
-        cacheKey: 'tengah-foliage-grass-v3',
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
         roughness: 0.92,
-        windMaxHeight: 0.36,
-        windAmplitude: 0.14,
-        flutterAmplitude: 0.065,
+        metalness: 0.0,
+        envMapIntensity: 0.18,
+        vertexColors: true,
+        side: THREE.DoubleSide,
+        shadowSide: THREE.DoubleSide,
+        flatShading: false,
       }),
     );
-    const fernMat = this.trackMat(
-      this.createWindSwayMaterial({
-        cacheKey: 'tengah-foliage-fern-v3',
-        map: textures.fernFrondCard,
-        alphaTest: 0.46,
-        roughness: 0.9,
-        windMaxHeight: 0.46,
-        windAmplitude: 0.15,
-        flutterAmplitude: 0.075,
-      }),
-    );
+    applyFoliageWindAndLightShader(grassMat, {
+      cacheKey: 'tengah-foliage-grass-v4',
+      windUniforms: this.windUniforms,
+      rootMinY: 0.02,
+      windMaxHeight: 0.36,
+      windAmplitude: 0.14,
+      flutterAmplitude: 0.065,
+      isFoliage: true,
+    });
+    this.windMaterials.push(grassMat);
 
     const grassInstances: FoliageInstance[] = [];
     const fernInstances: FoliageInstance[] = [];
 
-    const grassPalette = [0xdfe5d2, 0xd4dec6, 0xe8ebd8, 0xcbd6be, 0xe2e4cc];
-    const fernPalette = [0xe8eee2, 0xdbe6d5, 0xf0f2e6, 0xd4e0ce];
+    const grassPalette = [0xffffff, 0xf2f4ea, 0xe8eee0, 0xf6f6ec];
+    const fernPalette = [0xffffff, 0xf2f6ec, 0xeaf2e4, 0xf6f6ec];
 
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
@@ -371,12 +259,12 @@ export class FoliageSystem {
         const y = getWalkableHeight(x, z) - 0.02;
         if (y < 1.0) continue;
 
-        if (k % 2 === 0) {
+        if (k % 3 === 0) {
           fernInstances.push({
             x,
             y,
             z,
-            scale: 0.8 + rand(seed++) * 0.65,
+            scale: 0.78 + rand(seed++) * 0.42,
             rotY: rand(seed++) * Math.PI * 2,
             tiltX: (rand(seed++) - 0.5) * 0.12,
             tiltZ: (rand(seed++) - 0.5) * 0.12,
@@ -397,8 +285,8 @@ export class FoliageSystem {
       }
     }
 
-    // 3. Dense Rainforest Valley Stream Bank Ferns & Grass (~520 ferns, ~260 grass tufts)
-    for (let i = 0; i < 950 && fernInstances.length < 760; i += 1) {
+    // 3. Dense Rainforest Valley Stream Bank Ferns & Grass
+    for (let i = 0; i < 650 && fernInstances.length < 300; i += 1) {
       const sIdx = Math.min(
         STREAM_SAMPLES.length - 1,
         Math.floor(rand(seed++) * STREAM_SAMPLES.length),
@@ -423,12 +311,12 @@ export class FoliageSystem {
       const y = getTerrainHeight(x, z) - 0.025;
       if (y < 0.75) continue;
 
-      if (i % 3 !== 0) {
+      if (i % 2 === 0) {
         fernInstances.push({
           x,
           y,
           z,
-          scale: 0.95 + rand(seed++) * 0.92,
+          scale: 0.85 + rand(seed++) * 0.45,
           rotY: rand(seed++) * Math.PI * 2,
           tiltX: (rand(seed++) - 0.5) * 0.16,
           tiltZ: (rand(seed++) - 0.5) * 0.16,
@@ -448,10 +336,10 @@ export class FoliageSystem {
       }
     }
 
-    // 4. Open-World Island Scatter across hills, trail borders, Watchtower foothills & headlands
+    // 4. Open-World Island Scatter (~560 real 3D ferns total across 4 quadrants)
     for (
       let attempt = 0;
-      attempt < 2400 && (grassInstances.length < 1800 || fernInstances.length < 1200);
+      attempt < 2400 && (grassInstances.length < 1800 || fernInstances.length < 560);
       attempt += 1
     ) {
       const angle = rand(seed++) * Math.PI * 2;
@@ -499,14 +387,14 @@ export class FoliageSystem {
 
       const inRainforest = x > 68;
       const spawnFern =
-        (inRainforest ? attempt % 3 !== 0 : attempt % 2 === 1) && fernInstances.length < 1200;
+        (inRainforest ? attempt % 3 === 0 : attempt % 4 === 1) && fernInstances.length < 560;
 
       if (spawnFern) {
         fernInstances.push({
           x,
           y,
           z,
-          scale: (inRainforest ? 0.95 : 0.85) + rand(seed++) * 0.85,
+          scale: (inRainforest ? 0.85 : 0.78) + rand(seed++) * 0.45,
           rotY: rand(seed++) * Math.PI * 2,
           tiltX: (rand(seed++) - 0.5) * 0.16,
           tiltZ: (rand(seed++) - 0.5) * 0.16,
@@ -527,25 +415,15 @@ export class FoliageSystem {
     }
 
     this.buildInstancedBatch('InstancedGrassTufts', grassGeo, grassMat, grassInstances);
-    this.buildInstancedBatch('InstancedTropicalFerns', fernGeo, fernMat, fernInstances);
+    void this.loadFernGlb(fernInstances);
   }
 
   public update(): void {
-    const uTimeVal = this.windUniforms.uTime.value;
-    const uWindVal = this.windUniforms.uWindStrength.value;
-    for (let i = 0; i < this.windMaterials.length; i += 1) {
-      const shaders = this.windMaterials[i].userData.windShaders as CompiledWindShader[] | undefined;
-      if (!shaders) {
-        continue;
-      }
-      for (let j = 0; j < shaders.length; j += 1) {
-        shaders[j].uniforms.uTime.value = uTimeVal;
-        shaders[j].uniforms.uWindStrength.value = uWindVal;
-      }
-    }
+    syncWindUniformsOnMaterials(this.windMaterials, this.windUniforms);
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.group.removeFromParent();
     for (let i = 0; i < this.instancedMeshes.length; i += 1) {
       this.instancedMeshes[i].dispose();
@@ -556,89 +434,55 @@ export class FoliageSystem {
     for (let i = 0; i < this.materials.length; i += 1) {
       this.materials[i].dispose();
     }
+    for (let i = 0; i < this.loadedTemplates.length; i += 1) {
+      this.loadedTemplates[i].dispose();
+    }
     this.instancedMeshes.length = 0;
     this.geometries.length = 0;
     this.materials.length = 0;
+    this.loadedTemplates.length = 0;
     this.windMaterials.length = 0;
   }
 
-  private createWindSwayMaterial(options: {
-    cacheKey: string;
-    map?: THREE.Texture;
-    alphaTest?: number;
-    roughness: number;
-    windMaxHeight: number;
-    windAmplitude: number;
-    flutterAmplitude: number;
-  }): THREE.MeshStandardMaterial {
-    const material = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: options.map,
-      alphaTest: options.alphaTest ?? 0,
-      roughness: options.roughness,
-      metalness: 0.0,
-      envMapIntensity: 0.16,
-      vertexColors: true,
-      side: THREE.DoubleSide,
-      shadowSide: THREE.DoubleSide,
-      flatShading: false,
-    });
+  private async loadFernGlb(fernInstances: readonly FoliageInstance[]): Promise<void> {
+    if (fernInstances.length === 0) {
+      return;
+    }
+    try {
+      const template = await loadNatureGlb('models/nature/fern.glb', {
+        targetMaxHoriz: 1.05,
+        recenterHoriz: true,
+        foliageNormalBias: 'upward',
+        forceAllFoliage: true,
+      });
+      if (this.disposed) {
+        template.dispose();
+        return;
+      }
+      this.loadedTemplates.push(template);
 
-    const maxHStr = options.windMaxHeight.toFixed(2);
-    const ampStr = options.windAmplitude.toFixed(3);
-    const flutStr = options.flutterAmplitude.toFixed(3);
-
-    material.customProgramCacheKey = (): string => options.cacheKey;
-    material.onBeforeCompile = (shader): void => {
-      shader.uniforms.uTime = { value: this.windUniforms.uTime.value };
-      shader.uniforms.uWindStrength = { value: this.windUniforms.uWindStrength.value };
-      const windShaders =
-        (material.userData.windShaders as CompiledWindShader[] | undefined) ?? [];
-      windShaders.push(shader as unknown as CompiledWindShader);
-      material.userData.windShaders = windShaders;
-      material.userData.windShader = shader;
-
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          [
-            '#include <common>',
-            'uniform float uTime;',
-            'uniform float uWindStrength;',
-          ].join('\n'),
-        )
-        .replace(
-          '#include <begin_vertex>',
-          [
-            '#include <begin_vertex>',
-            '#ifdef USE_INSTANCING',
-            `  float heightMask = smoothstep( 0.02, ${maxHStr}, position.y );`,
-            '  float swayMask = heightMask * ( 0.42 + 0.58 * heightMask );',
-            '  vec3 instPos = instanceMatrix[3].xyz;',
-            '  vec3 windWorldPos = ( modelMatrix * instanceMatrix * vec4( position, 1.0 ) ).xyz;',
-            '  vec2 windDir = vec2( -0.866, -0.50 );',
-            '  vec2 windPerp = vec2( 0.50, -0.866 );',
-            '  float windWave = sin( uTime * 1.55 + instPos.x * 0.14 + instPos.z * 0.11 );',
-            '  float windCross = cos( uTime * 1.15 + instPos.x * 0.11 - instPos.z * 0.14 );',
-            '  float leafFlutter = sin( uTime * 4.2 + windWorldPos.x * 0.85 - windWorldPos.z * 0.72 + position.x * 4.0 );',
-            '  float steadyLean = 0.24 * uWindStrength * uWindStrength;',
-            `  vec2 dispXZ = ( windDir * ( steadyLean + windWave * uWindStrength ) + windPerp * ( windCross * 0.40 * uWindStrength ) ) * ( ${ampStr} * swayMask )`,
-            `    + ( windDir * leafFlutter * 0.65 + windPerp * leafFlutter * 0.5 ) * ( ${flutStr} * uWindStrength * swayMask );`,
-            '  float dispY = -length( dispXZ ) * 0.22 * swayMask;',
-            '  vec3 worldSway = vec3( dispXZ.x, dispY, dispXZ.y );',
-            '  vec3 instCol0 = instanceMatrix[0].xyz;',
-            '  vec3 instCol1 = instanceMatrix[1].xyz;',
-            '  vec3 instCol2 = instanceMatrix[2].xyz;',
-            '  transformed.x += dot( worldSway, instCol0 ) / max( dot( instCol0, instCol0 ), 0.0001 );',
-            '  transformed.y += dot( worldSway, instCol1 ) / max( dot( instCol1, instCol1 ), 0.0001 );',
-            '  transformed.z += dot( worldSway, instCol2 ) / max( dot( instCol2, instCol2 ), 0.0001 );',
-            '#endif',
-          ].join('\n'),
+      for (let p = 0; p < template.primitives.length; p += 1) {
+        const prim = template.primitives[p];
+        applyFoliageWindAndLightShader(prim.material, {
+          cacheKey: 'tengah-glb-fern-v1',
+          windUniforms: this.windUniforms,
+          rootMinY: 0.03,
+          windMaxHeight: 0.55,
+          windAmplitude: 0.14,
+          flutterAmplitude: 0.075,
+          isFoliage: true,
+        });
+        this.windMaterials.push(prim.material);
+        this.buildInstancedBatch(
+          `InstancedTropicalFerns_${prim.name}`,
+          prim.geometry,
+          prim.material,
+          fernInstances,
         );
-    };
-
-    this.windMaterials.push(material);
-    return material;
+      }
+    } catch (err) {
+      console.warn('[FoliageSystem] Failed to load models/nature/fern.glb:', err);
+    }
   }
 
   private buildInstancedBatch(

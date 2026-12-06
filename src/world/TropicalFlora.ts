@@ -5,6 +5,12 @@ import {
   applyConstantVertexColor,
   safeMergeGeometries,
 } from './GeometryUtils';
+import {
+  applyFoliageWindAndLightShader,
+  loadNatureGlb,
+  syncWindUniformsOnMaterials,
+  type NatureModelTemplate,
+} from './NatureAssetLoader';
 import type { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
   BRIDGE_BOUNDS,
@@ -476,468 +482,6 @@ function buildCoconutPalmArchetype(): {
   return { trunkGeo, coconutGeo, crownGeo };
 }
 
-interface CompiledWindShader {
-  uniforms: {
-    uTime: { value: number };
-    uWindStrength: { value: number };
-  };
-}
-
-interface LeafCardOptions {
-  width: number;
-  height: number;
-  cupDepth: number;
-  archBend: number;
-  x: number;
-  y: number;
-  z: number;
-  rx: number;
-  ry: number;
-  rz: number;
-  domeCx: number;
-  domeCy: number;
-  domeCz: number;
-  domeYScale: number;
-  domeYBias: number;
-  cBase: THREE.Color;
-  cMid: THREE.Color;
-  cTop: THREE.Color;
-  baseFlutter: number;
-  tipFlutter: number;
-}
-
-const cardScratchPos = new THREE.Vector3();
-const cardScratchEuler = new THREE.Euler();
-const cardScratchQuat = new THREE.Quaternion();
-const cardScratchNorm = new THREE.Vector3();
-const cardScratchCol = new THREE.Color();
-
-/**
- * Builds a gently cupped/arched 2x2 curved botanical leaf-spray card with UVs (0..1),
- * outward-bent dome normals for soft natural shading, shaded vertex colors, and aFlutter.
- */
-function buildCurvedLeafCard(opts: LeafCardOptions): THREE.BufferGeometry {
-  const positions = new Float32Array(9 * 3);
-  const normals = new Float32Array(9 * 3);
-  const uvs = new Float32Array(9 * 2);
-  const colors = new Float32Array(9 * 3);
-  const flutt = new Float32Array(9);
-
-  cardScratchEuler.set(opts.rx, opts.ry, opts.rz, 'YXZ');
-  cardScratchQuat.setFromEuler(cardScratchEuler);
-
-  for (let iy = 0; iy < 3; iy += 1) {
-    const v = iy * 0.5;
-    for (let ix = 0; ix < 3; ix += 1) {
-      const u = ix * 0.5;
-      const idx = iy * 3 + ix;
-
-      const uCentered = u - 0.5;
-      const cup = (1 - 4 * uCentered * uCentered) * opts.cupDepth;
-      const arch = (v * 0.55 - v * v * 0.85) * opts.archBend;
-
-      cardScratchPos
-        .set(uCentered * opts.width, v * opts.height, cup + arch)
-        .applyQuaternion(cardScratchQuat);
-
-      const wx = cardScratchPos.x + opts.x;
-      const wy = cardScratchPos.y + opts.y;
-      const wz = cardScratchPos.z + opts.z;
-
-      positions[idx * 3] = wx;
-      positions[idx * 3 + 1] = wy;
-      positions[idx * 3 + 2] = wz;
-
-      uvs[idx * 2] = u;
-      uvs[idx * 2 + 1] = v;
-
-      cardScratchNorm
-        .set(
-          (wx - opts.domeCx) * 0.85,
-          (wy - opts.domeCy) * opts.domeYScale + opts.domeYBias,
-          (wz - opts.domeCz) * 0.85,
-        )
-        .normalize();
-      normals[idx * 3] = cardScratchNorm.x;
-      normals[idx * 3 + 1] = cardScratchNorm.y;
-      normals[idx * 3 + 2] = cardScratchNorm.z;
-
-      if (v < 0.5) {
-        cardScratchCol.copy(opts.cBase).lerp(opts.cMid, v * 2);
-      } else {
-        cardScratchCol.copy(opts.cMid).lerp(opts.cTop, (v - 0.5) * 2);
-      }
-      colors[idx * 3] = cardScratchCol.r;
-      colors[idx * 3 + 1] = cardScratchCol.g;
-      colors[idx * 3 + 2] = cardScratchCol.b;
-
-      const edgeBoost = Math.abs(uCentered) * 0.35;
-      flutt[idx] = THREE.MathUtils.clamp(
-        THREE.MathUtils.lerp(opts.baseFlutter, opts.tipFlutter, v) + edgeBoost * (opts.tipFlutter - opts.baseFlutter),
-        0,
-        1,
-      );
-    }
-  }
-
-  const indices = [
-    0, 1, 4, 0, 4, 3,
-    1, 2, 5, 1, 5, 4,
-    3, 4, 7, 3, 7, 6,
-    4, 5, 8, 4, 8, 7,
-  ];
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aFlutter', new THREE.BufferAttribute(flutt, 1));
-  geo.setIndex(indices);
-  return geo;
-}
-
-function buildRainTreeArchetype(): {
-  trunkGeo: THREE.BufferGeometry;
-  canopyGeo: THREE.BufferGeometry;
-} {
-  // 1. Flared root buttresses + smooth curved trunk + spreading organic boughs (bark UV mapped)
-  const woodParts: THREE.BufferGeometry[] = [];
-
-  woodParts.push(
-    buildTaperedBarkTube(
-      [
-        { x: 0, y: -0.35, z: 0, r: 0.48, colorHex: 0x7e836a },
-        { x: 0.02, y: 0.18, z: 0.01, r: 0.39, colorHex: 0xbeb7aa },
-        { x: 0.05, y: 0.85, z: 0.03, r: 0.34, colorHex: 0xdfd8ce },
-        { x: 0.07, y: 1.55, z: 0.03, r: 0.3, colorHex: 0xdfd8ce },
-        { x: 0.04, y: 2.22, z: -0.01, r: 0.27, colorHex: 0xdad3c8 },
-        { x: 0.02, y: 2.78, z: -0.04, r: 0.23, colorHex: 0xd5cdc2 },
-      ],
-      10,
-      2.6,
-    ),
-  );
-
-  // 5 organic flared root buttresses arching smoothly into the soil
-  for (let r = 0; r < 5; r += 1) {
-    const a = (r / 5) * Math.PI * 2 + 0.32;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    woodParts.push(
-      buildTaperedBarkTube(
-        [
-          { x: ca * 0.72, y: -0.35, z: sa * 0.72, r: 0.21, colorHex: 0x7a8166 },
-          { x: ca * 0.46, y: 0.06, z: sa * 0.46, r: 0.17, colorHex: 0xa6a28f },
-          { x: ca * 0.27, y: 0.56, z: sa * 0.27, r: 0.13, colorHex: 0xcbc4b7 },
-          { x: ca * 0.14, y: 1.15, z: sa * 0.14, r: 0.09, colorHex: 0xd8d0c5 },
-        ],
-        6,
-        1.2,
-      ),
-    );
-  }
-
-  // 5 spreading primary boughs + forked secondary limbs
-  const boughSpecs: ReadonlyArray<{ yaw: number; reach: number; topY: number }> = [
-    { yaw: 0.22, reach: 2.35, topY: 4.45 },
-    { yaw: 1.48, reach: 2.05, topY: 4.72 },
-    { yaw: 2.75, reach: 2.42, topY: 4.35 },
-    { yaw: 4.02, reach: 2.15, topY: 4.62 },
-    { yaw: 5.28, reach: 1.95, topY: 4.5 },
-  ];
-
-  const cardAnchors: Array<{ x: number; y: number; z: number; yaw: number; tier: 'rim' | 'mid' }> = [];
-
-  for (let b = 0; b < boughSpecs.length; b += 1) {
-    const spec = boughSpecs[b];
-    const cy = Math.cos(spec.yaw);
-    const sy = Math.sin(spec.yaw);
-    const midR = spec.reach * 0.52;
-    const mx = 0.02 + cy * midR;
-    const mz = -0.04 + sy * midR;
-    const my = 3.58 + (b % 2) * 0.14;
-    const ex = 0.02 + Math.cos(spec.yaw + 0.12) * spec.reach;
-    const ez = -0.04 + Math.sin(spec.yaw + 0.12) * spec.reach;
-
-    woodParts.push(
-      buildTaperedBarkTube(
-        [
-          { x: 0.02, y: 2.55, z: -0.04, r: 0.18, colorHex: 0xd8d0c5 },
-          { x: mx, y: my, z: mz, r: 0.125, colorHex: 0xd2cabf },
-          { x: ex, y: spec.topY, z: ez, r: 0.072, colorHex: 0xcbc2b6 },
-        ],
-        7,
-        1.8,
-      ),
-    );
-
-    cardAnchors.push({ x: mx * 0.9, y: my + 0.55, z: mz * 0.9, yaw: spec.yaw, tier: 'mid' });
-    cardAnchors.push({ x: ex, y: spec.topY - 0.12, z: ez, yaw: spec.yaw + 0.12, tier: 'rim' });
-
-    // 2 forked twig branches per primary bough
-    for (const forkSign of [-1, 1] as const) {
-      const fyaw = spec.yaw + forkSign * 0.48;
-      const fx = mx + Math.cos(fyaw) * (0.95 + (b % 2) * 0.18);
-      const fz = mz + Math.sin(fyaw) * (0.95 + (b % 2) * 0.18);
-      const fy = spec.topY + (forkSign > 0 ? 0.34 : 0.08);
-      woodParts.push(
-        buildTaperedBarkTube(
-          [
-            { x: mx, y: my, z: mz, r: 0.09, colorHex: 0xd2cabf },
-            { x: fx, y: fy, z: fz, r: 0.048, colorHex: 0xc8bfb3 },
-          ],
-          6,
-          1.0,
-        ),
-      );
-      cardAnchors.push({ x: fx, y: fy - 0.08, z: fz, yaw: fyaw, tier: 'rim' });
-    }
-  }
-
-  // Central crown leader limb
-  woodParts.push(
-    buildTaperedBarkTube(
-      [
-        { x: 0.02, y: 2.6, z: -0.04, r: 0.16, colorHex: 0xd8d0c5 },
-        { x: -0.02, y: 3.75, z: 0.04, r: 0.11, colorHex: 0xd0c8bc },
-        { x: -0.06, y: 4.88, z: 0.08, r: 0.065, colorHex: 0xc8bfb3 },
-      ],
-      6,
-      1.4,
-    ),
-  );
-
-  const trunkGeo = safeMergeGeometries(woodParts, { keepUv: true, keepColor: true });
-  for (let i = 0; i < woodParts.length; i += 1) {
-    woodParts[i].dispose();
-  }
-
-  // 2. Layered alphaTest botanical leaf-branch canopy (44 crossed/domed curved cards, zero solid balls!)
-  const canopyParts: THREE.BufferGeometry[] = [];
-  const cUnder = new THREE.Color(0x526e48);
-  const cMid = new THREE.Color(0xa4bd8c);
-  const cCrown = new THREE.Color(0xe0ecc6);
-
-  // 15 bough-mounted outer & mid canopy clusters (two crossed sprays each = 30 cards)
-  for (let i = 0; i < cardAnchors.length; i += 1) {
-    const a = cardAnchors[i];
-    const dirYaw = Math.atan2(a.x, a.z);
-    const isRim = a.tier === 'rim';
-
-    // Outward-sweeping umbrella leaf card
-    canopyParts.push(
-      buildCurvedLeafCard({
-        width: isRim ? 2.45 : 2.3,
-        height: isRim ? 2.15 : 2.0,
-        cupDepth: 0.24,
-        archBend: 0.42,
-        x: a.x,
-        y: a.y,
-        z: a.z,
-        rx: isRim ? 0.92 : 0.78,
-        ry: dirYaw + (i % 2 === 0 ? 0.22 : -0.22),
-        rz: (i % 3 - 1) * 0.12,
-        domeCx: 0,
-        domeCy: 4.55,
-        domeCz: 0,
-        domeYScale: 1.35,
-        domeYBias: 0.45,
-        cBase: cUnder,
-        cMid,
-        cTop: cCrown,
-        baseFlutter: isRim ? 0.42 : 0.25,
-        tipFlutter: 1.0,
-      }),
-    );
-
-    // Crossed upper-angle fill spray for full 3D silhouette from side & underneath
-    canopyParts.push(
-      buildCurvedLeafCard({
-        width: isRim ? 2.2 : 2.1,
-        height: isRim ? 1.85 : 1.75,
-        cupDepth: 0.2,
-        archBend: 0.34,
-        x: a.x * 0.92,
-        y: a.y + 0.32,
-        z: a.z * 0.92,
-        rx: isRim ? 0.56 : 0.48,
-        ry: dirYaw + Math.PI * 0.45 + (i % 2) * 0.3,
-        rz: (i % 2 === 0 ? 1 : -1) * 0.16,
-        domeCx: 0,
-        domeCy: 4.55,
-        domeCz: 0,
-        domeYScale: 1.35,
-        domeYBias: 0.45,
-        cBase: cUnder,
-        cMid,
-        cTop: cCrown,
-        baseFlutter: 0.35,
-        tipFlutter: 0.95,
-      }),
-    );
-  }
-
-  // 14 upper umbrella crown & inner mid-crown dome cards sealing the top silhouette naturally
-  const crownRings: ReadonlyArray<[number, number, number, number, number, number]> = [
-    [0.0, 5.15, 0.0, 2.75, 2.5, 1.12],
-    [0.1, 5.3, -0.08, 2.6, 2.35, 1.08],
-    [1.1, 5.18, 0.4, 2.55, 2.3, 1.02],
-    [-1.15, 5.15, -0.35, 2.55, 2.3, 1.02],
-    [0.35, 5.18, -1.12, 2.5, 2.25, 1.02],
-    [-0.4, 5.12, 1.12, 2.5, 2.25, 1.02],
-    [1.55, 4.78, -1.1, 2.4, 2.15, 0.98],
-    [-1.55, 4.75, 1.08, 2.4, 2.15, 0.98],
-    [1.45, 4.82, 1.25, 2.35, 2.1, 0.98],
-    [-1.45, 4.8, -1.25, 2.35, 2.1, 0.98],
-    [0.0, 4.65, 0.0, 2.4, 2.0, 0.42],
-    [0.0, 4.65, 0.0, 2.4, 2.0, 0.42],
-    [0.65, 4.75, 0.65, 2.2, 1.9, 0.58],
-    [-0.65, 4.75, -0.65, 2.2, 1.9, 0.58],
-  ];
-
-  for (let c = 0; c < crownRings.length; c += 1) {
-    const [cx, cy, cz, cw, ch, pitch] = crownRings[c];
-    const yaw = (c / crownRings.length) * Math.PI * 2 + (c === 11 ? Math.PI * 0.5 : 0.25);
-    canopyParts.push(
-      buildCurvedLeafCard({
-        width: cw,
-        height: ch,
-        cupDepth: 0.26,
-        archBend: 0.36,
-        x: cx,
-        y: cy,
-        z: cz,
-        rx: pitch,
-        ry: yaw,
-        rz: (c % 3 - 1) * 0.1,
-        domeCx: 0,
-        domeCy: 4.55,
-        domeCz: 0,
-        domeYScale: 1.35,
-        domeYBias: 0.45,
-        cBase: cMid,
-        cMid: cCrown,
-        cTop: cCrown,
-        baseFlutter: 0.32,
-        tipFlutter: 0.96,
-      }),
-    );
-  }
-
-  const canopyGeo = safeMergeGeometries(canopyParts, {
-    keepUv: true,
-    keepColor: true,
-    keepFlutter: true,
-  });
-  for (let i = 0; i < canopyParts.length; i += 1) {
-    canopyParts[i].dispose();
-  }
-
-  return { trunkGeo, canopyGeo };
-}
-
-function buildCoastalShrubGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const cBase = new THREE.Color(0x4e6848);
-  const cMid = new THREE.Color(0x90a880);
-  const cTop = new THREE.Color(0xc0d2aa);
-
-  // 1. 6 outer radially fanned curved botanical leaf-spray cards grounded below y=0
-  for (let i = 0; i < 6; i += 1) {
-    const yaw = (i / 6) * Math.PI * 2 + (i % 2) * 0.18;
-    parts.push(
-      buildCurvedLeafCard({
-        width: 0.84 + (i % 2) * 0.08,
-        height: 0.78 + (i % 3) * 0.05,
-        cupDepth: 0.11,
-        archBend: 0.18,
-        x: Math.sin(yaw) * 0.08,
-        y: -0.04,
-        z: Math.cos(yaw) * 0.08,
-        rx: 0.62 + (i % 2) * 0.14,
-        ry: yaw,
-        rz: (i % 2 === 0 ? 1 : -1) * 0.08,
-        domeCx: 0,
-        domeCy: 0.18,
-        domeCz: 0,
-        domeYScale: 1.25,
-        domeYBias: 0.35,
-        cBase,
-        cMid,
-        cTop,
-        baseFlutter: 0.0,
-        tipFlutter: 1.0,
-      }),
-    );
-  }
-
-  // 2. 4 inner rising crossed sprays for natural leafy depth
-  for (let i = 0; i < 4; i += 1) {
-    const yaw = (i / 4) * Math.PI * 2 + 0.42;
-    parts.push(
-      buildCurvedLeafCard({
-        width: 0.7,
-        height: 0.74,
-        cupDepth: 0.09,
-        archBend: 0.14,
-        x: Math.sin(yaw) * 0.04,
-        y: 0.02,
-        z: Math.cos(yaw) * 0.04,
-        rx: 0.32 + (i % 2) * 0.1,
-        ry: yaw,
-        rz: (i % 2 === 0 ? -1 : 1) * 0.1,
-        domeCx: 0,
-        domeCy: 0.18,
-        domeCz: 0,
-        domeYScale: 1.25,
-        domeYBias: 0.35,
-        cBase,
-        cMid,
-        cTop,
-        baseFlutter: 0.15,
-        tipFlutter: 0.95,
-      }),
-    );
-  }
-
-  // 3. 1 softly domed top crown spray capping the center organically
-  parts.push(
-    buildCurvedLeafCard({
-      width: 0.82,
-      height: 0.76,
-      cupDepth: 0.1,
-      archBend: 0.16,
-      x: 0,
-      y: 0.44,
-      z: -0.3,
-      rx: 1.18,
-      ry: 0.35,
-      rz: 0,
-      domeCx: 0,
-      domeCy: 0.18,
-      domeCz: 0,
-      domeYScale: 1.25,
-      domeYBias: 0.35,
-      cBase: cMid,
-      cMid: cTop,
-      cTop,
-      baseFlutter: 0.4,
-      tipFlutter: 1.0,
-    }),
-  );
-
-  const merged = safeMergeGeometries(parts, {
-    keepUv: true,
-    keepColor: true,
-    keepFlutter: true,
-  });
-  for (let i = 0; i < parts.length; i += 1) {
-    parts[i].dispose();
-  }
-  return merged;
-}
-
 export class TropicalFlora {
   public readonly group = new THREE.Group();
 
@@ -947,7 +491,9 @@ export class TropicalFlora {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly windMaterials: THREE.MeshStandardMaterial[] = [];
+  private readonly loadedTemplates: NatureModelTemplate[] = [];
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
+  private disposed = false;
 
   constructor(
     collisionWorld: CollisionWorld,
@@ -962,14 +508,8 @@ export class TropicalFlora {
     this.trackGeo(palmArchetype.coconutGeo);
     this.trackGeo(palmArchetype.crownGeo);
 
-    const rainTreeArchetype = buildRainTreeArchetype();
-    this.trackGeo(rainTreeArchetype.trunkGeo);
-    this.trackGeo(rainTreeArchetype.canopyGeo);
-
-    const bushGeo = this.trackGeo(buildCoastalShrubGeometry());
     applyConstantFlutter(palmArchetype.trunkGeo, 0);
     applyConstantFlutter(palmArchetype.coconutGeo, 0);
-    applyConstantFlutter(rainTreeArchetype.trunkGeo, 0);
 
     const woodMat = this.createFloraMaterial({
       cacheKey: 'tengah-flora-wood-v3',
@@ -988,10 +528,10 @@ export class TropicalFlora {
     });
 
     const palmFrondMat = this.createFloraMaterial({
-      cacheKey: 'tengah-flora-palm-frond-v3',
+      cacheKey: 'tengah-flora-palm-frond-v4',
       color: FROND_LEAF_MAT_COLOR,
-      roughness: 0.86,
-      envMapIntensity: 0.22,
+      roughness: 0.82,
+      envMapIntensity: 0.24,
       windMaxHeight: 6.2,
       windAmplitude: 0.36,
       flutterAmplitude: 0.24,
@@ -1000,39 +540,9 @@ export class TropicalFlora {
       shadowSide: THREE.DoubleSide,
     });
 
-    const rainCanopyMat = this.createFloraMaterial({
-      cacheKey: 'tengah-flora-rain-canopy-v3',
-      color: 0xffffff,
-      map: textures.rainTreeLeafCard,
-      alphaTest: 0.46,
-      roughness: 0.84,
-      envMapIntensity: 0.22,
-      windMaxHeight: 6.2,
-      windAmplitude: 0.36,
-      flutterAmplitude: 0.18,
-      rootMinY: 0.4,
-      side: THREE.DoubleSide,
-      shadowSide: THREE.DoubleSide,
-    });
-
-    const bushMat = this.createFloraMaterial({
-      cacheKey: 'tengah-flora-shrub-v3',
-      color: 0xffffff,
-      map: textures.shrubLeafCard,
-      alphaTest: 0.46,
-      roughness: 0.9,
-      envMapIntensity: 0.16,
-      windMaxHeight: 0.95,
-      windAmplitude: 0.14,
-      flutterAmplitude: 0.1,
-      rootMinY: 0.05,
-      side: THREE.DoubleSide,
-      shadowSide: THREE.DoubleSide,
-    });
-
     const palmPalette = [0xeef2e6, 0xe2ebda, 0xf4f6ec];
-    const rainTreePalette = [0xeaf0e2, 0xf2f4e8, 0xdde7d4, 0xf5f6ec];
-    const bushPalette = [0xe4ecdc, 0xeef2e4, 0xd8e4cf, 0xe0e8d8];
+    const rainTreePalette = [0xffffff, 0xf6f8f0, 0xeff3e8, 0xfaf7ee];
+    const bushPalette = [0xffffff, 0xf2f6ec, 0xeaf0e4, 0xf6f5eb];
 
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 173.3 + 57.1) * 29481.7123;
@@ -1218,7 +728,7 @@ export class TropicalFlora {
           x,
           z,
           'raintree',
-          0.84 + rand(seed++) * 0.46,
+          0.82 + rand(seed++) * 0.4,
           rand(seed++) * Math.PI * 2,
           (rand(seed++) - 0.5) * 0.06,
           (rand(seed++) - 0.5) * 0.06,
@@ -1227,7 +737,7 @@ export class TropicalFlora {
       }
     }
 
-    // 5. Lush Tropical Broadleaf Bushes along town building edges & Rainforest stream banks
+    // 5. Lush Tropical Shrubs along town building edges & Rainforest stream banks
     const tryAddBush = (x: number, z: number, scale: number): void => {
       if (isOnRoadOrSidewalk(x, z, 0.25) || isInsideTownExclusion(x, z, 0.15)) {
         return;
@@ -1293,7 +803,7 @@ export class TropicalFlora {
           x = box.minX + along * bw;
           z = box.minZ - out;
         }
-        tryAddBush(x, z, 0.78 + rand(seed++) * 0.52);
+        tryAddBush(x, z, 0.84 + rand(seed++) * 0.36);
       }
     }
 
@@ -1318,36 +828,25 @@ export class TropicalFlora {
       if (getTownFlatMask(bx, bz) > 0.3) {
         continue;
       }
-      tryAddBush(bx, bz, 0.88 + rand(seed++) * 0.65);
+      tryAddBush(bx, bz, 0.9 + rand(seed++) * 0.4);
     }
 
     this.createInstancedBatch('InstancedCoconutPalmTrunks', palmArchetype.trunkGeo, woodMat, palmPlacements, true);
     this.createInstancedBatch('InstancedCoconutPalmCoconuts', palmArchetype.coconutGeo, woodMat, palmPlacements, false, false);
     this.createInstancedBatch('InstancedCoconutPalmFronds', palmArchetype.crownGeo, palmFrondMat, palmPlacements, true);
-    this.createInstancedBatch('InstancedRainTreeTrunks', rainTreeArchetype.trunkGeo, woodMat, rainTreePlacements, true);
-    this.createInstancedBatch('InstancedRainTreeCanopies', rainTreeArchetype.canopyGeo, rainCanopyMat, rainTreePlacements, true);
-    this.createInstancedBatch('InstancedTropicalBroadleafBushes', bushGeo, bushMat, bushPlacements, false);
+
+    void this.loadGlbFlora(rainTreePlacements, bushPlacements);
   }
 
   public update(focusPos?: THREE.Vector3): void {
     if (focusPos) {
       this.playerFocusUniform.value.set(focusPos.x, focusPos.y + 1.48, focusPos.z);
     }
-    const uTimeVal = this.windUniforms.uTime.value;
-    const uWindVal = this.windUniforms.uWindStrength.value;
-    for (let i = 0; i < this.windMaterials.length; i += 1) {
-      const shaders = this.windMaterials[i].userData.windShaders as CompiledWindShader[] | undefined;
-      if (!shaders) {
-        continue;
-      }
-      for (let j = 0; j < shaders.length; j += 1) {
-        shaders[j].uniforms.uTime.value = uTimeVal;
-        shaders[j].uniforms.uWindStrength.value = uWindVal;
-      }
-    }
+    syncWindUniformsOnMaterials(this.windMaterials, this.windUniforms);
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.group.removeFromParent();
     for (let i = 0; i < this.instancedMeshes.length; i += 1) {
       this.instancedMeshes[i].dispose();
@@ -1358,10 +857,97 @@ export class TropicalFlora {
     for (let i = 0; i < this.materials.length; i += 1) {
       this.materials[i].dispose();
     }
+    for (let i = 0; i < this.loadedTemplates.length; i += 1) {
+      this.loadedTemplates[i].dispose();
+    }
     this.instancedMeshes.length = 0;
     this.geometries.length = 0;
     this.materials.length = 0;
+    this.loadedTemplates.length = 0;
     this.windMaterials.length = 0;
+  }
+
+  private async loadGlbFlora(
+    rainTreePlacements: readonly TreePlacement[],
+    bushPlacements: readonly TreePlacement[],
+  ): Promise<void> {
+    const [treeResult, shrubResult] = await Promise.allSettled([
+      loadNatureGlb('models/nature/tree.glb', {
+        targetHeight: 9.0,
+        recenterHoriz: false,
+        foliageNormalBias: 'canopy',
+      }),
+      loadNatureGlb('models/nature/shrub.glb', {
+        targetHeight: 1.55,
+        recenterHoriz: true,
+        foliageNormalBias: 'upward',
+        forceAllFoliage: true,
+      }),
+    ]);
+
+    if (this.disposed) {
+      if (treeResult.status === 'fulfilled') treeResult.value.dispose();
+      if (shrubResult.status === 'fulfilled') shrubResult.value.dispose();
+      return;
+    }
+
+    if (treeResult.status === 'fulfilled') {
+      const tpl = treeResult.value;
+      this.loadedTemplates.push(tpl);
+      for (let p = 0; p < tpl.primitives.length; p += 1) {
+        const prim = tpl.primitives[p];
+        applyFoliageWindAndLightShader(prim.material, {
+          cacheKey: prim.isFoliage ? 'tengah-glb-tree-leaf-v1' : 'tengah-glb-tree-wood-v1',
+          windUniforms: this.windUniforms,
+          rootMinY: 0.4,
+          windMaxHeight: 9.0,
+          windAmplitude: 0.36,
+          flutterAmplitude: prim.isFoliage ? 0.16 : 0.0,
+          isFoliage: prim.isFoliage,
+          playerFocusUniform: this.playerFocusUniform,
+        });
+        this.windMaterials.push(prim.material);
+        this.createInstancedBatch(
+          `InstancedRainTree_${prim.name}`,
+          prim.geometry,
+          prim.material,
+          rainTreePlacements,
+          true,
+          true,
+        );
+      }
+    } else {
+      console.warn('[TropicalFlora] Failed to load models/nature/tree.glb:', treeResult.reason);
+    }
+
+    if (shrubResult.status === 'fulfilled') {
+      const tpl = shrubResult.value;
+      this.loadedTemplates.push(tpl);
+      for (let p = 0; p < tpl.primitives.length; p += 1) {
+        const prim = tpl.primitives[p];
+        applyFoliageWindAndLightShader(prim.material, {
+          cacheKey: 'tengah-glb-shrub-v1',
+          windUniforms: this.windUniforms,
+          rootMinY: 0.06,
+          windMaxHeight: 1.55,
+          windAmplitude: 0.14,
+          flutterAmplitude: 0.08,
+          isFoliage: true,
+          playerFocusUniform: this.playerFocusUniform,
+        });
+        this.windMaterials.push(prim.material);
+        this.createInstancedBatch(
+          `InstancedTropicalShrubs_${prim.name}`,
+          prim.geometry,
+          prim.material,
+          bushPlacements,
+          false,
+          true,
+        );
+      }
+    } else {
+      console.warn('[TropicalFlora] Failed to load models/nature/shrub.glb:', shrubResult.reason);
+    }
   }
 
   private createFloraMaterial(options: {
@@ -1404,6 +990,7 @@ export class TropicalFlora {
     const ampStr = options.windAmplitude.toFixed(3);
     const flutStr = options.flutterAmplitude.toFixed(3);
     const hasFlutter = options.flutterAmplitude > 0.0001;
+    const isDoubleSideFoliage = options.side === THREE.DoubleSide;
 
     material.customProgramCacheKey = (): string => options.cacheKey;
     material.onBeforeCompile = (shader): void => {
@@ -1412,8 +999,8 @@ export class TropicalFlora {
       shader.uniforms.uPlayerFocusPos = this.playerFocusUniform;
 
       const windShaders =
-        (material.userData.windShaders as CompiledWindShader[] | undefined) ?? [];
-      windShaders.push(shader as unknown as CompiledWindShader);
+        (material.userData.windShaders as Array<typeof shader> | undefined) ?? [];
+      windShaders.push(shader);
       material.userData.windShaders = windShaders;
       material.userData.windShader = shader;
 
@@ -1424,6 +1011,9 @@ export class TropicalFlora {
       ];
       if (hasFlutter) {
         commonDecl.push('attribute float aFlutter;');
+      }
+      if (isDoubleSideFoliage) {
+        commonDecl.push('varying vec3 vFoliageViewUp;');
       }
       commonDecl.push('varying vec3 vFloraWorldPos;');
 
@@ -1463,30 +1053,35 @@ export class TropicalFlora {
         '#else',
         '  vec4 floraWp = modelMatrix * vec4( transformed, 1.0 );',
         '#endif',
-        'vFloraWorldPos = floraWp.xyz;',
       );
+      if (isDoubleSideFoliage) {
+        vertexLines.push('vFoliageViewUp = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );');
+      }
+      vertexLines.push('vFloraWorldPos = floraWp.xyz;');
 
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', commonDecl.join('\n'))
         .replace('#include <begin_vertex>', vertexLines.join('\n'));
 
+      const fragCommon = [
+        '#include <common>',
+        'uniform vec3 uPlayerFocusPos;',
+        'varying vec3 vFloraWorldPos;',
+        'float floraBayer2(float a, float b) { return mod(a * 3.0 + b * 2.0, 4.0); }',
+        'float floraBayer4x4(vec2 p) {',
+        '  float x = floor(mod(p.x, 4.0));',
+        '  float y = floor(mod(p.y, 4.0));',
+        '  float b0 = floraBayer2(mod(x, 2.0), mod(y, 2.0));',
+        '  float b1 = floraBayer2(floor(x * 0.5), floor(y * 0.5));',
+        '  return (b0 * 4.0 + b1 + 0.5) / 16.0;',
+        '}',
+      ];
+      if (isDoubleSideFoliage) {
+        fragCommon.push('varying vec3 vFoliageViewUp;');
+      }
+
       shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          [
-            '#include <common>',
-            'uniform vec3 uPlayerFocusPos;',
-            'varying vec3 vFloraWorldPos;',
-            'float floraBayer2(float a, float b) { return mod(a * 3.0 + b * 2.0, 4.0); }',
-            'float floraBayer4x4(vec2 p) {',
-            '  float x = floor(mod(p.x, 4.0));',
-            '  float y = floor(mod(p.y, 4.0));',
-            '  float b0 = floraBayer2(mod(x, 2.0), mod(y, 2.0));',
-            '  float b1 = floraBayer2(floor(x * 0.5), floor(y * 0.5));',
-            '  return (b0 * 4.0 + b1 + 0.5) / 16.0;',
-            '}',
-          ].join('\n'),
-        )
+        .replace('#include <common>', fragCommon.join('\n'))
         .replace(
           '#include <clipping_planes_fragment>',
           [
@@ -1510,6 +1105,20 @@ export class TropicalFlora {
             '}',
           ].join('\n'),
         );
+
+      if (isDoubleSideFoliage) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <normal_fragment_maps>',
+          [
+            '#include <normal_fragment_maps>',
+            'vec3 foliageViewUp = normalize( vFoliageViewUp );',
+            'float foliageUpDot = dot( normal, foliageViewUp );',
+            'if ( foliageUpDot < 0.28 ) {',
+            '  normal = normalize( normal + foliageViewUp * ( 0.52 - foliageUpDot ) );',
+            '}',
+          ].join('\n'),
+        );
+      }
     };
 
     this.windMaterials.push(material);

@@ -290,16 +290,16 @@
 
 ---
 
-### 🚧 Current — `v1.8.0`: AAA Sculpted Mossy Boulders, Botanical Tropical Flora & Dynamic GPU Wind Animations
+### 🚧 Current — `v1.8.0`: Real `CC0` Poly Haven 3D Nature `.glb` Flora/Boulders, Photo Grass Terrain & Dynamic GPU Wind
 *In progress on branch `feat/v1.8-sculpted-flora-wind`*
-- **Subdivided Mossy Granite Boulders & `CC0` Poly Haven PBR Textures (`public/textures/`, `src/world/GeometryUtils.ts`, `src/world/ProceduralTextures.ts`, `src/world/IslandWorld.ts`, `src/world/ZoneLandmarks.ts`)**:
-  - Replaced flat low-poly `DodecahedronGeometry` rocks with welded `IcosahedronGeometry(1, 3)` boulders (320 tris per instance) displaced deterministically with multi-octave 3D rock noise & terraced strata, paired with compact `1k` `CC0` Poly Haven rock & bark PBR maps (`public/textures/`, with clean procedural fallbacks), seamless object-space triplanar rock shading (`applyBoulderTriplanarShader`) + normal mapping, and vertex colors blending dark wet shoreline mineral base, warm weathered granite mid-tones, and lush green moss on upward-facing surfaces (`normal.y > 0.55`)—batched in 4-quadrant `InstancedMesh` groups with rain-wetness sheen.
-- **Botanical Coconut Palms, `alphaTest` Rain Trees, Arching Ferns & Coastal Shrubs (`src/world/TropicalFlora.ts`, `src/world/FoliageSystem.ts`, `src/world/ProceduralTextures.ts`)**:
-  - Smooth continuous curved ringed-bark coconut palm trunks textured with `bark_brown_02` PBR maps, coconut clusters, and 3-tier arching pinnate feathery palm fronds (rich green-to-golden-tip vertex colors); organic flared-buttress bark-textured rain trees crowned with 44 curved `512×512` `alphaTest` botanical leaf-branch cards (`alphaTest: 0.46`, outward-bent dome normals for soft sunlight filtering); and natural arching multi-frond tropical ferns & layered coastal shrubs using `alphaTest` leaf-spray textures (zero solid polygon balls), all batched in 4-quadrant `InstancedMesh` pools.
-- **Weather-Reactive GPU Vertex Wind Shader (`src/world/WeatherSystem.ts`, `src/world/IslandWorld.ts`, `src/world/TropicalFlora.ts`, `src/world/FoliageSystem.ts`)**:
-  - Shared `uTime` (phase-integrated for zero transition jitter) and `uWindStrength` uniforms synced once per frame from `WeatherSystem` (`Clear ~0.35`, `Overcast ~0.6`, `Rain ~1.1`, `Storm ~1.75`) across every compiled shader variant in `material.userData.windShaders`, reading `instanceMatrix[3].xyz` under `#ifdef USE_INSTANCING` with real-meter organic sway (~0.16m gentle breeze in Clear, ~0.42m in Rain, ~0.85m gusts + rapid leaf-tip flutter in Storm) and strict `0.0` grounding at trunk/root bases so foliage never slides or detaches.
-- **Architectural Seam Seal (`src/world/WestGuesthouseSafehouse.ts`)**:
-  - Sealed the horizontal inter-floor wall gap on the two-storey `WEST GUESTHOUSE` by overlapping wall spandrels, deepening the balcony slab embed into the North wall, and wrapping continuous exterior belt-course fascia trim with zero sky/foliage bleed-through.
+- **Photo-Scanned `CC0` Poly Haven `.glb` Asset Pipeline (`scripts/fetch-nature-assets.mjs`, `public/models/nature/`, `src/world/NatureAssetLoader.ts`)**:
+  - Added reproducible build-time asset script (`@gltf-transform` + `meshoptimizer` + `sharp`) packing real Poly Haven `1k` models into self-contained `.glb` files: `boulder.glb` (`namaqualand_boulder_02`, 1,379 tris), `fern.glb` (`fern_02`, 1,650 tris), `shrub.glb` (`shrub_02`, 2,497 tris), and `tree.glb` (`island_tree_01`, 2,897 tris with simplified trunk, 22 structural limbs, and 195-cluster 3D leaf-spray canopy baked from real photo-scanned leaves) + composited RGBA alpha maps with transparent RGB bleeding.
+- **4-Quadrant `InstancedMesh` Flora/Boulders & `DoubleSide` Foliage Lighting Fix (`src/world/TropicalFlora.ts`, `src/world/FoliageSystem.ts`, `src/world/IslandWorld.ts`, `src/world/ZoneLandmarks.ts`)**:
+  - Replaced procedural canopy rain trees, shrubs, ferns, and boulders with normalized async-loaded `.glb` templates batched in 4-quadrant `InstancedMesh` pools alongside coastal coconut palms (`bark_brown_02`). Applied `alphaTest: 0.45`, upward-biased vertex normals, and a view-space sky-wrap normal safeguard (`vFoliageViewUp`) so `THREE.DoubleSide` ferns, shrubs, and canopy leaves stay vibrantly lit in overcast/rain lighting without dark faces.
+- **Seamless Photo Grass Terrain (`public/textures/grass_real_1k.jpg`, `src/world/ProceduralTextures.ts`, `src/world/Terrain.ts`)**:
+  - Replaced flat neon procedural grass with Poly Haven's `leafy_grass` `1k` diffuse & roughness maps using dual-scale anti-tiling blending (`tengah-terrain-pbr-v3`) and calibrated natural olive-earth vertex tints.
+- **Weather-Reactive GPU Vertex Wind Shader & Architectural Seam Seal (`src/world/WeatherSystem.ts`, `src/world/WestGuesthouseSafehouse.ts`)**:
+  - Multi-variant `material.userData.windShaders` synced once per frame from `WeatherSystem` (`Clear ~0.35`, `Overcast ~0.6`, `Rain ~1.1`, `Storm ~1.75`) reading `instanceMatrix[3].xyz` with strict root grounding, plus sealed `WEST GUESTHOUSE` inter-floor wall/balcony joinery.
 
 ---
 
