@@ -262,16 +262,25 @@ export class SurvivalState {
     if (saved.campfires) {
       for (let i = 0; i < saved.campfires.length && i < MAX_PLACED_CAMPFIRES; i += 1) {
         const cf = saved.campfires[i];
-        this.placedCampfires.push(
-          typeof cf.yaw === 'number' ? { x: cf.x, z: cf.z, yaw: cf.yaw } : { x: cf.x, z: cf.z },
-        );
+        const entry: SavedCampfireCoords = { x: cf.x, z: cf.z };
+        if (typeof cf.y === 'number' && Number.isFinite(cf.y)) {
+          entry.y = cf.y;
+        }
+        if (typeof cf.yaw === 'number' && Number.isFinite(cf.yaw)) {
+          entry.yaw = cf.yaw;
+        }
+        this.placedCampfires.push(entry);
       }
     }
     this.placedTorches.length = 0;
     if (saved.torches) {
       for (let i = 0; i < saved.torches.length && i < MAX_PLACED_TORCHES; i += 1) {
         const tr = saved.torches[i];
-        this.placedTorches.push({ x: tr.x, z: tr.z });
+        const entry: SavedTorchCoords = { x: tr.x, z: tr.z };
+        if (typeof tr.y === 'number' && Number.isFinite(tr.y)) {
+          entry.y = tr.y;
+        }
+        this.placedTorches.push(entry);
       }
     }
     this.shipwreckPitLit = saved.shipwreckPitLit === true;
@@ -327,23 +336,30 @@ export class SurvivalState {
         flint: this.materials.flint,
       },
       gatheredMaterialIds: Array.from(this.gatheredMaterialIds),
-      campfires: this.placedCampfires.map((cf) =>
-        typeof cf.yaw === 'number'
-          ? {
-              x: Math.round(cf.x * 100) / 100,
-              z: Math.round(cf.z * 100) / 100,
-              yaw: Math.round(cf.yaw * 1000) / 1000,
-            }
-          : {
-              x: Math.round(cf.x * 100) / 100,
-              z: Math.round(cf.z * 100) / 100,
-            },
-      ),
+      campfires: this.placedCampfires.map((cf) => {
+        const out: SavedCampfireCoords = {
+          x: Math.round(cf.x * 100) / 100,
+          z: Math.round(cf.z * 100) / 100,
+        };
+        if (typeof cf.y === 'number' && Number.isFinite(cf.y)) {
+          out.y = Math.round(cf.y * 100) / 100;
+        }
+        if (typeof cf.yaw === 'number' && Number.isFinite(cf.yaw)) {
+          out.yaw = Math.round(cf.yaw * 1000) / 1000;
+        }
+        return out;
+      }),
       shipwreckPitLit: this.shipwreckPitLit,
-      torches: this.placedTorches.map((tr) => ({
-        x: Math.round(tr.x * 100) / 100,
-        z: Math.round(tr.z * 100) / 100,
-      })),
+      torches: this.placedTorches.map((tr) => {
+        const out: SavedTorchCoords = {
+          x: Math.round(tr.x * 100) / 100,
+          z: Math.round(tr.z * 100) / 100,
+        };
+        if (typeof tr.y === 'number' && Number.isFinite(tr.y)) {
+          out.y = Math.round(tr.y * 100) / 100;
+        }
+        return out;
+      }),
     };
 
     writeSavedGame(payload);
@@ -549,13 +565,18 @@ export class SurvivalState {
     );
   }
 
-  public placeCampfire(x: number, z: number, yaw = 0): boolean {
-    if (!this.canCraftCampfire() || !Number.isFinite(x) || !Number.isFinite(z)) {
+  public placeCampfire(x: number, y: number, z: number, yaw = 0): boolean {
+    if (
+      !this.canCraftCampfire() ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(z)
+    ) {
       return false;
     }
     this.materials.driftwood -= 1;
     this.materials.flint -= 1;
-    this.placedCampfires.push({ x, z, yaw: Number.isFinite(yaw) ? yaw : 0 });
+    this.placedCampfires.push({ x, y, z, yaw: Number.isFinite(yaw) ? yaw : 0 });
     this.saveNow();
     return true;
   }
@@ -577,12 +598,17 @@ export class SurvivalState {
     );
   }
 
-  public placeTrailTorch(x: number, z: number): boolean {
-    if (!this.canCraftTrailTorch() || !Number.isFinite(x) || !Number.isFinite(z)) {
+  public placeTrailTorch(x: number, y: number, z: number): boolean {
+    if (
+      !this.canCraftTrailTorch() ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(z)
+    ) {
       return false;
     }
     this.materials.driftwood -= 1;
-    this.placedTorches.push({ x, z });
+    this.placedTorches.push({ x, y, z });
     this.saveNow();
     return true;
   }

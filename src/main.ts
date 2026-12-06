@@ -596,7 +596,7 @@ const confirmPlacementPreview = (): void => {
   }
 
   if (activeKind === 'campfire') {
-    if (survivalState.placeCampfire(check.x, check.z, check.yaw)) {
+    if (survivalState.placeCampfire(check.x, check.y, check.z, check.yaw)) {
       campfireSystem.syncFromState(
         survivalState.gatheredMaterialIds,
         survivalState.placedCampfires,
@@ -612,7 +612,7 @@ const confirmPlacementPreview = (): void => {
         { celebration: true, durationMs: 2800 },
       );
     }
-  } else if (survivalState.placeTrailTorch(check.x, check.z)) {
+  } else if (survivalState.placeTrailTorch(check.x, check.y, check.z)) {
     campfireSystem.syncFromState(
       survivalState.gatheredMaterialIds,
       survivalState.placedCampfires,

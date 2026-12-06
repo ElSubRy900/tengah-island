@@ -15,12 +15,14 @@ export interface WaypointCoords {
 
 export interface SavedCampfireCoords {
   x: number;
+  y?: number;
   z: number;
   yaw?: number;
 }
 
 export interface SavedTorchCoords {
   x: number;
+  y?: number;
   z: number;
 }
 
@@ -311,6 +313,14 @@ export function loadSavedGame(): SavedGameData | null {
           Math.abs(cf.z) <= 245
         ) {
           const item: SavedCampfireCoords = { x: cf.x, z: cf.z };
+          if (
+            typeof cf.y === 'number' &&
+            Number.isFinite(cf.y) &&
+            cf.y >= -5 &&
+            cf.y <= 120
+          ) {
+            item.y = cf.y;
+          }
           if (typeof cf.yaw === 'number' && Number.isFinite(cf.yaw)) {
             item.yaw = cf.yaw;
           }
@@ -341,7 +351,16 @@ export function loadSavedGame(): SavedGameData | null {
           Math.abs(tr.x) <= 245 &&
           Math.abs(tr.z) <= 245
         ) {
-          torches.push({ x: tr.x, z: tr.z });
+          const item: SavedTorchCoords = { x: tr.x, z: tr.z };
+          if (
+            typeof tr.y === 'number' &&
+            Number.isFinite(tr.y) &&
+            tr.y >= -5 &&
+            tr.y <= 120
+          ) {
+            item.y = tr.y;
+          }
+          torches.push(item);
         }
       }
       data.torches = torches;

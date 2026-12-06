@@ -14,20 +14,24 @@ import {
 export type FootstepSurface = 'wood' | 'water' | 'asphalt' | 'sand' | 'grass';
 
 const AMBIENT_UPDATE_INTERVAL = 0.065;
-const NOISE_DURATION_SEC = 3.0;
+const NOISE_DURATION_SEC = 5.0;
 const OCEAN_PROBE_DISTANCES: readonly [number, number] = [22, 44];
 
-function isInsideBuilding(x: number, z: number): boolean {
+function isInsideBuilding(x: number, y: number, z: number): boolean {
   // TENGAH MART interior
-  if (x >= -24 && x <= -12 && z >= -21 && z <= -11) {
+  if (x >= -24 && x <= -12 && z >= -21 && z <= -11 && y <= 6.0) {
     return true;
   }
   // KOPI CAFE interior
-  if (x >= 12.2 && x <= 24.8 && z >= -21.7 && z <= -11.3) {
+  if (x >= 12.2 && x <= 24.8 && z >= -21.7 && z <= -11.3 && y <= 6.0) {
     return true;
   }
-  // Void-Deck Plaza under cover
-  if (x >= 12 && x <= 30 && z >= 12 && z <= 30) {
+  // Void-Deck Plaza ground floor under cover
+  if (x >= 12 && x <= 30 && z >= 12 && z <= 30 && y <= 6.0) {
+    return true;
+  }
+  // 2nd-Floor Void-Deck Rooftop Pavilion Bench Shelter
+  if (x >= 23.4 && x <= 29.2 && z >= 17.2 && z <= 24.4 && y >= 6.0 && y <= 9.45) {
     return true;
   }
   return false;
@@ -127,7 +131,7 @@ export class SoundSystem {
   private roverWhineOsc: OscillatorNode | null = null;
   private roverFilter: BiquadFilterNode | null = null;
   private roverMotorGain: GainNode | null = null;
-  private fireRumbleGain: GainNode | null = null;
+  private roverMotorActive = false;
 
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
@@ -140,7 +144,6 @@ export class SoundSystem {
   private ambientTimer = 0;
   private cricketCooldown = 2.0;
   private dripCooldown = 0.25;
-  private campfireProximity = 0;
 
   private readonly boundUnlock = (): void => {
     this.unlock();
@@ -220,7 +223,7 @@ export class SoundSystem {
     nightFactor: number,
     footstep: FootstepEvent | null,
     weather?: WeatherAudioState,
-    nearestCampfireDist = Infinity,
+    _nearestCampfireDist = Infinity,
   ): void {
     if (this.isDisposed || !this.ctx || this.ctx.state !== 'running') {
       return;
@@ -244,12 +247,9 @@ export class SoundSystem {
 
     const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
     const rainIntensity = weather ? Math.max(0, Math.min(1, weather.rainIntensity)) : 0;
-    const isSheltered = weather ? weather.isSheltered : isInsideBuilding(playerPos.x, playerPos.z);
-
-    this.campfireProximity =
-      Number.isFinite(nearestCampfireDist) && nearestCampfireDist < 18
-        ? Math.pow(Math.max(0, 1 - nearestCampfireDist / 18), 1.65)
-        : 0;
+    const isSheltered = weather
+      ? weather.isSheltered
+      : isInsideBuilding(playerPos.x, playerPos.y, playerPos.z);
 
     this.ambientTimer += dt;
     if (this.ambientTimer >= AMBIENT_UPDATE_INTERVAL) {
@@ -397,10 +397,19 @@ export class SoundSystem {
 
     const now = this.ctx.currentTime;
     if (!active || this.mutedValue) {
-      this.roverMotorGain.gain.setTargetAtTime(0, now, 0.08);
+      if (this.roverMotorActive) {
+        this.roverMotorActive = false;
+        this.roverMotorGain.gain.cancelScheduledValues(now);
+        this.roverMotorGain.gain.setValueAtTime(this.roverMotorGain.gain.value, now);
+        this.roverMotorGain.gain.linearRampToValueAtTime(0, now + 0.06);
+      } else if (this.roverMotorGain.gain.value !== 0) {
+        this.roverMotorGain.gain.cancelScheduledValues(now);
+        this.roverMotorGain.gain.setValueAtTime(0, now);
+      }
       return;
     }
 
+    this.roverMotorActive = true;
     const s = Math.max(0, Math.min(1, speedNorm));
     const boostAdd = boosting ? 1 : 0;
     const baseFreq = 64 + s * 86 + boostAdd * 28;
@@ -1038,8 +1047,7 @@ export class SoundSystem {
     this.roverWhineOsc = null;
     this.roverFilter = null;
     this.roverMotorGain = null;
-    this.fireRumbleGain = null;
-    this.campfireProximity = 0;
+    this.roverMotorActive = false;
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
     this.onContextReadyCb = null;
@@ -1125,7 +1133,7 @@ export class SoundSystem {
     this.oceanFilter.connect(this.oceanGain);
     this.oceanGain.connect(this.ambientBus);
 
-    oceanSrc.start();
+    oceanSrc.start(0, 0);
     oceanLfo.start();
     this.loopingNodes.push(oceanSrc, oceanLfo);
 
@@ -1167,7 +1175,7 @@ export class SoundSystem {
     streamBandHigh.connect(this.streamGain);
     this.streamGain.connect(this.ambientBus);
 
-    streamSrc.start();
+    streamSrc.start(0, 1.1);
     streamLfo.start();
     this.loopingNodes.push(streamSrc, streamLfo);
 
@@ -1196,7 +1204,7 @@ export class SoundSystem {
     breezeFilter.connect(this.breezeGain);
     this.breezeGain.connect(this.ambientBus);
 
-    breezeSrc.start();
+    breezeSrc.start(0, 2.3);
     breezeLfo.start();
     this.loopingNodes.push(breezeSrc, breezeLfo);
 
@@ -1227,7 +1235,7 @@ export class SoundSystem {
     rainBodySrc.connect(rainBodyHp);
     rainBodyHp.connect(this.rainBodyGain);
     this.rainBodyGain.connect(this.rainShelterFilter);
-    rainBodySrc.start();
+    rainBodySrc.start(0, 0.7);
     this.loopingNodes.push(rainBodySrc);
 
     // 4b. Rain sheet & storm wind wash (650 Hz high-passed modulated pink noise)
@@ -1260,7 +1268,7 @@ export class SoundSystem {
     rainSheetHp.connect(rainSheetBand);
     rainSheetBand.connect(this.rainSheetGain);
     this.rainSheetGain.connect(this.rainShelterFilter);
-    rainSheetSrc.start();
+    rainSheetSrc.start(0, 3.1);
     rainLfo.start();
     this.loopingNodes.push(rainSheetSrc, rainLfo);
 
@@ -1309,7 +1317,7 @@ export class SoundSystem {
     boatWakeSrc.connect(this.boatWakeFilter);
     this.boatWakeFilter.connect(this.boatWakeGain);
     this.boatWakeGain.connect(this.ambientBus);
-    boatWakeSrc.start();
+    boatWakeSrc.start(0, 1.8);
     this.loopingNodes.push(boatWakeSrc);
 
     // 5b. Soft electric/utility Rover motor hum (ramped smoothly while driving)
@@ -1341,40 +1349,6 @@ export class SoundSystem {
     this.roverOsc.start();
     this.roverWhineOsc.start();
     this.loopingNodes.push(this.roverOsc, this.roverWhineOsc);
-
-    // 6. Airy high-passed (> 1100 Hz) whisper-quiet campfire warmth shimmer (zero low hum)
-    const fireWarmthSrc = ctx.createBufferSource();
-    fireWarmthSrc.buffer = this.pinkNoiseBuffer;
-    fireWarmthSrc.loop = true;
-
-    const fireHpFilter = ctx.createBiquadFilter();
-    fireHpFilter.type = 'highpass';
-    fireHpFilter.frequency.value = 1400;
-    fireHpFilter.Q.value = 0.7;
-
-    const fireSmoothFilter = ctx.createBiquadFilter();
-    fireSmoothFilter.type = 'lowpass';
-    fireSmoothFilter.frequency.value = 3200;
-    fireSmoothFilter.Q.value = 0.6;
-
-    const fireWarmthLfo = ctx.createOscillator();
-    fireWarmthLfo.type = 'sine';
-    fireWarmthLfo.frequency.value = 0.25;
-    const fireWarmthLfoGain = ctx.createGain();
-    fireWarmthLfoGain.gain.value = 260;
-    fireWarmthLfo.connect(fireWarmthLfoGain);
-    fireWarmthLfoGain.connect(fireSmoothFilter.frequency);
-
-    this.fireRumbleGain = ctx.createGain();
-    this.fireRumbleGain.gain.value = 0.0;
-
-    fireWarmthSrc.connect(fireHpFilter);
-    fireHpFilter.connect(fireSmoothFilter);
-    fireSmoothFilter.connect(this.fireRumbleGain);
-    this.fireRumbleGain.connect(this.ambientBus);
-    fireWarmthSrc.start();
-    fireWarmthLfo.start();
-    this.loopingNodes.push(fireWarmthSrc, fireWarmthLfo);
   }
 
   private createNoiseBuffer(ctx: AudioContext, pink: boolean): AudioBuffer {
@@ -1431,7 +1405,7 @@ export class SoundSystem {
     }
 
     const now = this.ctx.currentTime;
-    const indoors = weather ? weather.isSheltered : isInsideBuilding(px, pz);
+    const indoors = weather ? weather.isSheltered : isInsideBuilding(px, py, pz);
     const indoorDamp = indoors ? 0.42 : 1.0;
     const rain = weather ? Math.max(0, Math.min(1, weather.rainIntensity)) : 0;
     const storm = weather ? Math.max(0, Math.min(1, weather.stormIntensity)) : 0;
@@ -1501,11 +1475,6 @@ export class SoundSystem {
       this.rainBodyGain.gain.setTargetAtTime(rainBodyTarget, now, 0.22);
       this.rainSheetGain.gain.setTargetAtTime(rainSheetTarget, now, 0.22);
       this.rainMasterGain.gain.setTargetAtTime(rainMasterTarget, now, 0.18);
-    }
-
-    // 5. Proximity-modulated whisper-quiet airy campfire warmth (> 1100 Hz, gain <= 0.018)
-    if (this.fireRumbleGain) {
-      this.fireRumbleGain.gain.setTargetAtTime(this.campfireProximity * 0.016, now, 0.22);
     }
   }
 

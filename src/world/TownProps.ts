@@ -1861,6 +1861,11 @@ export class TownProps {
     }
     treadGeo.dispose();
 
+    // Solid rain-proof overhead roof slab for the 2nd-floor Rooftop Pavilion / Bench Shelter
+    const pavilionCanopySlab = new THREE.BoxGeometry(5.8, 0.16, 7.2);
+    pavilionCanopySlab.translate(26.3, rooftopY + 2.94, 20.8);
+    rooftopParts.push(pavilionCanopySlab);
+
     const rooftopMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(rooftopParts, { keepUv: true })),
       rooftopDeckMat,
@@ -1895,10 +1900,32 @@ export class TownProps {
       maxZ + 0.35,
     );
 
-    // Coral fascia band + rooftop timber viewing deck inlay + pergola rafters
-    const fasciaBandGeo = this.trackGeo(new THREE.BoxGeometry(18.8, 0.36, 18.8));
-    const fasciaBand = new THREE.Mesh(fasciaBandGeo, coralBandMat);
-    fasciaBand.position.set(cx, ceilingY + 0.18, cz);
+    // Coral fascia band + pavilion canopy eaves fascia + timber deck inlays + pavilion ceiling rafters
+    const coralParts: THREE.BufferGeometry[] = [];
+    const fasciaBandGeo = new THREE.BoxGeometry(18.8, 0.36, 18.8);
+    fasciaBandGeo.translate(cx, ceilingY + 0.18, cz);
+    coralParts.push(fasciaBandGeo);
+
+    const canopyFasciaNS = new THREE.BoxGeometry(5.94, 0.22, 0.08);
+    for (const fz of [17.2, 24.4]) {
+      const strip = canopyFasciaNS.clone();
+      strip.translate(26.3, rooftopY + 2.94, fz);
+      coralParts.push(strip);
+    }
+    canopyFasciaNS.dispose();
+
+    const canopyFasciaWE = new THREE.BoxGeometry(0.08, 0.22, 7.34);
+    for (const fx of [23.4, 29.2]) {
+      const strip = canopyFasciaWE.clone();
+      strip.translate(fx, rooftopY + 2.94, 20.8);
+      coralParts.push(strip);
+    }
+    canopyFasciaWE.dispose();
+
+    const fasciaBand = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(coralParts, { keepUv: false })),
+      coralBandMat,
+    );
     voidDeck.add(fasciaBand);
 
     const timberParts: THREE.BufferGeometry[] = [];
@@ -1906,12 +1933,16 @@ export class TownProps {
     viewDeck.translate(15.6, rooftopY + 0.008, 20.5);
     timberParts.push(viewDeck);
 
-    // Overhead pergola timber rafters on eastern terrace (x = 24.0..28.8, z = 17.6..24.0)
-    const rafterBase = new THREE.BoxGeometry(5.2, 0.14, 0.16);
+    const pavilionDeck = new THREE.BoxGeometry(5.2, 0.03, 6.6);
+    pavilionDeck.translate(26.3, rooftopY + 0.008, 20.8);
+    timberParts.push(pavilionDeck);
+
+    // Overhead pergola timber rafters cleanly beneath the solid pavilion roof (x = 23.7..28.9, z = 17.9..23.8)
+    const rafterBase = new THREE.BoxGeometry(5.2, 0.12, 0.16);
     dummy.rotation.set(0, 0, 0);
     for (let r = 0; r < 6; r += 1) {
       const rz = 17.9 + r * 1.18;
-      dummy.position.set(26.4, rooftopY + 2.86, rz);
+      dummy.position.set(26.3, rooftopY + 2.8, rz);
       dummy.updateMatrix();
       pushTransformedPart(timberParts, rafterBase, dummy.matrix);
     }
@@ -2007,19 +2038,19 @@ export class TownProps {
     collisionWorld.addBox3(9.68, floorY, 16.0, 9.92, rooftopY + 1.45, 30.15, false, true);
     collisionWorld.addBox3(11.78, floorY, 16.0, 12.02, rooftopY + 1.45, 27.0, false, true);
 
-    // East Pergola steel columns + twin longitudinal beams
-    const pergolaColGeo = new THREE.BoxGeometry(0.22, 2.82, 0.22);
+    // East Covered Rooftop Pavilion posts + perimeter beams + standing-seam roof cap
+    const pergolaColGeo = new THREE.BoxGeometry(0.24, 2.86, 0.24);
     const pergolaCols: Array<[number, number]> = [
-      [24.2, 17.8],
-      [28.6, 17.8],
-      [24.2, 23.8],
-      [28.6, 23.8],
+      [23.8, 17.6],
+      [28.8, 17.6],
+      [23.8, 24.0],
+      [28.8, 24.0],
     ];
     dummy.rotation.set(0, 0, 0);
     dummy.scale.setScalar(1);
     for (let i = 0; i < pergolaCols.length; i += 1) {
       const [px, pz] = pergolaCols[i];
-      dummy.position.set(px, rooftopY + 1.41, pz);
+      dummy.position.set(px, rooftopY + 1.43, pz);
       dummy.updateMatrix();
       pushTransformedPart(tealMacroParts, pergolaColGeo, dummy.matrix);
       collisionWorld.addBox3(
@@ -2027,7 +2058,7 @@ export class TownProps {
         rooftopY,
         pz - 0.16,
         px + 0.16,
-        rooftopY + 2.85,
+        rooftopY + 2.9,
         pz + 0.16,
         false,
         true,
@@ -2035,13 +2066,33 @@ export class TownProps {
     }
     pergolaColGeo.dispose();
 
-    const pergolaBeamGeo = new THREE.BoxGeometry(0.2, 0.22, 6.4);
-    for (const bx of [24.2, 28.6]) {
-      dummy.position.set(bx, rooftopY + 2.74, 20.8);
+    const pergolaBeamGeo = new THREE.BoxGeometry(0.2, 0.22, 6.6);
+    for (const bx of [23.8, 28.8]) {
+      dummy.position.set(bx, rooftopY + 2.75, 20.8);
       dummy.updateMatrix();
       pushTransformedPart(tealMacroParts, pergolaBeamGeo, dummy.matrix);
     }
     pergolaBeamGeo.dispose();
+
+    const pergolaTieGeo = new THREE.BoxGeometry(5.2, 0.22, 0.2);
+    for (const bz of [17.6, 24.0]) {
+      dummy.position.set(26.3, rooftopY + 2.75, bz);
+      dummy.updateMatrix();
+      pushTransformedPart(tealMacroParts, pergolaTieGeo, dummy.matrix);
+    }
+    pergolaTieGeo.dispose();
+
+    const roofCapGeo = new THREE.BoxGeometry(5.4, 0.12, 6.8);
+    dummy.position.set(26.3, rooftopY + 3.08, 20.8);
+    dummy.updateMatrix();
+    pushTransformedPart(tealMacroParts, roofCapGeo, dummy.matrix);
+    roofCapGeo.dispose();
+
+    const roofRidgeGeo = new THREE.BoxGeometry(0.4, 0.1, 6.6);
+    dummy.position.set(26.3, rooftopY + 3.16, 20.8);
+    dummy.updateMatrix();
+    pushTransformedPart(tealMacroParts, roofRidgeGeo, dummy.matrix);
+    roofRidgeGeo.dispose();
 
     // 4 Corner Solar Bollard Posts on Rooftop (glowing caps merged into tubesMesh)
     const bollardPostGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.72, 8);
@@ -2272,6 +2323,23 @@ export class TownProps {
     }
     bollardCapGeo.dispose();
 
+    const stripGeo = new THREE.BoxGeometry(0.14, 0.055, 4.4);
+    for (const sx of [25.3, 27.3]) {
+      dummy.position.set(sx, rooftopY + 2.815, 20.8);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      pushTransformedPart(tubeParts, stripGeo, dummy.matrix);
+    }
+    stripGeo.dispose();
+
+    dummy.position.set(26.3, rooftopY + 0.025, 20.8);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(5.0, 1, 5.8);
+    dummy.updateMatrix();
+    this.interiorGlowMatrices.push(dummy.matrix.clone());
+    dummy.scale.setScalar(1);
+
     const tubesMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(tubeParts, { keepUv: false })),
       this.indoorLampMat,
@@ -2286,6 +2354,15 @@ export class TownProps {
       maxZ: 30.3,
       minY: 2.0,
       roofY: 6.0,
+    });
+    this.roofShelters.push({
+      id: 'void_deck_rooftop_pavilion',
+      minX: 23.4,
+      maxX: 29.2,
+      minZ: 17.2,
+      maxZ: 24.4,
+      minY: 6.05,
+      roofY: rooftopY + 2.86,
     });
 
     this.wetSurfaces.push({
@@ -4142,6 +4219,7 @@ export class TownProps {
         { x: 16.5, y: 2.24, z: 28.2, yaw: Math.PI },
         { x: 25.5, y: 2.24, z: 28.2, yaw: Math.PI },
         { x: 15.0, y: 6.42, z: 20.8, yaw: -Math.PI / 2, label: 'Rooftop Bench' },
+        { x: 26.4, y: 6.42, z: 20.8, yaw: -Math.PI / 2, label: 'Rooftop Shelter Bench' },
         { x: -7.6, y: TOWN_ELEVATION, z: -24.5, yaw: Math.PI / 2 },
         { x: 7.6, y: TOWN_ELEVATION, z: -24.5, yaw: -Math.PI / 2 },
         { x: -27.5, y: TOWN_ELEVATION, z: -7.6, yaw: 0 },
