@@ -151,6 +151,7 @@ export class CoastalBoat {
 
   private readonly hullPivot = new THREE.Group();
   private readonly seatAnchor = new THREE.Object3D();
+  private readonly cockpitEyeAnchor = new THREE.Object3D();
   private readonly bowLampAnchor = new THREE.Object3D();
   private readonly steeringWheelPivot = new THREE.Group();
   private readonly outboardPivot = new THREE.Group();
@@ -509,9 +510,12 @@ export class CoastalBoat {
       this.propellerPivot.add(blade);
     }
 
-    // 7. Seated Survivor Anchor inside cockpit
+    // 7. Seated Survivor Anchor & 1st-Person Helm Eye Anchor inside cockpit
     this.seatAnchor.position.set(0, 0.24, -0.78);
     this.hullPivot.add(this.seatAnchor);
+
+    this.cockpitEyeAnchor.position.set(0, 1.54, -0.76);
+    this.hullPivot.add(this.cockpitEyeAnchor);
 
     // 8. Animated V-shaped White Foam Wake Decals (polygonOffset & depthWrite: false)
     const vWakeTex = this.trackTexture(createVWakeTexture());
@@ -611,6 +615,11 @@ export class CoastalBoat {
   public getSeatWorldPosition(out: THREE.Vector3): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
     return this.seatAnchor.getWorldPosition(out);
+  }
+
+  public getCockpitEyeWorldPosition(out: THREE.Vector3): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    return this.cockpitEyeAnchor.getWorldPosition(out);
   }
 
   public getBowLampWorldPose(outOrigin: THREE.Vector3, outForward: THREE.Vector3): void {

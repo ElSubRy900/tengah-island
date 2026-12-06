@@ -786,10 +786,32 @@ export class TownProps {
     }
     curbBase.dispose();
 
-    const pilingBase = new THREE.CylinderGeometry(0.14, 0.17, 4.4, 7);
+    const pilingTopY = PIER_BOUNDS.deckY - 0.18;
+    const pilingBottomY = -2.65;
+    const pilingHeight = pilingTopY - pilingBottomY;
+    const pilingCenterY = (pilingTopY + pilingBottomY) * 0.5;
+    const pilingBase = new THREE.CylinderGeometry(0.14, 0.17, pilingHeight, 8);
+    {
+      const uvAttr = pilingBase.getAttribute('uv');
+      const normAttr = pilingBase.getAttribute('normal');
+      const vMin = (12 + 0.16) / (32 * 3.2);
+      const vMax = (12 + 0.84) / (32 * 3.2);
+      const vSpan = vMax - vMin;
+      for (let k = 0; k < uvAttr.count; k += 1) {
+        const u = uvAttr.getX(k);
+        const v = uvAttr.getY(k);
+        const ny = normAttr.getY(k);
+        if (Math.abs(ny) < 0.5) {
+          uvAttr.setXY(k, 0.14 + v * 0.72, vMin + u * vSpan);
+        } else {
+          uvAttr.setXY(k, 0.2 + u * 0.6, vMin + v * vSpan);
+        }
+      }
+      uvAttr.needsUpdate = true;
+    }
     for (let z = flatStartZ + 1.2; z <= PIER_BOUNDS.endZ - 0.6; z += 3.8) {
       for (const side of [-1, 1] as const) {
-        dummy.position.set(side * (pierWidth * 0.5 - 0.25), -0.45, z);
+        dummy.position.set(side * (pierWidth * 0.5 - 0.25), pilingCenterY, z);
         dummy.updateMatrix();
         pushTransformedPart(timberParts, pilingBase, dummy.matrix);
       }

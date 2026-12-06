@@ -40,6 +40,8 @@ import type { InputState } from './input/InputState';
 import { PlayerController } from './player/PlayerController';
 import {
   type BoatFollowOptions,
+  type CameraViewMode,
+  type FirstPersonContext,
   ThirdPersonCamera,
 } from './player/ThirdPersonCamera';
 import { CampfireModal } from './ui/CampfireModal';
@@ -65,6 +67,7 @@ import {
 } from './vehicles/IslandRover';
 import type { TimePreset } from './world/AtmosphereSystem';
 import { IslandWorld } from './world/IslandWorld';
+import { getOceanWaveHeight } from './world/Ocean';
 import type { FerryMapPose } from './world/RescueFerry';
 import {
   ISLAND_POIS,
@@ -178,11 +181,26 @@ const transitionCurLook = new THREE.Vector3();
 const boatSeatScratch = new THREE.Vector3();
 const boatBowOriginScratch = new THREE.Vector3();
 const boatBowForwardScratch = new THREE.Vector3();
+const boatCockpitEyeScratch = new THREE.Vector3();
 const disembarkScratch = new THREE.Vector3();
 const roverSeatScratch = new THREE.Vector3();
 const roverLampOriginScratch = new THREE.Vector3();
 const roverLampForwardScratch = new THREE.Vector3();
+const roverCockpitEyeScratch = new THREE.Vector3();
 const roverExitScratch = new THREE.Vector3();
+const fpContextScratch: FirstPersonContext = {
+  isSwimming: false,
+  waterSurfaceY: 0,
+  isSeated: false,
+  seatedEyeY: 1.18,
+  isInVehicle: false,
+  vehicleEyePos: null,
+  vehicleYaw: 0,
+  horizSpeed: 0,
+  isSprinting: false,
+  isGrounded: true,
+  elapsedSeconds: 0,
+};
 const modalSeatAnchorScratch: SeatAnchor = {
   id: '',
   label: '',
@@ -338,6 +356,7 @@ const settingsSnapshotScratch: SettingsSnapshot = {
   timePreset: survivalState.timePreset,
   weatherMode: survivalState.weatherMode,
   showFps: gameSettings.showFps,
+  cameraMode: gameSettings.cameraMode,
 };
 
 const buildSettingsSnapshot = (): SettingsSnapshot => {
@@ -350,6 +369,7 @@ const buildSettingsSnapshot = (): SettingsSnapshot => {
   settingsSnapshotScratch.timePreset = islandWorld.getTimePreset();
   settingsSnapshotScratch.weatherMode = islandWorld.getWeatherMode();
   settingsSnapshotScratch.showFps = gameSettings.showFps;
+  settingsSnapshotScratch.cameraMode = gameSettings.cameraMode;
   return settingsSnapshotScratch;
 };
 
@@ -475,6 +495,82 @@ const syncGameplayPaused = (): void => {
     campfireModal.isOpen ||
     campfireModal.isSleeping;
   inputManager?.setGameplayPaused(paused);
+};
+
+const syncCameraModeUi = (): void => {
+  const mode: CameraViewMode = thirdPersonCamera
+    ? thirdPersonCamera.getViewMode()
+    : gameSettings.cameraMode;
+  const binocActive = thirdPersonCamera?.isBinocularsActive() ?? false;
+  hud?.setCameraMode(mode);
+  hud?.setBinocularsActive(binocActive);
+  titleScreen.syncSettings(buildSettingsSnapshot());
+};
+
+const applyCameraViewMode = (
+  mode: CameraViewMode,
+  showToast = false,
+  instant = false,
+): void => {
+  gameSettings.cameraMode = mode;
+  persistSettings();
+  if (thirdPersonCamera) {
+    thirdPersonCamera.setViewMode(mode, instant);
+    if (mode === 'first') {
+      if (isDrivingRover && islandRover) {
+        thirdPersonCamera.alignLookToEntityYaw(islandRover.yaw, 0.06);
+      } else if (isPilotingBoat && coastalBoat) {
+        thirdPersonCamera.alignLookToEntityYaw(coastalBoat.yaw, 0.06);
+      } else if (player.isSeated) {
+        thirdPersonCamera.alignLookToEntityYaw(player.getYaw(), 0.04);
+      }
+    } else {
+      player.torch.setFirstPersonMeshVisible(false);
+    }
+  }
+  if (mode === 'third') {
+    player.setBodyVisible(true);
+    islandRover?.setFirstPersonInterior(false);
+  } else if (instant) {
+    player.setBodyVisible(appMode === 'title');
+    islandRover?.setFirstPersonInterior(isDrivingRover);
+  }
+  syncCameraModeUi();
+  if (showToast) {
+    survivalModal.showToast(
+      mode === 'first' ? '👁️ 1st-Person View' : '🎥 3rd-Person View',
+      { durationMs: 1400 },
+    );
+  }
+};
+
+const toggleCameraViewMode = (): void => {
+  if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
+    return;
+  }
+  const next: CameraViewMode = gameSettings.cameraMode === 'first' ? 'third' : 'first';
+  applyCameraViewMode(next, true, false);
+};
+
+const toggleBinoculars = (): void => {
+  const anyModalOpen =
+    survivalModal.isOpen ||
+    worldMapModal.isOpen ||
+    titleScreen.isSettingsOpen ||
+    rescueModal.isOpen ||
+    campfireModal.isOpen ||
+    campfireModal.isSleeping;
+  if (
+    appMode !== 'playing' ||
+    photoModeActive ||
+    anyModalOpen ||
+    !thirdPersonCamera ||
+    !thirdPersonCamera.isFirstPerson()
+  ) {
+    return;
+  }
+  thirdPersonCamera.toggleBinoculars();
+  syncCameraModeUi();
 };
 
 const cancelPlacementPreview = (showToast = false): void => {
@@ -647,6 +743,12 @@ const boardBoat = (): void => {
   player.setPilotingBoat(true);
   touchControls.setPilotingBoat(true);
   touchControls.setSprintToggled(false);
+  if (thirdPersonCamera?.isFirstPerson()) {
+    thirdPersonCamera.setBinocularsActive(false);
+    thirdPersonCamera.alignLookToEntityYaw(coastalBoat.yaw, 0.06);
+  }
+  player.torch.setFirstPersonMeshVisible(false);
+  syncCameraModeUi();
   soundSystem.playBoatBoard();
 };
 
@@ -671,6 +773,7 @@ const disembarkBoat = (): void => {
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   touchControls.setInteractPrompt(null);
+  syncCameraModeUi();
   flushSaveNow();
 };
 
@@ -691,6 +794,13 @@ const boardRover = (): void => {
   player.setDrivingRover(true);
   touchControls.setDrivingRover(true);
   touchControls.setSprintToggled(false);
+  if (thirdPersonCamera?.isFirstPerson()) {
+    thirdPersonCamera.setBinocularsActive(false);
+    thirdPersonCamera.alignLookToEntityYaw(islandRover.yaw, 0.06);
+    islandRover.setFirstPersonInterior(true);
+  }
+  player.torch.setFirstPersonMeshVisible(false);
+  syncCameraModeUi();
   soundSystem.playRoverBoard();
 };
 
@@ -712,10 +822,12 @@ const exitRover = (): void => {
   touchControls.setSprintToggled(false);
   soundSystem.updateRoverMotor(false, 0, false);
   islandRover.setHeadlampGlow(0);
+  islandRover.setFirstPersonInterior(false);
   player.teleportTo(spot.x, spot.z, islandRover.yaw, islandWorld.collisionWorld);
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   touchControls.setInteractPrompt(null);
+  syncCameraModeUi();
   flushSaveNow();
 };
 
@@ -739,6 +851,10 @@ const resetRunState = (): void => {
   coastalBoat?.setBowLampGlow(0);
   islandRover?.resetToHome(islandWorld.collisionWorld);
   islandRover?.setHeadlampGlow(0);
+  islandRover?.setFirstPersonInterior(false);
+
+  thirdPersonCamera?.setBinocularsActive(false);
+  player.torch.setFirstPersonMeshVisible(false);
 
   survivalState.resetProgress();
   islandWorld.setTimePreset('sunset', true);
@@ -758,11 +874,22 @@ const resetRunState = (): void => {
     PLAYER_SPAWN.yaw,
     islandWorld.collisionWorld,
   );
+  fpContextScratch.isSwimming = player.isSwimming;
+  fpContextScratch.waterSurfaceY = player.isSwimming
+    ? getOceanWaveHeight(player.position.x, player.position.z, lastElapsedSeconds)
+    : 0;
+  fpContextScratch.isSeated = false;
+  fpContextScratch.seatedEyeY = player.getSeatedEyeY();
+  fpContextScratch.isInVehicle = false;
+  fpContextScratch.vehicleEyePos = null;
   thirdPersonCamera?.snapToTarget(
     player.position,
     PLAYER_SPAWN.yaw,
     islandWorld.collisionWorld,
+    fpContextScratch,
   );
+  player.setBodyVisible(!(thirdPersonCamera?.shouldHidePlayerBody() ?? false));
+  syncCameraModeUi();
 
   nearestInteractable = null;
   nearestMissionInteract = null;
@@ -828,11 +955,28 @@ const enterGameplay = (isNewVoyage: boolean): void => {
         ? islandRover.yaw
         : player.getYaw();
 
+  fpContextScratch.isSwimming = player.isSwimming;
+  fpContextScratch.waterSurfaceY = player.isSwimming
+    ? getOceanWaveHeight(player.position.x, player.position.z, lastElapsedSeconds)
+    : 0;
+  fpContextScratch.isSeated = player.isSeated;
+  fpContextScratch.seatedEyeY = player.getSeatedEyeY();
+  fpContextScratch.isInVehicle = isPilotingBoat || isDrivingRover;
+  fpContextScratch.vehicleEyePos =
+    isPilotingBoat && coastalBoat
+      ? coastalBoat.getCockpitEyeWorldPosition(boatCockpitEyeScratch)
+      : isDrivingRover && islandRover
+        ? islandRover.getCockpitEyeWorldPosition(roverCockpitEyeScratch)
+        : null;
+  fpContextScratch.vehicleYaw = snapYaw;
+
   thirdPersonCamera?.snapToTarget(
     snapPos,
     snapYaw,
     islandWorld.collisionWorld,
+    fpContextScratch,
   );
+  player.setBodyVisible(!(thirdPersonCamera?.shouldHidePlayerBody() ?? false));
   // Restore exact transition start pose until transition interpolates into thirdPersonCamera
   if (activeCamera) {
     activeCamera.position.copy(transitionStartPos);
@@ -851,6 +995,7 @@ const enterGameplay = (isNewVoyage: boolean): void => {
     touchControls.setDrivingRover(true);
   }
   hud?.startControlsHint();
+  syncCameraModeUi();
   syncWaypointUi();
   syncCampfireUi();
   syncMissionUi();
@@ -867,6 +1012,9 @@ const enterPhotoMode = (): void => {
   rescueModal.close();
   campfireModal.close();
   titleScreen.closeSettings();
+  thirdPersonCamera?.setBinocularsActive(false);
+  player.torch.setFirstPersonMeshVisible(false);
+  syncCameraModeUi();
   photoModeActive = true;
   hud?.setVisible(false);
   compass.setVisible(false);
@@ -899,6 +1047,11 @@ const returnToTitleScreen = (): void => {
   cancelPlacementPreview(false);
   flushSaveNow();
   exitPhotoMode();
+  thirdPersonCamera?.setBinocularsActive(false);
+  player.torch.setFirstPersonMeshVisible(false);
+  player.setBodyVisible(true);
+  islandRover?.setFirstPersonInterior(false);
+  syncCameraModeUi();
   survivalModal.closeAll();
   worldMapModal.close();
   rescueModal.close();
@@ -1042,6 +1195,9 @@ campfireModal = new CampfireModal(hudRoot, {
     syncGameplayPaused();
     if (seatedOk) {
       player.sitAt(modalSeatAnchorScratch);
+      if (thirdPersonCamera?.isFirstPerson()) {
+        thirdPersonCamera.alignLookToEntityYaw(modalSeatAnchorScratch.yaw, 0.04);
+      }
       survivalModal.showToast(
         `🪑 Seated (${modalSeatAnchorScratch.label}) — Move or Jump to stand`,
         { durationMs: 2200 },
@@ -1175,6 +1331,10 @@ titleScreen = new TitleScreen(hudRoot, {
     persistSettings();
     titleScreen.syncSettings(buildSettingsSnapshot());
   },
+  onToggleCameraMode: () => {
+    const nextMode: CameraViewMode = gameSettings.cameraMode === 'first' ? 'third' : 'first';
+    applyCameraViewMode(nextMode, false, appMode === 'title');
+  },
   onEnterPhotoMode: () => {
     enterPhotoMode();
   },
@@ -1274,6 +1434,8 @@ inputManager = new InputManager(canvasMount, touchControls, {
     }
   },
   onPhotoModeTapExit: exitPhotoMode,
+  onToggleCameraView: toggleCameraViewMode,
+  onToggleBinoculars: toggleBinoculars,
   onEscape: () => {
     if (campfireModal.isSleeping) {
       return;
@@ -1287,6 +1449,11 @@ inputManager = new InputManager(canvasMount, touchControls, {
       return;
     }
     if (appMode === 'title') {
+      return;
+    }
+    if (thirdPersonCamera?.isBinocularsActive()) {
+      thirdPersonCamera.setBinocularsActive(false);
+      syncCameraModeUi();
       return;
     }
     if (placementPreviewKind !== null) {
@@ -1347,6 +1514,8 @@ hud = new HudOverlay(hudRoot, {
     titleScreen.openSettings(buildSettingsSnapshot(), appMode !== 'title');
     syncGameplayPaused();
   },
+  onToggleCameraView: toggleCameraViewMode,
+  onToggleBinoculars: toggleBinoculars,
   onZoneDiscovered: (zone) => {
     survivalState.markZoneDiscovered(zone);
   },
@@ -1486,11 +1655,22 @@ const gameWorld: WorldScene = {
 
     thirdPersonCamera = new ThirdPersonCamera(camera, player.position);
     thirdPersonCamera.setLookSensitivity(gameSettings.lookSensitivity);
+    thirdPersonCamera.setViewMode(gameSettings.cameraMode, true);
+    fpContextScratch.isSwimming = player.isSwimming;
+    fpContextScratch.waterSurfaceY = player.isSwimming
+      ? getOceanWaveHeight(player.position.x, player.position.z, 0)
+      : 0;
+    fpContextScratch.isSeated = player.isSeated;
+    fpContextScratch.seatedEyeY = player.getSeatedEyeY();
+    fpContextScratch.isInVehicle = false;
+    fpContextScratch.vehicleEyePos = null;
     thirdPersonCamera.snapToTarget(
       player.position,
       player.getYaw(),
       islandWorld.collisionWorld,
+      fpContextScratch,
     );
+    syncCameraModeUi();
 
     // Position initial aerial camera immediately so frame 0 shows Tengah Island cleanly
     const r0 = 136 + Math.sin(aerialAngle * 0.7) * 14;
@@ -1525,6 +1705,8 @@ const gameWorld: WorldScene = {
       : null;
 
     if (appMode === 'title') {
+      player.setBodyVisible(true);
+      player.torch.setFirstPersonMeshVisible(false);
       aerialAngle += deltaSeconds * 0.052;
       const radius = 136 + Math.sin(aerialAngle * 0.7) * 14;
       const ax = Math.cos(aerialAngle) * radius;
@@ -1588,12 +1770,33 @@ const gameWorld: WorldScene = {
         const ease = 1 - (1 - t) * (1 - t) * (1 - t);
 
         if (thirdPersonCamera && activeCamera) {
+          fpContextScratch.isSwimming = player.isSwimming;
+          fpContextScratch.waterSurfaceY = player.isSwimming
+            ? getOceanWaveHeight(player.position.x, player.position.z, elapsedSeconds)
+            : 0;
+          fpContextScratch.isSeated = player.isSeated;
+          fpContextScratch.seatedEyeY = player.getSeatedEyeY();
+          fpContextScratch.isInVehicle = isPilotingBoat || isDrivingRover;
+          fpContextScratch.vehicleEyePos =
+            isPilotingBoat && coastalBoat
+              ? coastalBoat.getCockpitEyeWorldPosition(boatCockpitEyeScratch)
+              : isDrivingRover && islandRover
+                ? islandRover.getCockpitEyeWorldPosition(roverCockpitEyeScratch)
+                : null;
+          fpContextScratch.vehicleYaw =
+            isPilotingBoat && coastalBoat
+              ? coastalBoat.yaw
+              : isDrivingRover && islandRover
+                ? islandRover.yaw
+                : player.getYaw();
           thirdPersonCamera.computeTargetPose(
             player.position,
             islandWorld.collisionWorld,
             transitionEndPos,
             transitionEndLook,
+            fpContextScratch,
           );
+          player.setBodyVisible(!(thirdPersonCamera.shouldHidePlayerBody()));
           transitionCurPos.lerpVectors(transitionStartPos, transitionEndPos, ease);
           transitionCurLook.lerpVectors(transitionStartLook, transitionEndLook, ease);
           activeCamera.position.copy(transitionCurPos);
@@ -1901,6 +2104,9 @@ const gameWorld: WorldScene = {
       } else if (nearestSeatAnchor !== null) {
         const seatTarget = nearestSeatAnchor;
         player.sitAt(seatTarget);
+        if (thirdPersonCamera?.isFirstPerson()) {
+          thirdPersonCamera.alignLookToEntityYaw(seatTarget.yaw, 0.04);
+        }
         nearestSeatAnchor = null;
         lastPromptIdSent = null;
         lastPromptTextSent = null;
@@ -1937,6 +2143,7 @@ const gameWorld: WorldScene = {
 
     if (isPilotingBoat && coastalBoat) {
       islandRover?.setHeadlampGlow(0);
+      islandRover?.setFirstPersonInterior(false);
       soundSystem.updateRoverMotor(false, 0, false);
 
       coastalBoat.getSeatWorldPosition(boatSeatScratch);
@@ -1997,13 +2204,26 @@ const gameWorld: WorldScene = {
       boatFollowScratch.forwardSpeed = boatUpdateScratch.speed;
       boatFollowScratch.distanceOffset = 1.9;
       boatFollowScratch.pivotYOffset = 0.12;
+      fpContextScratch.isSwimming = false;
+      fpContextScratch.waterSurfaceY = 0;
+      fpContextScratch.isSeated = false;
+      fpContextScratch.isInVehicle = true;
+      fpContextScratch.vehicleEyePos = coastalBoat.getCockpitEyeWorldPosition(boatCockpitEyeScratch);
+      fpContextScratch.vehicleYaw = coastalBoat.yaw;
+      fpContextScratch.horizSpeed = 0;
+      fpContextScratch.isSprinting = false;
+      fpContextScratch.isGrounded = false;
+      fpContextScratch.elapsedSeconds = elapsedSeconds;
       thirdPersonCamera?.update(
         deltaSeconds,
         coastalBoat.position,
         null,
         islandWorld.collisionWorld,
         boatFollowScratch,
+        fpContextScratch,
       );
+      player.setBodyVisible(!(thirdPersonCamera?.shouldHidePlayerBody() ?? false));
+      player.torch.setFirstPersonMeshVisible(false);
       islandWorld.update(deltaSeconds, elapsedSeconds, coastalBoat.position);
     } else if (isDrivingRover && islandRover) {
       coastalBoat?.setBowLampGlow(0);
@@ -2078,20 +2298,37 @@ const gameWorld: WorldScene = {
       boatFollowScratch.forwardSpeed = roverUpdateScratch.speed;
       boatFollowScratch.distanceOffset = 1.45;
       boatFollowScratch.pivotYOffset = 0.25;
+      fpContextScratch.isSwimming = false;
+      fpContextScratch.waterSurfaceY = 0;
+      fpContextScratch.isSeated = false;
+      fpContextScratch.isInVehicle = true;
+      fpContextScratch.vehicleEyePos = islandRover.getCockpitEyeWorldPosition(roverCockpitEyeScratch);
+      fpContextScratch.vehicleYaw = islandRover.yaw;
+      fpContextScratch.horizSpeed = 0;
+      fpContextScratch.isSprinting = false;
+      fpContextScratch.isGrounded = false;
+      fpContextScratch.elapsedSeconds = elapsedSeconds;
       thirdPersonCamera?.update(
         deltaSeconds,
         islandRover.position,
         null,
         islandWorld.collisionWorld,
         boatFollowScratch,
+        fpContextScratch,
       );
+      const hideRoverDriver = thirdPersonCamera?.shouldHidePlayerBody() ?? false;
+      player.setBodyVisible(!hideRoverDriver);
+      islandRover.setFirstPersonInterior(hideRoverDriver);
+      player.torch.setFirstPersonMeshVisible(false);
       islandWorld.update(deltaSeconds, elapsedSeconds, islandRover.position);
     } else {
       coastalBoat?.setBowLampGlow(0);
       soundSystem.updateBoatEngine(false, 0, false);
       islandRover?.setHeadlampGlow(0);
+      islandRover?.setFirstPersonInterior(false);
       soundSystem.updateRoverMotor(false, 0, false);
 
+      const isFirstPerson = thirdPersonCamera?.isFirstPerson() ?? false;
       player.update(
         deltaSeconds,
         elapsedSeconds,
@@ -2102,6 +2339,7 @@ const gameWorld: WorldScene = {
         islandWorld.collisionWorld,
         survivalState.canSprint(),
         survivalState.torchBattery / 100,
+        isFirstPerson,
       );
 
       if (islandRover && !player.isSeated) {
@@ -2136,13 +2374,40 @@ const gameWorld: WorldScene = {
       boatFollowScratch.active = false;
       boatFollowScratch.distanceOffset = undefined;
       boatFollowScratch.pivotYOffset = undefined;
+      fpContextScratch.isSwimming = player.isSwimming;
+      fpContextScratch.waterSurfaceY = player.isSwimming
+        ? getOceanWaveHeight(player.position.x, player.position.z, elapsedSeconds)
+        : 0;
+      fpContextScratch.isSeated = player.isSeated;
+      fpContextScratch.seatedEyeY = player.getSeatedEyeY();
+      fpContextScratch.isInVehicle = false;
+      fpContextScratch.vehicleEyePos = null;
+      fpContextScratch.horizSpeed = player.horizontalSpeed;
+      fpContextScratch.isSprinting = player.isActuallySprinting;
+      fpContextScratch.isGrounded = player.isGroundedState;
+      fpContextScratch.elapsedSeconds = elapsedSeconds;
       thirdPersonCamera?.update(
         deltaSeconds,
         player.position,
         null,
         islandWorld.collisionWorld,
         boatFollowScratch,
+        fpContextScratch,
       );
+      const hideBody = thirdPersonCamera?.shouldHidePlayerBody() ?? false;
+      player.setBodyVisible(!hideBody);
+      if (thirdPersonCamera && activeCamera && isFirstPerson) {
+        player.updateFirstPersonTorch(
+          deltaSeconds,
+          elapsedSeconds,
+          activeCamera,
+          nightFactor,
+          survivalState.torchBattery / 100,
+          thirdPersonCamera.isBinocularsActive() || !hideBody,
+        );
+      } else {
+        player.torch.setFirstPersonMeshVisible(false);
+      }
       islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
     }
 

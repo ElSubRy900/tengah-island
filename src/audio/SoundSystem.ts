@@ -13,7 +13,11 @@ import {
 
 export type FootstepSurface = 'wood' | 'water' | 'asphalt' | 'sand' | 'grass';
 
-const AMBIENT_UPDATE_INTERVAL = 0.065;
+const AMBIENT_UPDATE_INTERVAL = 0.125;
+const VEHICLE_AUDIO_UPDATE_INTERVAL = 0.125;
+const PARAM_CHANGE_EPSILON = 0.004;
+const PARAM_FREQ_EPSILON = 1.0;
+const PARAM_SMOOTH_TAU = 0.08;
 const NOISE_DURATION_SEC = 5.0;
 const OCEAN_PROBE_DISTANCES: readonly [number, number] = [22, 44];
 
@@ -137,12 +141,46 @@ export class SoundSystem {
   private pinkNoiseBuffer: AudioBuffer | null = null;
   private readonly loopingNodes: AudioScheduledSourceNode[] = [];
 
+  private lastOceanGain = -1;
+  private lastStreamGain = -1;
+  private lastBreezeGain = -1;
+  private lastRainCutoff = -1;
+  private lastRainBodyGain = -1;
+  private lastRainSheetGain = -1;
+  private lastRainMasterGain = -1;
+
+  private boatAudioLastUpdateAt = -1;
+  private lastBoatEngineGain = 0;
+  private lastBoatWakeGain = 0;
+  private lastBoatBaseFreq = -1;
+  private lastBoatFilterFreq = -1;
+  private lastBoatWakeCutoff = -1;
+
+  private roverAudioLastUpdateAt = -1;
+  private lastRoverGain = 0;
+  private lastRoverBaseFreq = -1;
+  private lastRoverFilterFreq = -1;
+
   private mutedValue = false;
   private sfxVolumeValue = 0.85;
   private onContextReadyCb: ((ctx: AudioContext, masterGain: GainNode) => void) | null = null;
   private isDisposed = false;
   private ambientTimer = 0;
   private cricketCooldown = 2.0;
+
+  private applyTargetIfChanged(
+    param: AudioParam,
+    target: number,
+    lastVal: number,
+    now: number,
+    epsilon = PARAM_CHANGE_EPSILON,
+  ): number {
+    if (lastVal < 0 || Math.abs(target - lastVal) > epsilon || (target === 0 && lastVal > 0)) {
+      param.setTargetAtTime(target, now, PARAM_SMOOTH_TAU);
+      return target;
+    }
+    return lastVal;
+  }
 
   private readonly boundUnlock = (): void => {
     this.unlock();
@@ -292,10 +330,23 @@ export class SoundSystem {
 
     const now = this.ctx.currentTime;
     if (!active || this.mutedValue) {
-      this.boatEngineGain.gain.setTargetAtTime(0, now, 0.08);
-      this.boatWakeGain.gain.setTargetAtTime(0, now, 0.1);
+      if (this.lastBoatEngineGain > 0 || this.lastBoatWakeGain > 0) {
+        this.boatEngineGain.gain.setTargetAtTime(0, now, PARAM_SMOOTH_TAU);
+        this.boatWakeGain.gain.setTargetAtTime(0, now, PARAM_SMOOTH_TAU);
+        this.lastBoatEngineGain = 0;
+        this.lastBoatWakeGain = 0;
+        this.boatAudioLastUpdateAt = now;
+      }
       return;
     }
+
+    if (
+      this.lastBoatEngineGain > 0 &&
+      now - this.boatAudioLastUpdateAt < VEHICLE_AUDIO_UPDATE_INTERVAL
+    ) {
+      return;
+    }
+    this.boatAudioLastUpdateAt = now;
 
     const s = Math.max(0, Math.min(1, speedNorm));
     const boostAdd = boosting ? 1 : 0;
@@ -306,12 +357,43 @@ export class SoundSystem {
     const wakeGain = s > 0.04 ? (0.015 + s * 0.095 + boostAdd * 0.035) : 0;
     const wakeCutoff = 520 + s * 980 + boostAdd * 320;
 
-    this.boatOsc.frequency.setTargetAtTime(baseFreq, now, 0.08);
-    this.boatSubOsc.frequency.setTargetAtTime(subFreq, now, 0.08);
-    this.boatFilter.frequency.setTargetAtTime(filterFreq, now, 0.09);
-    this.boatEngineGain.gain.setTargetAtTime(engineGain, now, 0.09);
-    this.boatWakeFilter.frequency.setTargetAtTime(wakeCutoff, now, 0.1);
-    this.boatWakeGain.gain.setTargetAtTime(wakeGain, now, 0.12);
+    const prevBaseFreq = this.lastBoatBaseFreq;
+    this.lastBoatBaseFreq = this.applyTargetIfChanged(
+      this.boatOsc.frequency,
+      baseFreq,
+      prevBaseFreq,
+      now,
+      PARAM_FREQ_EPSILON,
+    );
+    if (this.lastBoatBaseFreq !== prevBaseFreq) {
+      this.boatSubOsc.frequency.setTargetAtTime(subFreq, now, PARAM_SMOOTH_TAU);
+    }
+    this.lastBoatFilterFreq = this.applyTargetIfChanged(
+      this.boatFilter.frequency,
+      filterFreq,
+      this.lastBoatFilterFreq,
+      now,
+      PARAM_FREQ_EPSILON,
+    );
+    this.lastBoatEngineGain = this.applyTargetIfChanged(
+      this.boatEngineGain.gain,
+      engineGain,
+      this.lastBoatEngineGain,
+      now,
+    );
+    this.lastBoatWakeCutoff = this.applyTargetIfChanged(
+      this.boatWakeFilter.frequency,
+      wakeCutoff,
+      this.lastBoatWakeCutoff,
+      now,
+      PARAM_FREQ_EPSILON,
+    );
+    this.lastBoatWakeGain = this.applyTargetIfChanged(
+      this.boatWakeGain.gain,
+      wakeGain,
+      this.lastBoatWakeGain,
+      now,
+    );
   }
 
   public playBoatBoard(): void {
@@ -331,8 +413,13 @@ export class SoundSystem {
     osc.connect(gain);
     gain.connect(this.sfxBus);
     osc.onended = () => {
-      osc.disconnect();
-      gain.disconnect();
+      osc.onended = null;
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
     osc.start(now);
     osc.stop(now + 0.14);
@@ -360,8 +447,13 @@ export class SoundSystem {
     osc.connect(gain);
     gain.connect(this.sfxBus);
     osc.onended = () => {
-      osc.disconnect();
-      gain.disconnect();
+      osc.onended = null;
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
     osc.start(now);
     osc.stop(now + 0.19);
@@ -386,19 +478,24 @@ export class SoundSystem {
 
     const now = this.ctx.currentTime;
     if (!active || this.mutedValue) {
-      if (this.roverMotorActive) {
+      if (this.roverMotorActive || this.lastRoverGain > 0) {
         this.roverMotorActive = false;
-        this.roverMotorGain.gain.cancelScheduledValues(now);
-        this.roverMotorGain.gain.setValueAtTime(this.roverMotorGain.gain.value, now);
-        this.roverMotorGain.gain.linearRampToValueAtTime(0, now + 0.06);
-      } else if (this.roverMotorGain.gain.value !== 0) {
-        this.roverMotorGain.gain.cancelScheduledValues(now);
-        this.roverMotorGain.gain.setValueAtTime(0, now);
+        this.lastRoverGain = 0;
+        this.roverAudioLastUpdateAt = now;
+        this.roverMotorGain.gain.setTargetAtTime(0, now, 0.06);
       }
       return;
     }
 
+    if (
+      this.roverMotorActive &&
+      now - this.roverAudioLastUpdateAt < VEHICLE_AUDIO_UPDATE_INTERVAL
+    ) {
+      return;
+    }
     this.roverMotorActive = true;
+    this.roverAudioLastUpdateAt = now;
+
     const s = Math.max(0, Math.min(1, speedNorm));
     const boostAdd = boosting ? 1 : 0;
     const baseFreq = 64 + s * 86 + boostAdd * 28;
@@ -406,10 +503,30 @@ export class SoundSystem {
     const filterFreq = 220 + s * 560 + boostAdd * 200;
     const gain = 0.016 + s * 0.034 + boostAdd * 0.014;
 
-    this.roverOsc.frequency.setTargetAtTime(baseFreq, now, 0.08);
-    this.roverWhineOsc.frequency.setTargetAtTime(whineFreq, now, 0.08);
-    this.roverFilter.frequency.setTargetAtTime(filterFreq, now, 0.09);
-    this.roverMotorGain.gain.setTargetAtTime(gain, now, 0.09);
+    const prevBaseFreq = this.lastRoverBaseFreq;
+    this.lastRoverBaseFreq = this.applyTargetIfChanged(
+      this.roverOsc.frequency,
+      baseFreq,
+      prevBaseFreq,
+      now,
+      PARAM_FREQ_EPSILON,
+    );
+    if (this.lastRoverBaseFreq !== prevBaseFreq) {
+      this.roverWhineOsc.frequency.setTargetAtTime(whineFreq, now, PARAM_SMOOTH_TAU);
+    }
+    this.lastRoverFilterFreq = this.applyTargetIfChanged(
+      this.roverFilter.frequency,
+      filterFreq,
+      this.lastRoverFilterFreq,
+      now,
+      PARAM_FREQ_EPSILON,
+    );
+    this.lastRoverGain = this.applyTargetIfChanged(
+      this.roverMotorGain.gain,
+      gain,
+      this.lastRoverGain,
+      now,
+    );
   }
 
   public playRoverBoard(): void {
@@ -443,8 +560,13 @@ export class SoundSystem {
     osc.connect(gain);
     gain.connect(this.sfxBus);
     osc.onended = () => {
-      osc.disconnect();
-      gain.disconnect();
+      osc.onended = null;
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
     osc.start(now);
     osc.stop(now + 0.15);
@@ -534,9 +656,14 @@ export class SoundSystem {
     subFilter.connect(subGain);
     subGain.connect(this.ambientBus);
     subSrc.onended = () => {
-      subSrc.disconnect();
-      subFilter.disconnect();
-      subGain.disconnect();
+      subSrc.onended = null;
+      try {
+        subSrc.disconnect();
+        subFilter.disconnect();
+        subGain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
     subSrc.start(now, Math.random() * 1.2);
     subSrc.stop(now + 4.45);
@@ -562,8 +689,13 @@ export class SoundSystem {
     osc.connect(gain);
     gain.connect(this.sfxBus);
     osc.onended = () => {
-      osc.disconnect();
-      gain.disconnect();
+      osc.onended = null;
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
     osc.start(now);
     osc.stop(now + 0.055);
@@ -657,8 +789,13 @@ export class SoundSystem {
     clunkOsc.connect(clunkGain);
     clunkGain.connect(this.sfxBus);
     clunkOsc.onended = () => {
-      clunkOsc.disconnect();
-      clunkGain.disconnect();
+      clunkOsc.onended = null;
+      try {
+        clunkOsc.disconnect();
+        clunkGain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
     clunkOsc.start(now);
     clunkOsc.stop(now + 0.14);
@@ -708,13 +845,34 @@ export class SoundSystem {
     g180.connect(filter);
 
     oscFund.onended = () => {
-      oscFund.disconnect();
-      osc120.disconnect();
-      osc180.disconnect();
-      g120.disconnect();
-      g180.disconnect();
-      filter.disconnect();
-      humBus.disconnect();
+      oscFund.onended = null;
+      try {
+        oscFund.disconnect();
+        osc120.disconnect();
+        osc180.disconnect();
+        g120.disconnect();
+        g180.disconnect();
+        filter.disconnect();
+        humBus.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    osc120.onended = () => {
+      osc120.onended = null;
+      try {
+        osc120.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    osc180.onended = () => {
+      osc180.onended = null;
+      try {
+        osc180.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
 
     oscFund.start(humStart);
@@ -748,8 +906,13 @@ export class SoundSystem {
     sweepOsc.connect(sweepGain);
     sweepGain.connect(this.sfxBus);
     sweepOsc.onended = () => {
-      sweepOsc.disconnect();
-      sweepGain.disconnect();
+      sweepOsc.onended = null;
+      try {
+        sweepOsc.disconnect();
+        sweepGain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
     sweepOsc.start(now);
     sweepOsc.stop(now + 0.54);
@@ -789,9 +952,14 @@ export class SoundSystem {
       staticFilter.connect(staticGain);
       staticGain.connect(this.sfxBus);
       staticSrc.onended = () => {
-        staticSrc.disconnect();
-        staticFilter.disconnect();
-        staticGain.disconnect();
+        staticSrc.onended = null;
+        try {
+          staticSrc.disconnect();
+          staticFilter.disconnect();
+          staticGain.disconnect();
+        } catch {
+          // Ignore already disconnected audio nodes
+        }
       };
       staticSrc.start(now, Math.random() * 1.2);
       staticSrc.stop(now + 1.38);
@@ -946,13 +1114,34 @@ export class SoundSystem {
     g184.connect(filter);
 
     osc92.onended = () => {
-      osc92.disconnect();
-      osc138.disconnect();
-      osc184.disconnect();
-      g138.disconnect();
-      g184.disconnect();
-      filter.disconnect();
-      hornGain.disconnect();
+      osc92.onended = null;
+      try {
+        osc92.disconnect();
+        osc138.disconnect();
+        osc184.disconnect();
+        g138.disconnect();
+        g184.disconnect();
+        filter.disconnect();
+        hornGain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    osc138.onended = () => {
+      osc138.onended = null;
+      try {
+        osc138.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    osc184.onended = () => {
+      osc184.onended = null;
+      try {
+        osc184.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
 
     osc92.start(start);
@@ -982,6 +1171,30 @@ export class SoundSystem {
     }
     this.loopingNodes.length = 0;
 
+    try {
+      this.oceanFilter?.disconnect();
+      this.oceanGain?.disconnect();
+      this.streamGain?.disconnect();
+      this.breezeGain?.disconnect();
+      this.rainBodyGain?.disconnect();
+      this.rainSheetGain?.disconnect();
+      this.rainShelterFilter?.disconnect();
+      this.rainMasterGain?.disconnect();
+      this.boatFilter?.disconnect();
+      this.boatEngineGain?.disconnect();
+      this.boatWakeFilter?.disconnect();
+      this.boatWakeGain?.disconnect();
+      this.roverFilter?.disconnect();
+      this.roverMotorGain?.disconnect();
+      this.ambientBus?.disconnect();
+      this.sfxBus?.disconnect();
+      this.sfxMasterGain?.disconnect();
+      this.masterGain?.disconnect();
+      this.masterCompressor?.disconnect();
+    } catch {
+      // Ignore already disconnected audio nodes
+    }
+
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;
@@ -1010,6 +1223,25 @@ export class SoundSystem {
     this.roverFilter = null;
     this.roverMotorGain = null;
     this.roverMotorActive = false;
+
+    this.lastOceanGain = -1;
+    this.lastStreamGain = -1;
+    this.lastBreezeGain = -1;
+    this.lastRainCutoff = -1;
+    this.lastRainBodyGain = -1;
+    this.lastRainSheetGain = -1;
+    this.lastRainMasterGain = -1;
+    this.boatAudioLastUpdateAt = -1;
+    this.lastBoatEngineGain = 0;
+    this.lastBoatWakeGain = 0;
+    this.lastBoatBaseFreq = -1;
+    this.lastBoatFilterFreq = -1;
+    this.lastBoatWakeCutoff = -1;
+    this.roverAudioLastUpdateAt = -1;
+    this.lastRoverGain = 0;
+    this.lastRoverBaseFreq = -1;
+    this.lastRoverFilterFreq = -1;
+
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
     this.onContextReadyCb = null;
@@ -1025,7 +1257,11 @@ export class SoundSystem {
       if (!AudioCtx) {
         return;
       }
-      this.ctx = new AudioCtx();
+      try {
+        this.ctx = new AudioCtx({ latencyHint: 'playback' });
+      } catch {
+        this.ctx = new AudioCtx();
+      }
       this.buildAudioGraph(this.ctx);
     }
 
@@ -1400,7 +1636,12 @@ export class SoundSystem {
 
     const waveSwell = 0.72 + 0.28 * Math.sin(elapsedSeconds * 0.46);
     const targetOcean = oceanWeight * 0.042 * waveSwell * indoorDamp;
-    this.oceanGain.gain.setTargetAtTime(targetOcean, now, 0.22);
+    this.lastOceanGain = this.applyTargetIfChanged(
+      this.oceanGain.gain,
+      targetOcean,
+      this.lastOceanGain,
+      now,
+    );
 
     // 2. Rainforest stream proximity
     const streamQuery = sampleStreamChannel(px, pz);
@@ -1410,7 +1651,12 @@ export class SoundSystem {
       streamWeight = streamWeight * streamWeight;
     }
     const targetStream = streamWeight * 0.044 * (indoors ? 0.25 : 1.0);
-    this.streamGain.gain.setTargetAtTime(targetStream, now, 0.18);
+    this.lastStreamGain = this.applyTargetIfChanged(
+      this.streamGain.gain,
+      targetStream,
+      this.lastStreamGain,
+      now,
+    );
 
     // 3. Tropical breeze (boosted softly on ridges & during storms)
     const ridgeBoost = py > 8 ? Math.min(1.85, 1 + (py - 8) * 0.048) : 1.0;
@@ -1418,7 +1664,12 @@ export class SoundSystem {
     const weatherWindBoost = 1 + rain * 0.35 + storm * 0.85;
     const targetBreeze =
       0.014 * ridgeBoost * breezeSwell * weatherWindBoost * (indoors ? 0.35 : 1.0);
-    this.breezeGain.gain.setTargetAtTime(targetBreeze, now, 0.25);
+    this.lastBreezeGain = this.applyTargetIfChanged(
+      this.breezeGain.gain,
+      targetBreeze,
+      this.lastBreezeGain,
+      now,
+    );
 
     // 4. Warm low-pass rain filtering (~1150 Hz sheltered <-> ~1900 Hz outdoor, gentle gain <= 0.030)
     if (
@@ -1428,15 +1679,36 @@ export class SoundSystem {
       this.rainSheetGain
     ) {
       const targetCutoff = indoors ? 1150 : 1900;
-      this.rainShelterFilter.frequency.setTargetAtTime(targetCutoff, now, 0.14);
+      this.lastRainCutoff = this.applyTargetIfChanged(
+        this.rainShelterFilter.frequency,
+        targetCutoff,
+        this.lastRainCutoff,
+        now,
+        PARAM_FREQ_EPSILON,
+      );
 
       const rainBodyTarget = rain * (0.014 + 0.008 * storm);
       const rainSheetTarget = rain * (0.018 + 0.012 * storm);
       const rainMasterTarget = rain > 0.01 ? (indoors ? 0.42 : 1.0) : 0.0;
 
-      this.rainBodyGain.gain.setTargetAtTime(rainBodyTarget, now, 0.22);
-      this.rainSheetGain.gain.setTargetAtTime(rainSheetTarget, now, 0.22);
-      this.rainMasterGain.gain.setTargetAtTime(rainMasterTarget, now, 0.18);
+      this.lastRainBodyGain = this.applyTargetIfChanged(
+        this.rainBodyGain.gain,
+        rainBodyTarget,
+        this.lastRainBodyGain,
+        now,
+      );
+      this.lastRainSheetGain = this.applyTargetIfChanged(
+        this.rainSheetGain.gain,
+        rainSheetTarget,
+        this.lastRainSheetGain,
+        now,
+      );
+      this.lastRainMasterGain = this.applyTargetIfChanged(
+        this.rainMasterGain.gain,
+        rainMasterTarget,
+        this.lastRainMasterGain,
+        now,
+      );
     }
   }
 
@@ -1477,8 +1749,13 @@ export class SoundSystem {
       osc.connect(gain);
       gain.connect(this.sfxBus);
       osc.onended = () => {
-        osc.disconnect();
-        gain.disconnect();
+        osc.onended = null;
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already disconnected audio nodes
+        }
       };
       osc.start(now);
       osc.stop(now + 0.095);
@@ -1524,8 +1801,13 @@ export class SoundSystem {
       osc.connect(gain);
       gain.connect(this.sfxBus);
       osc.onended = () => {
-        osc.disconnect();
-        gain.disconnect();
+        osc.onended = null;
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already disconnected audio nodes
+        }
       };
       osc.start(now);
       osc.stop(now + 0.052);
@@ -1592,9 +1874,14 @@ export class SoundSystem {
     gain.connect(this.sfxBus);
 
     src.onended = () => {
-      src.disconnect();
-      filter.disconnect();
-      gain.disconnect();
+      src.onended = null;
+      try {
+        src.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
     src.start(now, offset, durationSec + 0.01);
   }
@@ -1623,8 +1910,13 @@ export class SoundSystem {
       osc.connect(gain);
       gain.connect(this.ambientBus);
       osc.onended = () => {
-        osc.disconnect();
-        gain.disconnect();
+        osc.onended = null;
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already disconnected audio nodes
+        }
       };
       osc.start(t0);
       osc.stop(t0 + 0.05);
@@ -1653,8 +1945,13 @@ export class SoundSystem {
     osc.connect(gain);
     gain.connect(this.sfxBus);
     osc.onended = () => {
-      osc.disconnect();
-      gain.disconnect();
+      osc.onended = null;
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
     osc.start(startTime);
     osc.stop(startTime + durationSec + 0.01);

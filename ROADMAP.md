@@ -220,8 +220,8 @@
 
 ---
 
-### 🚧 Current — `v1.3.0`: Driveable Island Rover, Void-Deck Rooftop Overlook & Custom MP3 Music Loader
-*In progress on branch `feat/v1.3-rover-rooftop-mp3`*
+### ✅ Completed — `v1.3.0`: Driveable Island Rover, Void-Deck Rooftop Overlook & Custom MP3 Music Loader
+*Merged via [PR #13](https://github.com/ElSubRy900/tengah-island/pull/13)*
 - **Driveable 3D 4×4 Coastal Utility Rover (`src/vehicles/IslandRover.ts`, `src/audio/SoundSystem.ts`, `src/ui/WorldMapModal.ts`, `src/ui/CompassOverlay.ts`, `src/gameplay/SaveSystem.ts`)**:
   - Open-top 4×4 Coastal Utility Rover / Mini-Truck parked near `Town Crossroads & Plaza` (`ROVER_HOME_POSE`) featuring sculpted body, roll-bar cage, windshield frame, driver & passenger seats, rotating steering wheel, 4 spinning off-road wheels with steering pivots on front wheels, twin emissive headlamps, and red emissive brake/night tail-lights.
   - Clean `✋` boarding within `3.2m` (`Drive Rover`) and driver-side exit when stopped/slow (`Exit Rover`), reusing the floating left joystick (smooth acceleration, reverse, speed-sensitive steering, terrain slope pitch/roll), right-half 360° camera follow, `»` Boost, and transferring the single existing `SurvivorTorch` `SpotLight` forward to the Rover headlamps with zero new WebGL lights.
@@ -235,7 +235,21 @@
 
 ---
 
+### 🚧 Current — `v1.4.0`: True 1st-Person View Mode, Scenic Binoculars Zoom & Sea Turtles / Forest Deer
+*In progress on branch `feat/v1.4-first-person-wildlife`*
+- **Seamless `1st-Person` ↔ `3rd-Person` Camera System (`src/player/ThirdPersonCamera.ts`, `src/player/PlayerController.ts`, `src/player/SurvivorMesh.ts`, `src/player/SurvivorTorch.ts`, `src/vehicles/`)**:
+  - Sleek `👁️` top-right camera toggle beside `⚙️`, `Camera Perspective` toggle inside `⚙️ Quick Settings`, `V` keyboard shortcut, and persistent `cameraMode` setting in `SaveSystem`.
+  - Prevents self-clipping in 1st-person by hiding the survivor's 3D body/head/pack meshes while rendering a gentle lower-right **1st-person handheld flashlight mesh** whenever `🔦 Torch` is ON on foot, and aiming the single `SurvivorTorch` `SpotLight` directly along camera gaze (`yaw + pitch`).
+  - True 1st-person strafe/forward movement aligned to camera yaw, natural eye height (`+1.62m` walking with comfort-friendly stride bob, surface-level swimming, `+1.18m`/`+0.72m` seated look-around, wide `-75°` to `+78°` pitch range), and dedicated 1st-person driver/helm eye anchors for `IslandRover` and `CoastalBoat`.
+- **Clean 1st-Person `🔭` Binoculars Zoom (`src/player/ThirdPersonCamera.ts`, `src/ui/HudOverlay.ts`, `src/input/InputManager.ts`)**:
+  - Zero-conflict `🔭` circular toggle icon shown strictly while in `1st-Person` mode (`Z` keyboard shortcut), smoothly lerping camera FOV (`~2.8x` optical zoom) with a subtle binocular vignette ring and slowed precision look sensitivity for scouting wildlife and distant landmarks from `Watchtower Ridge` or the `Void-Deck Rooftop`.
+- **Batched `InstancedMesh` Coastal Sea Turtles & Shy Forest Deer (`src/world/WildlifeSystem.ts`)**:
+  - **Coastal Sea Turtles (~7)**: Sculpted vertex-colored carapace and animated paddling flippers gliding through shallow clear water near `Harbor Pier`, `Coastal Shoreline`, and `Shipwreck Cove`.
+  - **Shy Forest Deer (~7)**: Stylized tropical deer across `Rainforest Valley` & inland hillside clearings that peacefully idle/graze and trot gently away when approached within `7m`—preserving locked 110–120 FPS performance.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.4.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
+#### `v1.5.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.

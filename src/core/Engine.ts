@@ -92,7 +92,7 @@ export class Engine {
     this.camera = new THREE.PerspectiveCamera(
       this.computeFov(aspect),
       aspect,
-      0.35,
+      0.12,
       1850,
     );
 

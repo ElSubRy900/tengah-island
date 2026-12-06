@@ -403,6 +403,60 @@ export class ZoneLandmarks {
     const plankSteps = 22;
     const stepLen = span / plankSteps;
 
+    const PIER_TIMBER_PLANKS_PER_UV = 32 * 3.2;
+    const remapBridgeDeckUvs = (
+      geo: THREE.BufferGeometry,
+      baseU: Float32Array,
+      baseV: Float32Array,
+      planksAcrossX: number,
+      startPlank: number,
+    ): void => {
+      const uvAttr = geo.getAttribute('uv');
+      const normAttr = geo.getAttribute('normal');
+      for (let k = 0; k < uvAttr.count; k += 1) {
+        const u = baseU[k];
+        const v = baseV[k];
+        const ny = normAttr.getY(k);
+        if (Math.abs(ny) > 0.5) {
+          uvAttr.setXY(k, v, (startPlank + u * planksAcrossX) / PIER_TIMBER_PLANKS_PER_UV);
+        } else {
+          uvAttr.setXY(
+            k,
+            0.14 + u * 0.72,
+            (startPlank + 0.16 + v * 0.68) / PIER_TIMBER_PLANKS_PER_UV,
+          );
+        }
+      }
+      uvAttr.needsUpdate = true;
+    };
+
+    const remapTimberBeamUvs = (
+      geo: THREE.BufferGeometry,
+      grainAlongY: boolean,
+      plankIndex: number,
+    ): void => {
+      const uvAttr = geo.getAttribute('uv');
+      const normAttr = geo.getAttribute('normal');
+      const vMin = (plankIndex + 0.16) / PIER_TIMBER_PLANKS_PER_UV;
+      const vMax = (plankIndex + 0.84) / PIER_TIMBER_PLANKS_PER_UV;
+      const vSpan = vMax - vMin;
+      for (let k = 0; k < uvAttr.count; k += 1) {
+        const u = uvAttr.getX(k);
+        const v = uvAttr.getY(k);
+        const ny = normAttr.getY(k);
+        if (grainAlongY) {
+          if (Math.abs(ny) < 0.5) {
+            uvAttr.setXY(k, 0.14 + v * 0.72, vMin + u * vSpan);
+          } else {
+            uvAttr.setXY(k, 0.2 + u * 0.6, vMin + v * vSpan);
+          }
+        } else {
+          uvAttr.setXY(k, 0.14 + u * 0.72, vMin + v * vSpan);
+        }
+      }
+      uvAttr.needsUpdate = true;
+    };
+
     const dummy = new THREE.Object3D();
     const deckParts: THREE.BufferGeometry[] = [];
     const timberParts: THREE.BufferGeometry[] = [];
@@ -412,6 +466,14 @@ export class ZoneLandmarks {
 
     // Arched plank deck segments following exact getBridgeDeckY curve (merged into 1 mesh)
     const plankBase = new THREE.BoxGeometry(stepLen + 0.06, 0.14, widthZ);
+    const plankUv = plankBase.getAttribute('uv');
+    const plankBaseU = new Float32Array(plankUv.count);
+    const plankBaseV = new Float32Array(plankUv.count);
+    for (let k = 0; k < plankUv.count; k += 1) {
+      plankBaseU[k] = plankUv.getX(k);
+      plankBaseV[k] = plankUv.getY(k);
+    }
+
     for (let i = 0; i < plankSteps; i += 1) {
       const x0 = startX + i * stepLen;
       const x1 = x0 + stepLen;
@@ -420,6 +482,7 @@ export class ZoneLandmarks {
       const y1 = getBridgeDeckY(x1);
       const yc = getBridgeDeckY(xc);
 
+      remapBridgeDeckUvs(plankBase, plankBaseU, plankBaseV, 3, (i * 3) % 32);
       dummy.position.set(xc, yc - 0.07, cz);
       dummy.rotation.set(0, 0, Math.atan2(y1 - y0, stepLen));
       dummy.scale.setScalar(1);
@@ -427,6 +490,45 @@ export class ZoneLandmarks {
       pushTransformedPart(deckParts, plankBase, dummy.matrix);
     }
     plankBase.dispose();
+
+    // Flush sloped wooden approach ramps bridging bank terrain into West & East deck ends
+    const rampSpan = 1.15;
+    const westOuterX = startX - rampSpan;
+    const eastOuterX = endX + rampSpan;
+    const westOuterY = Math.min(getTerrainHeight(westOuterX, cz) - 0.05, BRIDGE_BOUNDS.endY - 0.06);
+    const eastOuterY = Math.min(getTerrainHeight(eastOuterX, cz) - 0.05, BRIDGE_BOUNDS.endY - 0.06);
+
+    const rampBase = new THREE.BoxGeometry(rampSpan + 0.12, 0.14, widthZ);
+    const rampUv = rampBase.getAttribute('uv');
+    const rampBaseU = new Float32Array(rampUv.count);
+    const rampBaseV = new Float32Array(rampUv.count);
+    for (let k = 0; k < rampUv.count; k += 1) {
+      rampBaseU[k] = rampUv.getX(k);
+      rampBaseV[k] = rampUv.getY(k);
+    }
+
+    remapBridgeDeckUvs(rampBase, rampBaseU, rampBaseV, 4, 2);
+    dummy.position.set(
+      (westOuterX + startX) * 0.5,
+      (westOuterY + BRIDGE_BOUNDS.endY) * 0.5 - 0.07,
+      cz,
+    );
+    dummy.rotation.set(0, 0, Math.atan2(BRIDGE_BOUNDS.endY - westOuterY, rampSpan));
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    pushTransformedPart(deckParts, rampBase, dummy.matrix);
+
+    remapBridgeDeckUvs(rampBase, rampBaseU, rampBaseV, 4, 18);
+    dummy.position.set(
+      (endX + eastOuterX) * 0.5,
+      (BRIDGE_BOUNDS.endY + eastOuterY) * 0.5 - 0.07,
+      cz,
+    );
+    dummy.rotation.set(0, 0, Math.atan2(eastOuterY - BRIDGE_BOUNDS.endY, rampSpan));
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    pushTransformedPart(deckParts, rampBase, dummy.matrix);
+    rampBase.dispose();
 
     const deckMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(deckParts, { keepUv: true })),
@@ -436,21 +538,31 @@ export class ZoneLandmarks {
     deckMesh.receiveShadow = true;
     bridge.add(deckMesh);
 
-    // Register elevated walkable surface so crossing stream water is seamless
+    // Register elevated walkable surface (including flushed approach ramps) over the stream
     collisionWorld.addWalkableSurface(
-      startX - 0.4,
-      endX + 0.4,
+      westOuterX,
+      eastOuterX,
       cz - BRIDGE_BOUNDS.halfWidthZ,
       cz + BRIDGE_BOUNDS.halfWidthZ,
-      getBridgeDeckY,
+      (x: number) => {
+        if (x < startX) {
+          const rt = THREE.MathUtils.clamp((x - westOuterX) / rampSpan, 0, 1);
+          return THREE.MathUtils.lerp(westOuterY, BRIDGE_BOUNDS.endY, rt);
+        }
+        if (x > endX) {
+          const rt = THREE.MathUtils.clamp((x - endX) / rampSpan, 0, 1);
+          return THREE.MathUtils.lerp(BRIDGE_BOUNDS.endY, eastOuterY, rt);
+        }
+        return getBridgeDeckY(x);
+      },
       0.75,
       true,
     );
 
-    // Stone bank abutments seated deep into sloped stream banks (merged into 1 mesh)
+    // Stone bank abutments seated cleanly under bridge ends & banks (merged into 1 mesh)
     const abutBase = new THREE.BoxGeometry(1.5, 2.4, widthZ + 0.65);
     for (const ax of [startX + 0.25, endX - 0.25]) {
-      dummy.position.set(ax, BRIDGE_BOUNDS.endY - 1.2, cz);
+      dummy.position.set(ax, BRIDGE_BOUNDS.endY - 1.32, cz);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.setScalar(1);
       dummy.updateMatrix();
@@ -466,32 +578,50 @@ export class ZoneLandmarks {
     abutMesh.receiveShadow = true;
     bridge.add(abutMesh);
 
-    // Support piers seated into the stream bed + side railing posts & handrails (merged into 1 mesh)
-    const pierBase = new THREE.CylinderGeometry(0.14, 0.17, 2.8, 7);
+    // Support piers seated into the stream bed terminating >= 0.15m below deck + railings (merged into 1 mesh)
+    const pierBase = new THREE.CylinderGeometry(0.14, 0.17, 1.0, 8);
+    remapTimberBeamUvs(pierBase, true, 12);
     for (const px of [108.5, 115.5]) {
+      const pilingTopY = getBridgeDeckY(px) - 0.18;
+      const pilingBottomY = -0.35;
+      const pilingHeight = Math.max(0.5, pilingTopY - pilingBottomY);
+      const pilingCenterY = (pilingTopY + pilingBottomY) * 0.5;
       for (const side of [-1, 1] as const) {
-        dummy.position.set(px, 1.4, cz + side * (BRIDGE_BOUNDS.halfWidthZ - 0.22));
+        dummy.position.set(px, pilingCenterY, cz + side * (BRIDGE_BOUNDS.halfWidthZ - 0.22));
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(1);
+        dummy.scale.set(1, pilingHeight, 1);
         dummy.updateMatrix();
         pushTransformedPart(timberParts, pierBase, dummy.matrix);
       }
     }
     pierBase.dispose();
 
-    const postBase = new THREE.BoxGeometry(0.14, 1.05, 0.14);
+    const postHeight = 1.05;
+    const postBase = new THREE.BoxGeometry(0.14, postHeight, 0.14);
+    remapTimberBeamUvs(postBase, true, 5);
     const railSegBase = new THREE.BoxGeometry(span / 4 + 0.08, 0.09, 0.1);
+    remapTimberBeamUvs(railSegBase, false, 8);
     const postCount = 5;
+    const cornerPostTops: Array<{ x: number; topY: number; z: number }> = [];
     for (const side of [-1, 1] as const) {
       const rz = cz + side * (BRIDGE_BOUNDS.halfWidthZ - 0.1);
       for (let i = 0; i < postCount; i += 1) {
         const px = startX + (i / (postCount - 1)) * span;
         const py = getBridgeDeckY(px);
-        dummy.position.set(px, py + 0.5, rz);
+        const postCenterY = py + 0.5;
+        dummy.position.set(px, postCenterY, rz);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.setScalar(1);
         dummy.updateMatrix();
         pushTransformedPart(timberParts, postBase, dummy.matrix);
+
+        if (i === 0 || i === postCount - 1) {
+          cornerPostTops.push({
+            x: px,
+            topY: postCenterY + postHeight * 0.5,
+            z: rz,
+          });
+        }
 
         if (i < postCount - 1) {
           const nx = startX + ((i + 1) / (postCount - 1)) * span;
@@ -524,33 +654,58 @@ export class ZoneLandmarks {
     timberMesh.receiveShadow = true;
     bridge.add(timberMesh);
 
-    // Two trail lanterns at bridge entrances (caps & bulbs merged by material)
-    const capBase = new THREE.ConeGeometry(0.22, 0.16, 6);
-    const bulbBase = new THREE.CylinderGeometry(0.11, 0.09, 0.24, 6);
-    for (const lx of [startX + 0.1, endX - 0.1]) {
-      const lz = cz - BRIDGE_BOUNDS.halfWidthZ + 0.1;
-      const ly = getBridgeDeckY(lx) + 1.08;
+    // 4 symmetrical trail lanterns flush-mounted on top of all 4 corner railing posts
+    const basePlateBase = new THREE.BoxGeometry(0.18, 0.045, 0.18);
+    const baseCollarBase = new THREE.CylinderGeometry(0.095, 0.115, 0.06, 8);
+    const bulbBase = new THREE.CylinderGeometry(0.105, 0.088, 0.23, 8);
+    const capBase = new THREE.ConeGeometry(0.19, 0.14, 8);
+    const finialBase = new THREE.CylinderGeometry(0.012, 0.026, 0.05, 8);
 
-      dummy.position.set(lx, ly + 0.14, lz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(1);
+
+    for (let c = 0; c < cornerPostTops.length; c += 1) {
+      const { x, topY, z } = cornerPostTops[c];
+
+      // Iron mounting base plate wrapping & resting flush on post top
+      dummy.position.set(x, topY + 0.0125, z);
+      dummy.updateMatrix();
+      pushTransformedPart(ironParts, basePlateBase, dummy.matrix);
+
+      // Seated iron collar bridging plate into lantern housing
+      dummy.position.set(x, topY + 0.06, z);
+      dummy.updateMatrix();
+      pushTransformedPart(ironParts, baseCollarBase, dummy.matrix);
+
+      // Warm glowing lantern glass seated directly inside collar
+      dummy.position.set(x, topY + 0.195, z);
       dummy.updateMatrix();
       pushTransformedPart(bulbParts, bulbBase, dummy.matrix);
 
-      dummy.position.set(lx, ly + 0.32, lz);
+      // Conical iron weather cap overlapping lantern top
+      dummy.position.set(x, topY + 0.37, z);
       dummy.updateMatrix();
       pushTransformedPart(ironParts, capBase, dummy.matrix);
 
+      // Top finial accent
+      dummy.position.set(x, topY + 0.455, z);
+      dummy.updateMatrix();
+      pushTransformedPart(ironParts, finialBase, dummy.matrix);
+
       const halo = new THREE.Sprite(this.bridgeHaloMat);
-      halo.position.set(lx, ly + 0.14, lz);
-      halo.scale.set(1.75, 1.75, 1);
+      halo.position.set(x, topY + 0.195, z);
+      halo.scale.set(1.55, 1.55, 1);
       halo.renderOrder = 10;
       halo.frustumCulled = false;
       bridge.add(halo);
       this.bridgeHalos.push(halo);
     }
-    capBase.dispose();
+
+    basePlateBase.dispose();
+    baseCollarBase.dispose();
     bulbBase.dispose();
+    capBase.dispose();
+    finialBase.dispose();
 
     const bulbMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(bulbParts, { keepUv: false })),
@@ -562,6 +717,8 @@ export class ZoneLandmarks {
       this.trackGeo(mergeAndDisposeParts(ironParts, { keepUv: false })),
       ironMat,
     );
+    capMesh.castShadow = true;
+    capMesh.receiveShadow = true;
     bridge.add(capMesh);
 
     this.group.add(bridge);

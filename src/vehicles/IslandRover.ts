@@ -71,6 +71,7 @@ export class IslandRover {
 
   private readonly bodyPivot = new THREE.Group();
   private readonly seatAnchor = new THREE.Object3D();
+  private readonly cockpitEyeAnchor = new THREE.Object3D();
   private readonly headlampAnchor = new THREE.Object3D();
   private readonly steeringWheelPivot = new THREE.Group();
 
@@ -81,6 +82,7 @@ export class IslandRover {
   private readonly rearLeftSpin = new THREE.Group();
   private readonly rearRightSpin = new THREE.Group();
 
+  private readonly windshieldMat: THREE.MeshStandardMaterial;
   private readonly headlampLensMat: THREE.MeshStandardMaterial;
   private readonly tailLightMat: THREE.MeshStandardMaterial;
   private readonly headlampHalos: [THREE.Sprite, THREE.Sprite];
@@ -158,7 +160,7 @@ export class IslandRover {
       }),
     );
 
-    const windshieldMat = this.trackMat(
+    this.windshieldMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0x1e3848,
         roughness: 0.08,
@@ -370,7 +372,7 @@ export class IslandRover {
     addMerged(timberParts, timberBedMat, true, false);
     addMerged(seatParts, seatLeatherMat, false, false);
     addMerged(metalParts, metalTrimMat, false, true);
-    addMerged(glassParts, windshieldMat, false, false);
+    addMerged(glassParts, this.windshieldMat, false, false);
     addMerged(gaugeParts, dashGaugeMat, false, false);
     addMerged(tailParts, this.tailLightMat, false, false);
 
@@ -425,9 +427,12 @@ export class IslandRover {
     const wheelSpoke = new THREE.Mesh(wheelSpokeGeo, metalTrimMat);
     this.steeringWheelPivot.add(wheelRim, wheelHub, wheelSpoke);
 
-    // 7. Seated Driver Anchor (matches SurvivorMesh boat_seated pelvis/hands offset)
+    // 7. Seated Driver Anchor & 1st-Person Cockpit Eye Anchor
     this.seatAnchor.position.set(0.36, 0.34, -0.1);
     this.bodyPivot.add(this.seatAnchor);
+
+    this.cockpitEyeAnchor.position.set(0.36, 1.48, -0.14);
+    this.bodyPivot.add(this.cockpitEyeAnchor);
 
     // 8. 4 Off-Road Wheels (shared tire & rim geometries, steering pivot on front wheels)
     const tireGeo = this.trackGeo(new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.24, 16));
@@ -542,6 +547,15 @@ export class IslandRover {
   public getSeatWorldPosition(out: THREE.Vector3): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
     return this.seatAnchor.getWorldPosition(out);
+  }
+
+  public getCockpitEyeWorldPosition(out: THREE.Vector3): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    return this.cockpitEyeAnchor.getWorldPosition(out);
+  }
+
+  public setFirstPersonInterior(active: boolean): void {
+    this.windshieldMat.opacity = active ? 0.24 : 0.66;
   }
 
   public getHeadlampWorldPose(outOrigin: THREE.Vector3, outForward: THREE.Vector3): void {
