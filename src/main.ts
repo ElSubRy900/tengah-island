@@ -11,6 +11,10 @@ import {
   type MapResourceDot,
 } from './gameplay/CampfireSystem';
 import {
+  type FishingSpotCandidate,
+  FishingSystem,
+} from './gameplay/FishingSystem';
+import {
   MissionSystem,
   type MissionInteractCandidate,
 } from './gameplay/MissionSystem';
@@ -122,6 +126,7 @@ const scavengeSystem = new ScavengeSystem();
 const missionSystem = new MissionSystem();
 const campfireSystem = new CampfireSystem();
 const safehouseBunkerSystem = new SafehouseBunkerSystem();
+const fishingSystem = new FishingSystem();
 const soundSystem = new SoundSystem();
 const musicSystem = new MusicSystem();
 
@@ -165,6 +170,7 @@ let nearestMissionInteract: MissionInteractCandidate | null = null;
 let nearestCampfireInteract: CampfireInteractCandidate | null = null;
 let nearestStructureInteract: StructureInteractTarget | null = null;
 let nearestSeatAnchor: SeatAnchor | null = null;
+let nearestFishingSpot: FishingSpotCandidate | null = null;
 let activeCampfireSlotIndex = 0;
 let placementPreviewKind: CraftPlacementKind | null = null;
 let lastPlacementCheck: CampfirePlacementCheck | null = null;
@@ -290,6 +296,8 @@ const interactPromptScratch = {
   isBoat: false,
   isRover: false,
   isCampfire: false,
+  isFishing: false,
+  isFishingBite: false,
 };
 
 const survivalUpdateScratch: SurvivalUpdateOptions = {
@@ -583,6 +591,7 @@ const toggleBinoculars = (): void => {
     appMode !== 'playing' ||
     photoModeActive ||
     anyModalOpen ||
+    fishingSystem.isActive ||
     !thirdPersonCamera ||
     !thirdPersonCamera.isFirstPerson()
   ) {
@@ -590,6 +599,42 @@ const toggleBinoculars = (): void => {
   }
   thirdPersonCamera.toggleBinoculars();
   syncCameraModeUi();
+};
+
+const computeFishingRelYaw = (): number => {
+  const baseYaw = isPilotingBoat && coastalBoat ? coastalBoat.yaw : player.getYaw();
+  let diff = fishingSystem.castYaw - baseYaw;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+};
+
+const cancelActiveFishing = (playSound = false, showToast = false): void => {
+  if (!fishingSystem.isActive) {
+    return;
+  }
+  fishingSystem.cancel();
+  player.setFishingState(false);
+  if (playSound) {
+    soundSystem.playFishingReelCancel();
+  }
+  if (showToast) {
+    survivalModal.showToast('🎣 Line reeled in.', { durationMs: 1400 });
+  }
+  lastPromptIdSent = null;
+  lastPromptTextSent = null;
+};
+
+const startFishingCast = (spot: FishingSpotCandidate): void => {
+  if (thirdPersonCamera?.isBinocularsActive()) {
+    thirdPersonCamera.setBinocularsActive(false);
+    syncCameraModeUi();
+  }
+  fishingSystem.startCast(spot);
+  player.setFishingState(true, 0.01, 0, computeFishingRelYaw());
+  soundSystem.playFishingCast();
+  lastPromptIdSent = null;
+  lastPromptTextSent = null;
 };
 
 const cancelPlacementPreview = (showToast = false): void => {
@@ -604,6 +649,7 @@ const cancelPlacementPreview = (showToast = false): void => {
 };
 
 const startPlacementPreview = (kind: CraftPlacementKind): void => {
+  cancelActiveFishing(false, false);
   if (isPilotingBoat || isDrivingRover) {
     survivalModal.showToast(
       isDrivingRover
@@ -749,6 +795,7 @@ const boardBoat = (): void => {
   if (!coastalBoat || isPilotingBoat || isDrivingRover) {
     return;
   }
+  cancelActiveFishing(false, false);
   cancelPlacementPreview(false);
   isPilotingBoat = true;
   nearestBoatBoardReady = false;
@@ -757,6 +804,7 @@ const boardBoat = (): void => {
   nearestMissionInteract = null;
   nearestCampfireInteract = null;
   nearestSeatAnchor = null;
+  nearestFishingSpot = null;
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   player.setPilotingBoat(true);
@@ -775,6 +823,7 @@ const disembarkBoat = (): void => {
   if (!coastalBoat || !isPilotingBoat) {
     return;
   }
+  cancelActiveFishing(false, false);
   const spot = coastalBoat.computeSafeDisembarkSpot(
     islandWorld.collisionWorld,
     disembarkScratch,
@@ -800,6 +849,7 @@ const boardRover = (): void => {
   if (!islandRover || isDrivingRover || isPilotingBoat) {
     return;
   }
+  cancelActiveFishing(false, false);
   cancelPlacementPreview(false);
   isDrivingRover = true;
   nearestRoverBoardReady = false;
@@ -808,6 +858,7 @@ const boardRover = (): void => {
   nearestMissionInteract = null;
   nearestCampfireInteract = null;
   nearestSeatAnchor = null;
+  nearestFishingSpot = null;
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   player.setDrivingRover(true);
@@ -827,6 +878,7 @@ const exitRover = (): void => {
   if (!islandRover || !isDrivingRover) {
     return;
   }
+  cancelActiveFishing(false, false);
   if (!islandRover.canExitSafely()) {
     survivalModal.showToast('🚙 Slow down to exit Rover', { durationMs: 1600 });
     return;
@@ -851,6 +903,7 @@ const exitRover = (): void => {
 };
 
 const resetRunState = (): void => {
+  cancelActiveFishing(false, false);
   cancelPlacementPreview(false);
   if (isPilotingBoat) {
     isPilotingBoat = false;
@@ -918,6 +971,7 @@ const resetRunState = (): void => {
   nearestCampfireInteract = null;
   nearestStructureInteract = null;
   nearestSeatAnchor = null;
+  nearestFishingSpot = null;
   nearestBoatBoardReady = false;
   nearestRoverBoardReady = false;
   lastPromptIdSent = null;
@@ -1030,6 +1084,7 @@ const enterPhotoMode = (): void => {
   if (appMode !== 'playing' || photoModeActive || campfireModal.isSleeping) {
     return;
   }
+  cancelActiveFishing(false, false);
   cancelPlacementPreview(false);
   survivalModal.closeAll();
   worldMapModal.close();
@@ -1068,6 +1123,7 @@ const exitPhotoMode = (): void => {
 const returnToTitleScreen = (): void => {
   soundSystem.updateBoatEngine(false, 0, false);
   soundSystem.updateRoverMotor(false, 0, false);
+  cancelActiveFishing(false, false);
   cancelPlacementPreview(false);
   flushSaveNow();
   exitPhotoMode();
@@ -1085,6 +1141,7 @@ const returnToTitleScreen = (): void => {
   nearestMissionInteract = null;
   nearestCampfireInteract = null;
   nearestStructureInteract = null;
+  nearestFishingSpot = null;
   nearestBoatBoardReady = false;
   nearestRoverBoardReady = false;
   lastPromptIdSent = null;
@@ -1135,6 +1192,17 @@ survivalModal = new SurvivalModalOverlay(hudRoot, {
       survivalModal.refreshIfOpen(survivalState);
     }
     survivalModal.showToast(result.feedback);
+  },
+  onCraftFishingRod: () => {
+    if (survivalState.craftFishingRod()) {
+      soundSystem.playPickupChime();
+      syncBagHud();
+      survivalModal.refreshIfOpen(survivalState);
+      survivalModal.showToast(
+        '🎣 Bamboo Fishing Rod Crafted! Stand near water or idle in Boat to cast.',
+        { celebration: true, durationMs: 3200 },
+      );
+    }
   },
   getCampfireCraftStatus: () => {
     const placedCount = survivalState.placedCampfires.length;
@@ -1242,6 +1310,19 @@ campfireModal = new CampfireModal(hudRoot, {
       campfireModal.refresh(survivalState);
     }
     survivalModal.showToast(result.feedback, { durationMs: 2600 });
+  },
+  onGrillFish: () => {
+    const result = survivalState.grillRawFish();
+    if (result.ok) {
+      soundSystem.playCookSizzleChime();
+      syncBagHud();
+      campfireModal.refresh(survivalState);
+      survivalModal.refreshIfOpen(survivalState);
+    }
+    survivalModal.showToast(result.feedback, {
+      celebration: result.ok,
+      durationMs: 2600,
+    });
   },
   onSit: () => {
     let seatedOk = false;
@@ -1436,6 +1517,7 @@ inputManager = new InputManager(canvasMount, touchControls, {
     if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
+    cancelActiveFishing(false, false);
     cancelPlacementPreview(false);
     worldMapModal.close();
     rescueModal.close();
@@ -1448,6 +1530,7 @@ inputManager = new InputManager(canvasMount, touchControls, {
     if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
+    cancelActiveFishing(false, false);
     cancelPlacementPreview(false);
     survivalModal.closeAll();
     rescueModal.close();
@@ -1487,6 +1570,10 @@ inputManager = new InputManager(canvasMount, touchControls, {
       syncCameraModeUi();
       return;
     }
+    if (fishingSystem.isActive) {
+      cancelActiveFishing(true, true);
+      return;
+    }
     if (placementPreviewKind !== null) {
       cancelPlacementPreview(true);
       return;
@@ -1513,6 +1600,7 @@ hud = new HudOverlay(hudRoot, {
     if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
+    cancelActiveFishing(false, false);
     cancelPlacementPreview(false);
     worldMapModal.close();
     rescueModal.close();
@@ -1525,6 +1613,7 @@ hud = new HudOverlay(hudRoot, {
     if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
+    cancelActiveFishing(false, false);
     cancelPlacementPreview(false);
     survivalModal.closeAll();
     rescueModal.close();
@@ -1537,6 +1626,7 @@ hud = new HudOverlay(hudRoot, {
     if (campfireModal.isSleeping) {
       return;
     }
+    cancelActiveFishing(false, false);
     cancelPlacementPreview(false);
     survivalModal.closeAll();
     worldMapModal.close();
@@ -1601,6 +1691,7 @@ const gameWorld: WorldScene = {
     islandWorld.setWeatherMode(survivalState.weatherMode, true);
 
     player.attachToScene(scene);
+    fishingSystem.init(scene, player.mesh.torchMount);
 
     let restored = false;
     if (survivalState.hasSavedPosition) {
@@ -1897,14 +1988,59 @@ const gameWorld: WorldScene = {
       campfireModal.isOpen ||
       campfireModal.isSleeping;
 
+    if (fishingSystem.isActive) {
+      if (
+        anyModalOpen ||
+        photoModeActive ||
+        placementPreviewKind !== null ||
+        isDrivingRover ||
+        player.isSeated ||
+        player.isSwimming
+      ) {
+        cancelActiveFishing(false, false);
+      } else if (frameInput.moveMagnitude > 0.16 || frameInput.jumpQueued) {
+        cancelActiveFishing(true, false);
+        if (frameInput.jumpQueued) {
+          frameInput.jumpQueued = false;
+        }
+      } else if (isPilotingBoat && coastalBoat && Math.abs(coastalBoat.speed) >= 0.85) {
+        cancelActiveFishing(true, false);
+      }
+    }
+
     if (
       frameInput.interactQueued &&
       !anyModalOpen &&
       !photoModeActive &&
       placementPreviewKind === null
     ) {
-      if (isPilotingBoat) {
-        disembarkBoat();
+      if (fishingSystem.isActive) {
+        if (fishingSystem.isBiting) {
+          const caught = fishingSystem.reelInCatch();
+          player.setFishingState(false);
+          if (caught) {
+            survivalState.addRawFish(1);
+            soundSystem.playFishingCatchFanfare();
+            syncBagHud();
+            survivalModal.showToast(
+              `🐟 Caught ${caught.speciesName}! (+1 Raw Island Fish — Grill at any Campfire)`,
+              { celebration: true, durationMs: 3200 },
+            );
+          }
+          nearestFishingSpot = null;
+          lastPromptIdSent = null;
+          lastPromptTextSent = null;
+          touchControls.setInteractPrompt(null);
+        } else {
+          cancelActiveFishing(true, true);
+          touchControls.setInteractPrompt(null);
+        }
+      } else if (isPilotingBoat) {
+        if (nearestFishingSpot !== null) {
+          startFishingCast(nearestFishingSpot);
+        } else {
+          disembarkBoat();
+        }
       } else if (isDrivingRover) {
         exitRover();
       } else if (player.isSeated) {
@@ -2217,7 +2353,38 @@ const gameWorld: WorldScene = {
           `🪑 Seated (${seatTarget.label}) — Move or Jump to stand`,
           { durationMs: 2200 },
         );
+      } else if (nearestFishingSpot !== null) {
+        startFishingCast(nearestFishingSpot);
       }
+    }
+
+    if (fishingSystem.isActive) {
+      const fishEvent = fishingSystem.stepSimulation(deltaSeconds);
+      if (fishEvent === 'nibble') {
+        soundSystem.playFishingNibble();
+      } else if (fishEvent === 'bite') {
+        soundSystem.playFishingBiteAlert();
+      } else if (fishEvent === 'escaped') {
+        player.setFishingState(false);
+        soundSystem.playFishingReelCancel();
+        survivalModal.showToast('🌊 The fish slipped away…', { durationMs: 1800 });
+        lastPromptIdSent = null;
+        lastPromptTextSent = null;
+      }
+    }
+
+    if (fishingSystem.isActive) {
+      if (!isPilotingBoat && !(thirdPersonCamera?.isFirstPerson() ?? false)) {
+        player.faceYawSmooth(fishingSystem.castYaw, deltaSeconds);
+      }
+      player.setFishingState(
+        true,
+        fishingSystem.castPhase,
+        fishingSystem.bitePull,
+        computeFishingRelYaw(),
+      );
+    } else {
+      player.setFishingState(false);
     }
 
     const atmBefore = islandWorld.getAtmosphereState();
@@ -2513,6 +2680,15 @@ const gameWorld: WorldScene = {
       islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
     }
 
+    const isFirstPersonView = thirdPersonCamera?.shouldHidePlayerBody() ?? false;
+    fishingSystem.updateVisuals(
+      deltaSeconds,
+      elapsedSeconds,
+      activeCamera,
+      isFirstPersonView,
+      fishingSystem.isActive ? computeFishingRelYaw() : 0,
+    );
+
     if (frameInput.torchToggleQueued && !player.isSeated) {
       const torchEnabled = player.isTorchEnabled();
       soundSystem.playTorchClick(torchEnabled);
@@ -2633,6 +2809,7 @@ const gameWorld: WorldScene = {
     nearestBoatBoardReady = false;
     nearestRoverBoardReady = false;
     nearestSeatAnchor = null;
+    nearestFishingSpot = null;
 
     if (
       !(
@@ -2641,7 +2818,8 @@ const gameWorld: WorldScene = {
         isPilotingBoat ||
         isDrivingRover ||
         player.isSeated ||
-        placementPreviewKind !== null
+        placementPreviewKind !== null ||
+        fishingSystem.isActive
       )
     ) {
       if (nearbyMission !== null && nearbyMission.action !== 'inspect_locked') {
@@ -2665,72 +2843,130 @@ const gameWorld: WorldScene = {
         nearestSeatAnchor = nearbySeat;
       } else if (nearbyMission !== null) {
         nearestMissionInteract = nearbyMission;
+      } else if (survivalState.hasFishingRod && !player.isSwimming) {
+        nearestFishingSpot = fishingSystem.evaluateSpot(
+          player.position,
+          camYaw,
+          false,
+          0,
+          elapsedSeconds,
+        );
       }
+    } else if (
+      isPilotingBoat &&
+      coastalBoat !== null &&
+      survivalState.hasFishingRod &&
+      !fishingSystem.isActive &&
+      !anyModalOpen &&
+      !photoModeActive &&
+      placementPreviewKind === null
+    ) {
+      nearestFishingSpot = fishingSystem.evaluateSpot(
+        coastalBoat.position,
+        camYaw,
+        true,
+        coastalBoat.speed,
+        elapsedSeconds,
+      );
     }
 
     const nextPromptId =
       anyModalOpen || photoModeActive || placementPreviewKind !== null
         ? null
-        : isPilotingBoat
-          ? 'boat_disembark'
-          : isDrivingRover
-            ? 'rover_exit'
-            : player.isSeated
-              ? 'seat_stand'
-              : nearestMissionInteract
-                ? nearestMissionInteract.id
-                : nearestStructureInteract
-                  ? nearestStructureInteract.id
-                  : nearestInteractable
-                    ? nearestInteractable.id
-                    : nearestCampfireInteract
-                      ? nearestCampfireInteract.id
-                      : nearestBoatBoardReady
-                        ? 'boat_board'
-                        : nearestRoverBoardReady
-                          ? 'rover_board'
-                          : nearestSeatAnchor
-                            ? nearestSeatAnchor.id
-                            : null;
+        : fishingSystem.isActive
+          ? fishingSystem.isBiting
+            ? 'fishing_bite'
+            : 'fishing_waiting'
+          : isPilotingBoat
+            ? nearestFishingSpot
+              ? 'fishing_cast'
+              : 'boat_disembark'
+            : isDrivingRover
+              ? 'rover_exit'
+              : player.isSeated
+                ? 'seat_stand'
+                : nearestMissionInteract
+                  ? nearestMissionInteract.id
+                  : nearestStructureInteract
+                    ? nearestStructureInteract.id
+                    : nearestInteractable
+                      ? nearestInteractable.id
+                      : nearestCampfireInteract
+                        ? nearestCampfireInteract.id
+                        : nearestBoatBoardReady
+                          ? 'boat_board'
+                          : nearestRoverBoardReady
+                            ? 'rover_board'
+                            : nearestSeatAnchor
+                              ? nearestSeatAnchor.id
+                              : nearestFishingSpot
+                                ? 'fishing_cast'
+                                : null;
     const nextPromptText =
       anyModalOpen || photoModeActive || placementPreviewKind !== null
         ? null
-        : isPilotingBoat
-          ? 'Disembark'
-          : isDrivingRover
-            ? islandRover?.canExitSafely()
-              ? 'Exit Rover'
-              : 'Slow to Exit'
-            : player.isSeated
-              ? 'Stand Up'
-              : nearestMissionInteract
-                ? nearestMissionInteract.promptText
-                : nearestStructureInteract
-                  ? nearestStructureInteract.promptText
-                  : nearestInteractable
-                    ? nearestInteractable.kind === 'lore'
-                      ? 'Read Note'
-                      : nearestInteractable.label
-                    : nearestCampfireInteract
-                      ? nearestCampfireInteract.promptText
-                      : nearestBoatBoardReady
-                        ? 'Board Skiff'
-                        : nearestRoverBoardReady
-                          ? 'Drive Rover'
-                          : nearestSeatAnchor
-                            ? `🪑 Sit (${nearestSeatAnchor.label})`
-                            : null;
+        : fishingSystem.isActive
+          ? fishingSystem.isBiting
+            ? '🐟 Reel In!'
+            : '🎣 Reel In'
+          : isPilotingBoat
+            ? nearestFishingSpot
+              ? '🎣 Cast Line'
+              : 'Disembark'
+            : isDrivingRover
+              ? islandRover?.canExitSafely()
+                ? 'Exit Rover'
+                : 'Slow to Exit'
+              : player.isSeated
+                ? 'Stand Up'
+                : nearestMissionInteract
+                  ? nearestMissionInteract.promptText
+                  : nearestStructureInteract
+                    ? nearestStructureInteract.promptText
+                    : nearestInteractable
+                      ? nearestInteractable.kind === 'lore'
+                        ? 'Read Note'
+                        : nearestInteractable.label
+                      : nearestCampfireInteract
+                        ? nearestCampfireInteract.promptText
+                        : nearestBoatBoardReady
+                          ? 'Board Skiff'
+                          : nearestRoverBoardReady
+                            ? 'Drive Rover'
+                            : nearestSeatAnchor
+                              ? `🪑 Sit (${nearestSeatAnchor.label})`
+                              : nearestFishingSpot
+                                ? '🎣 Cast Line'
+                                : null;
 
     if (nextPromptId !== lastPromptIdSent || nextPromptText !== lastPromptTextSent) {
       lastPromptIdSent = nextPromptId;
       lastPromptTextSent = nextPromptText;
-      if (nextPromptId === 'boat_disembark' && nextPromptText !== null) {
+      if (
+        (nextPromptId === 'fishing_bite' ||
+          nextPromptId === 'fishing_waiting' ||
+          nextPromptId === 'fishing_cast') &&
+        nextPromptText !== null
+      ) {
+        interactPromptScratch.id = nextPromptId;
+        interactPromptScratch.isNote = false;
+        interactPromptScratch.isMission = false;
+        interactPromptScratch.isBoat = false;
+        interactPromptScratch.isRover = false;
+        interactPromptScratch.isCampfire = false;
+        interactPromptScratch.isFishing = true;
+        interactPromptScratch.isFishingBite = nextPromptId === 'fishing_bite';
+        interactPromptScratch.text = nextPromptText;
+        touchControls.setInteractPrompt(interactPromptScratch);
+      } else if (nextPromptId === 'boat_disembark' && nextPromptText !== null) {
         interactPromptScratch.id = 'boat_disembark';
         interactPromptScratch.isNote = false;
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = true;
         interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = nextPromptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nextPromptId === 'rover_exit' && nextPromptText !== null) {
@@ -2740,6 +2976,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isBoat = false;
         interactPromptScratch.isRover = true;
         interactPromptScratch.isCampfire = false;
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = nextPromptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nextPromptId === 'seat_stand' && nextPromptText !== null) {
@@ -2749,6 +2987,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isBoat = false;
         interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = nextPromptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestMissionInteract) {
@@ -2760,6 +3000,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isBoat = false;
         interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = nearestMissionInteract.promptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestStructureInteract) {
@@ -2769,6 +3011,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isBoat = false;
         interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = nearestStructureInteract.styleKind === 'campfire';
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = nearestStructureInteract.promptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestInteractable) {
@@ -2778,6 +3022,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isBoat = false;
         interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = interactPromptScratch.isNote
           ? 'Read Note'
           : nearestInteractable.label;
@@ -2789,6 +3035,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isBoat = false;
         interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = nearestCampfireInteract.isCampfire;
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = nearestCampfireInteract.promptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestBoatBoardReady) {
@@ -2798,6 +3046,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isBoat = true;
         interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = 'Board Skiff';
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestRoverBoardReady) {
@@ -2807,6 +3057,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isBoat = false;
         interactPromptScratch.isRover = true;
         interactPromptScratch.isCampfire = false;
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = 'Drive Rover';
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestSeatAnchor && nextPromptText !== null) {
@@ -2816,6 +3068,8 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isBoat = false;
         interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
+        interactPromptScratch.isFishing = false;
+        interactPromptScratch.isFishingBite = false;
         interactPromptScratch.text = nextPromptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else {
@@ -2916,12 +3170,15 @@ const gameWorld: WorldScene = {
   },
 
   dispose(): void {
+    cancelActiveFishing(false, false);
     cancelPlacementPreview(false);
     nearestStructureInteract = null;
+    nearestFishingSpot = null;
     coastalBoat?.dispose();
     coastalBoat = null;
     islandRover?.dispose();
     islandRover = null;
+    fishingSystem.dispose();
     player.dispose();
     seatSystem.clear();
     scavengeSystem.dispose();

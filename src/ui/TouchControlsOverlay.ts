@@ -8,6 +8,8 @@ export interface InteractPromptInfo {
   isBoat?: boolean;
   isRover?: boolean;
   isCampfire?: boolean;
+  isFishing?: boolean;
+  isFishingBite?: boolean;
 }
 
 export class TouchControlsOverlay {
@@ -279,6 +281,8 @@ export class TouchControlsOverlay {
         'is-boat',
         'is-rover',
         'is-campfire',
+        'is-fishing',
+        'is-fishing-bite',
         'is-pressed',
       );
       this.interactCaption.classList.remove(
@@ -288,6 +292,8 @@ export class TouchControlsOverlay {
         'is-boat',
         'is-rover',
         'is-campfire',
+        'is-fishing',
+        'is-fishing-bite',
       );
       this.interactCaption.setAttribute('aria-hidden', 'true');
       return;
@@ -302,6 +308,8 @@ export class TouchControlsOverlay {
     this.interactButton.classList.toggle('is-boat', prompt.isBoat === true);
     this.interactButton.classList.toggle('is-rover', prompt.isRover === true);
     this.interactButton.classList.toggle('is-campfire', prompt.isCampfire === true);
+    this.interactButton.classList.toggle('is-fishing', prompt.isFishing === true);
+    this.interactButton.classList.toggle('is-fishing-bite', prompt.isFishingBite === true);
 
     this.interactCaption.textContent = prompt.text;
     this.interactCaption.classList.toggle('is-note', prompt.isNote);
@@ -309,6 +317,8 @@ export class TouchControlsOverlay {
     this.interactCaption.classList.toggle('is-boat', prompt.isBoat === true);
     this.interactCaption.classList.toggle('is-rover', prompt.isRover === true);
     this.interactCaption.classList.toggle('is-campfire', prompt.isCampfire === true);
+    this.interactCaption.classList.toggle('is-fishing', prompt.isFishing === true);
+    this.interactCaption.classList.toggle('is-fishing-bite', prompt.isFishingBite === true);
     this.interactCaption.classList.add('is-visible');
     this.interactCaption.setAttribute('aria-hidden', 'false');
   }

@@ -112,6 +112,10 @@ export class PlayerController {
   private readonly preSitPos = new THREE.Vector3();
   private hasPreSitPos = false;
   private offshoreCurrentTriggered = false;
+  private fishingActiveState = false;
+  private fishingCastPhase = 0;
+  private fishingBitePull = 0;
+  private fishingRelativeYaw = 0;
 
   private yaw: number = PLAYER_SPAWN.yaw;
   private isGrounded = true;
@@ -467,6 +471,33 @@ export class PlayerController {
     this.mesh.triggerInteractReach();
   }
 
+  public setFishingState(
+    active: boolean,
+    castPhase = 0,
+    bitePull = 0,
+    relativeYaw = 0,
+  ): void {
+    this.fishingActiveState = active;
+    this.fishingCastPhase = active ? castPhase : 0;
+    this.fishingBitePull = active ? bitePull : 0;
+    this.fishingRelativeYaw = active ? relativeYaw : 0;
+    this.torch.setHandheldVisible(
+      !this.isInVehicle && !this.seatedState && !this.fishingActiveState,
+    );
+    if (active) {
+      this.torch.setFirstPersonMeshVisible(false);
+    }
+  }
+
+  public faceYawSmooth(targetYaw: number, deltaSeconds: number): void {
+    let diff = targetYaw - this.yaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const blend = 1 - Math.exp(-14.0 * Math.min(Math.max(deltaSeconds, 0), 0.05));
+    this.yaw += diff * blend;
+    this.mesh.root.rotation.y = this.yaw;
+  }
+
   public updateSeatedInBoat(
     deltaSeconds: number,
     elapsedSeconds: number,
@@ -506,6 +537,10 @@ export class PlayerController {
       0,
       0,
       steerVisual,
+      this.fishingActiveState,
+      this.fishingCastPhase,
+      this.fishingBitePull,
+      this.fishingRelativeYaw,
     );
   }
 
@@ -893,6 +928,11 @@ export class PlayerController {
       this.torch.isEnabled,
       clampedTorchYaw,
       torchAimPitch,
+      0,
+      this.fishingActiveState,
+      this.fishingCastPhase,
+      this.fishingBitePull,
+      this.fishingRelativeYaw,
     );
 
     if (isFirstPerson) {
@@ -932,7 +972,8 @@ export class PlayerController {
       this.torch.setFirstPersonMeshVisible(false);
       return;
     }
-    const showHandheldMesh = !this.isSwimmingState && !binocularsActive;
+    const showHandheldMesh =
+      !this.isSwimmingState && !binocularsActive && !this.fishingActiveState;
     this.torch.updateFirstPerson(
       deltaSeconds,
       elapsedSeconds,

@@ -2954,3 +2954,81 @@ canvas,
   color: #ffdedc;
 }
 
+/* v1.6.0 Coastal & Boat Fishing + Campfire Fish Grilling */
+@keyframes touch-fishing-bite-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow:
+      0 8px 22px rgba(8, 6, 12, 0.48),
+      0 0 18px rgba(255, 214, 72, 0.65);
+  }
+  50% {
+    transform: scale(1.07);
+    box-shadow:
+      0 10px 28px rgba(8, 6, 12, 0.52),
+      0 0 30px rgba(255, 224, 96, 0.96);
+  }
+}
+
+.touch-btn-interact.is-ready.is-fishing {
+  background: linear-gradient(135deg, rgba(64, 214, 224, 0.44), rgba(28, 138, 178, 0.34));
+  border-color: rgba(128, 244, 252, 0.94);
+  color: #e9ffff;
+}
+
+.touch-interact-caption.is-fishing {
+  border-color: rgba(124, 240, 248, 0.8);
+  color: #defcff;
+}
+
+.touch-btn-interact.is-ready.is-fishing-bite {
+  background: linear-gradient(135deg, rgba(255, 214, 68, 0.58), rgba(232, 152, 24, 0.46));
+  border-color: rgba(255, 232, 118, 0.98);
+  color: #fff9dc;
+  animation: touch-fishing-bite-pulse 0.72s ease-in-out infinite;
+}
+
+.touch-interact-caption.is-fishing-bite {
+  border-color: rgba(255, 226, 98, 0.95);
+  background: rgba(44, 28, 8, 0.84);
+  color: #fff5bf;
+  box-shadow:
+    0 6px 20px rgba(6, 5, 10, 0.46),
+    0 0 16px rgba(255, 212, 74, 0.48);
+}
+
+.craft-recipe-card.is-rod {
+  background: rgba(84, 206, 198, 0.08);
+  border-color: rgba(124, 228, 216, 0.28);
+}
+
+.crafting-placed-badge.is-crafted {
+  background: rgba(74, 224, 158, 0.16);
+  border-color: rgba(102, 242, 178, 0.45);
+  color: #a6fbd4;
+}
+
+.craft-campfire-btn.is-crafted {
+  background: rgba(68, 208, 148, 0.14);
+  border-color: rgba(98, 234, 174, 0.42);
+  color: #aefbe0;
+  opacity: 0.9;
+}
+
+.supply-badge-pill {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgba(255, 166, 78, 0.14);
+  border: 1px solid rgba(255, 188, 112, 0.3);
+  color: #ffd9a8;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.campfire-action-btn.is-grill {
+  border-color: rgba(255, 198, 92, 0.56);
+  background: linear-gradient(135deg, rgba(238, 154, 48, 0.24), rgba(164, 86, 22, 0.18));
+}

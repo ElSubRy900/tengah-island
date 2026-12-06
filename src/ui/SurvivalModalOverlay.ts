@@ -20,6 +20,7 @@ export type CampfireCraftStatus = CraftPlacementStatus;
 
 export interface SurvivalModalCallbacks {
   onUseConsumable: (type: ConsumableType) => void;
+  onCraftFishingRod?: () => void;
   onCraftCampfire?: () => void;
   getCampfireCraftStatus?: () => CraftPlacementStatus;
   onCraftTorch?: () => void;
@@ -46,6 +47,9 @@ export class SurvivalModalOverlay {
   private readonly notesPane: HTMLDivElement;
   private readonly statusPillsEl: HTMLDivElement;
   private readonly supplyRowsEl: HTMLDivElement;
+  private readonly rodStatusBadgeEl: HTMLSpanElement;
+  private readonly craftRodBtn: HTMLButtonElement;
+  private readonly rodHintEl: HTMLSpanElement;
   private readonly craftingPlacedBadgeEl: HTMLSpanElement;
   private readonly craftingMatsEl: HTMLDivElement;
   private readonly craftCampfireBtn: HTMLButtonElement;
@@ -176,7 +180,45 @@ export class SurvivalModalOverlay {
 
     matsBanner.append(matsHeader, this.craftingMatsEl, respawnHint);
 
-    // Recipe 1: Crackling Campfire
+    // Recipe 1: Bamboo Fishing Rod (1-Time Tool)
+    const rodCard = document.createElement('div');
+    rodCard.className = 'craft-recipe-card is-rod';
+
+    const rodHead = document.createElement('div');
+    rodHead.className = 'craft-recipe-head';
+
+    const rodTitle = document.createElement('span');
+    rodTitle.className = 'craft-recipe-title';
+    rodTitle.textContent = '🎣 Bamboo Fishing Rod';
+
+    this.rodStatusBadgeEl = document.createElement('span');
+    this.rodStatusBadgeEl.className = 'crafting-placed-badge';
+    this.rodStatusBadgeEl.textContent = '1-Time Tool';
+
+    rodHead.append(rodTitle, this.rodStatusBadgeEl);
+
+    const rodCost = document.createElement('span');
+    rodCost.className = 'craft-recipe-cost';
+    rodCost.textContent = 'Recipe: 1🪵 Driftwood';
+
+    const rodDesc = document.createElement('p');
+    rodDesc.className = 'craft-recipe-desc';
+    rodDesc.textContent =
+      'Cast from Harbor Pier, Rainforest Bridge, ocean/stream shorelines, or while idling aboard the Coastal Boat.';
+
+    this.craftRodBtn = document.createElement('button');
+    this.craftRodBtn.id = 'bag-craft-rod-btn';
+    this.craftRodBtn.type = 'button';
+    this.craftRodBtn.className = 'craft-campfire-btn touch-control-interactive';
+    this.craftRodBtn.textContent = '🎣 Craft Fishing Rod';
+
+    this.rodHintEl = document.createElement('span');
+    this.rodHintEl.className = 'craft-status-hint';
+    this.rodHintEl.textContent = 'Requires 1 Driftwood.';
+
+    rodCard.append(rodHead, rodCost, rodDesc, this.craftRodBtn, this.rodHintEl);
+
+    // Recipe 2: Crackling Campfire
     const campfireCard = document.createElement('div');
     campfireCard.className = 'craft-recipe-card';
 
@@ -220,7 +262,7 @@ export class SurvivalModalOverlay {
       this.craftHintEl,
     );
 
-    // Recipe 2: Coastal Trail Torch
+    // Recipe 3: Coastal Trail Torch
     const torchCard = document.createElement('div');
     torchCard.className = 'craft-recipe-card is-torch';
 
@@ -258,7 +300,7 @@ export class SurvivalModalOverlay {
 
     torchCard.append(torchHead, torchCost, torchDesc, this.craftTorchBtn, this.torchHintEl);
 
-    this.craftPane.append(matsBanner, campfireCard, torchCard);
+    this.craftPane.append(matsBanner, rodCard, campfireCard, torchCard);
 
     this.notesPane = document.createElement('div');
     this.notesPane.className = 'modal-pane note-list';
@@ -347,6 +389,7 @@ export class SurvivalModalOverlay {
     this.tabNotesBtn.addEventListener('click', this.onTabNotesClick);
     this.resetButton.addEventListener('click', this.onResetClick);
     this.supplyRowsEl.addEventListener('click', this.onSupplyListClick);
+    this.craftRodBtn.addEventListener('click', this.onCraftRodClick);
     this.craftCampfireBtn.addEventListener('click', this.onCraftCampfireClick);
     this.craftTorchBtn.addEventListener('click', this.onCraftTorchClick);
     this.notesPane.addEventListener('click', this.onNotesListClick);
@@ -500,6 +543,7 @@ export class SurvivalModalOverlay {
     this.tabNotesBtn.removeEventListener('click', this.onTabNotesClick);
     this.resetButton.removeEventListener('click', this.onResetClick);
     this.supplyRowsEl.removeEventListener('click', this.onSupplyListClick);
+    this.craftRodBtn.removeEventListener('click', this.onCraftRodClick);
     this.craftCampfireBtn.removeEventListener('click', this.onCraftCampfireClick);
     this.craftTorchBtn.removeEventListener('click', this.onCraftTorchClick);
     this.notesPane.removeEventListener('click', this.onNotesListClick);
@@ -584,6 +628,41 @@ export class SurvivalModalOverlay {
       this.supplyRowsEl.append(row);
     }
 
+    // Raw Island Fish Counter Row (cooked at any active Campfire)
+    const rawFishRow = document.createElement('div');
+    rawFishRow.className =
+      state.rawFishCount > 0 ? 'supply-row is-raw-fish' : 'supply-row is-raw-fish is-empty';
+
+    const rawInfo = document.createElement('div');
+    rawInfo.className = 'supply-info';
+
+    const rawTitleLine = document.createElement('div');
+    rawTitleLine.className = 'supply-title-line';
+
+    const rawName = document.createElement('span');
+    rawName.className = 'supply-name';
+    rawName.textContent = '🐟 Raw Island Fish';
+
+    const rawCount = document.createElement('span');
+    rawCount.className = 'supply-count';
+    rawCount.textContent = `×${state.rawFishCount}`;
+
+    rawTitleLine.append(rawName, rawCount);
+
+    const rawEffect = document.createElement('span');
+    rawEffect.className = 'supply-effect';
+    rawEffect.textContent =
+      'Fresh island catch — grill at any active Campfire (+80% Energy, +25% Hydration, Full Stamina)';
+
+    rawInfo.append(rawTitleLine, rawEffect);
+
+    const rawBadge = document.createElement('span');
+    rawBadge.className = 'supply-badge-pill';
+    rawBadge.textContent = '🔥 Grill at Fire';
+
+    rawFishRow.append(rawInfo, rawBadge);
+    this.supplyRowsEl.append(rawFishRow);
+
     // Dedicated Craft Tab Materials & Recipes
     this.craftingMatsEl.replaceChildren();
     const dwPill = document.createElement('span');
@@ -597,6 +676,35 @@ export class SurvivalModalOverlay {
     flPill.textContent = `${CRAFTING_MATERIAL_META.flint.icon} ${CRAFTING_MATERIAL_META.flint.name} ×${state.materials.flint}`;
 
     this.craftingMatsEl.append(dwPill, flPill);
+    if (state.hasFishingRod || state.rawFishCount > 0) {
+      const fishPill = document.createElement('span');
+      fishPill.className =
+        state.rawFishCount >= 1 ? 'crafting-mat-pill is-ready' : 'crafting-mat-pill';
+      fishPill.textContent = `🐟 Raw Fish ×${state.rawFishCount}`;
+      this.craftingMatsEl.append(fishPill);
+    }
+
+    if (state.hasFishingRod) {
+      this.rodStatusBadgeEl.textContent = '✓ Crafted';
+      this.rodStatusBadgeEl.classList.add('is-crafted');
+      this.craftRodBtn.disabled = true;
+      this.craftRodBtn.classList.add('is-crafted');
+      this.craftRodBtn.textContent = '✓ Crafted';
+      this.rodHintEl.textContent =
+        'Owned permanently — press ✋ near water or while idling in the Boat to cast!';
+      this.rodHintEl.classList.add('is-ready');
+    } else {
+      const canCraftRod = state.canCraftFishingRod();
+      this.rodStatusBadgeEl.textContent = '1-Time Tool';
+      this.rodStatusBadgeEl.classList.remove('is-crafted');
+      this.craftRodBtn.disabled = !canCraftRod;
+      this.craftRodBtn.classList.remove('is-crafted');
+      this.craftRodBtn.textContent = '🎣 Craft Fishing Rod';
+      this.rodHintEl.textContent = canCraftRod
+        ? 'Ready to craft! (1 Driftwood)'
+        : 'Requires 1 Driftwood.';
+      this.rodHintEl.classList.toggle('is-ready', canCraftRod);
+    }
 
     const craftStatus: CraftPlacementStatus = this.callbacks.getCampfireCraftStatus
       ? this.callbacks.getCampfireCraftStatus()
@@ -812,6 +920,14 @@ export class SurvivalModalOverlay {
     if (rawType) {
       this.callbacks.onUseConsumable(rawType);
     }
+  };
+
+  private readonly onCraftRodClick = (e: MouseEvent): void => {
+    if (this.craftRodBtn.disabled) {
+      return;
+    }
+    e.stopPropagation();
+    this.callbacks.onCraftFishingRod?.();
   };
 
   private readonly onCraftCampfireClick = (e: MouseEvent): void => {

@@ -552,6 +552,10 @@ export class SurvivorMesh {
     torchAimYawOffset = 0,
     torchAimPitch = 0,
     steerVisual = 0,
+    isFishing = false,
+    fishingCastPhase = 0,
+    fishingBitePull = 0,
+    fishingRelativeYaw = 0,
   ): void {
     if (this.glbAsset) {
       this.updateGlbAnimation(deltaSeconds, state);
@@ -571,6 +575,7 @@ export class SurvivorMesh {
     }
 
     const suppressTorchPose =
+      isFishing ||
       state === 'swim' ||
       state === 'swim_sprint' ||
       state === 'boat_seated' ||
@@ -835,6 +840,7 @@ export class SurvivorMesh {
     // Brief crisp right-arm forward reach when player presses Interact
     if (
       this.interactReachTimer > 0 &&
+      !isFishing &&
       state !== 'boat_seated' &&
       state !== 'seated'
     ) {
@@ -845,6 +851,38 @@ export class SurvivorMesh {
       rightElbowX = THREE.MathUtils.lerp(rightElbowX, -0.34, reach);
       torsoPitch += reach * 0.14;
       torsoYaw += reach * 0.18;
+    }
+
+    // Two-handed fishing rod pose (standing or boat-seated)
+    if (isFishing) {
+      const yawTwist = THREE.MathUtils.clamp(fishingRelativeYaw, -1.05, 1.05);
+      let castArc = 0;
+      if (fishingCastPhase > 0) {
+        castArc =
+          fishingCastPhase < 0.35
+            ? -Math.sin((fishingCastPhase / 0.35) * Math.PI) * 0.42
+            : Math.sin(((fishingCastPhase - 0.35) / 0.65) * Math.PI) * 0.48;
+      }
+      const biteOsc = fishingBitePull * Math.sin(elapsedSeconds * 22.0) * 0.12;
+      const idleBreath = Math.sin(elapsedSeconds * 1.8) * 0.018;
+
+      rightShoulderX = -0.64 + castArc + biteOsc + fishingBitePull * 0.12 + idleBreath;
+      rightShoulderY = 0.14 + yawTwist * 0.55;
+      rightShoulderZ = -0.06;
+      rightElbowX = -0.68 - castArc * 0.45 + biteOsc * 0.5;
+
+      leftShoulderX = -0.52 + castArc * 0.4 + fishingBitePull * 0.08 + idleBreath * 0.6;
+      leftShoulderY = -0.46 + yawTwist * 0.45;
+      leftShoulderZ = 0.08;
+      leftElbowX = -0.78 - biteOsc * 0.35;
+
+      if (state === 'boat_seated') {
+        torsoYaw = yawTwist * 0.45;
+        headYaw = yawTwist * 0.28;
+      } else {
+        torsoYaw += yawTwist * 0.28;
+        headYaw += yawTwist * 0.22;
+      }
     }
 
     const blend = 14;

@@ -81,6 +81,8 @@ export interface SavedGameData {
   bunkerUnlocked?: boolean;
   bunkerDiscovered?: boolean;
   bunkerArchiveRead?: boolean;
+  hasFishingRod?: boolean;
+  rawFishCount?: number;
 }
 
 const VALID_TIME_PRESETS: ReadonlySet<string> = new Set<TimePreset>([
@@ -170,6 +172,7 @@ export function loadSavedGame(): SavedGameData | null {
         ration: clampCount(rawInv.ration),
         battery: clampCount(rawInv.battery),
         medkit: clampCount(rawInv.medkit),
+        grilled_fish: clampCount(rawInv.grilled_fish),
       },
       collectedIds: sanitizeStringArray(record.collectedIds),
       readNoteIds: sanitizeStringArray(record.readNoteIds),
@@ -379,6 +382,8 @@ export function loadSavedGame(): SavedGameData | null {
     data.bunkerUnlocked = record.bunkerUnlocked === true;
     data.bunkerDiscovered = record.bunkerDiscovered === true || data.bunkerUnlocked;
     data.bunkerArchiveRead = record.bunkerArchiveRead === true;
+    data.hasFishingRod = record.hasFishingRod === true;
+    data.rawFishCount = clampCount(record.rawFishCount);
 
     return data;
   } catch {
