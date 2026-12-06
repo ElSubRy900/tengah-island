@@ -21,6 +21,8 @@ interface CircleCollider {
   x: number;
   z: number;
   radius: number;
+  minY: number;
+  maxY: number;
 }
 
 interface BoxCollider {
@@ -30,6 +32,8 @@ interface BoxCollider {
   halfD: number;
   cosRot: number;
   sinRot: number;
+  minY: number;
+  maxY: number;
 }
 
 interface CameraCylinder {
@@ -295,8 +299,14 @@ export class CollisionWorld {
     return false;
   }
 
-  public addCircle(x: number, z: number, radius: number): void {
-    this.circles.push({ x, z, radius });
+  public addCircle(
+    x: number,
+    z: number,
+    radius: number,
+    minY = -Infinity,
+    maxY = Infinity,
+  ): void {
+    this.circles.push({ x, z, radius, minY, maxY });
   }
 
   public addBox(
@@ -305,6 +315,8 @@ export class CollisionWorld {
     width: number,
     depth: number,
     rotationY = 0,
+    minY = -Infinity,
+    maxY = Infinity,
   ): void {
     this.boxes.push({
       cx,
@@ -313,6 +325,8 @@ export class CollisionWorld {
       halfD: depth * 0.5,
       cosRot: Math.cos(rotationY),
       sinRot: Math.sin(rotationY),
+      minY,
+      maxY,
     });
   }
 
@@ -324,12 +338,21 @@ export class CollisionWorld {
     maxY: number,
     maxZ: number,
     addCameraOccluder = false,
+    useVerticalBounds = false,
   ): void {
     const cx = (minX + maxX) * 0.5;
     const cz = (minZ + maxZ) * 0.5;
     const width = Math.max(0.02, maxX - minX);
     const depth = Math.max(0.02, maxZ - minZ);
-    this.addBox(cx, cz, width, depth, 0);
+    this.addBox(
+      cx,
+      cz,
+      width,
+      depth,
+      0,
+      useVerticalBounds ? minY : -Infinity,
+      useVerticalBounds ? maxY : Infinity,
+    );
     if (addCameraOccluder) {
       this.addCameraBox(minX, minY, minZ, maxX, maxY, maxZ);
     }
@@ -729,9 +752,52 @@ export class CollisionWorld {
     return dx * dx + dz * dz > 1e-6;
   }
 
-  public hasHorizontalObstacle(x: number, z: number, clearance: number): boolean {
+  public resolveRoverObstacles(
+    prevX: number,
+    prevZ: number,
+    target: THREE.Vector3,
+    roverRadius: number,
+  ): boolean {
+    let desiredX = target.x;
+    let desiredZ = target.z;
+    const desiredR = Math.hypot(desiredX, desiredZ);
+    if (desiredR > OFFSHORE_HARD_RADIUS && desiredR > 1e-4) {
+      const s = OFFSHORE_HARD_RADIUS / desiredR;
+      desiredX *= s;
+      desiredZ *= s;
+    }
+
+    const moveDist = Math.hypot(desiredX - prevX, desiredZ - prevZ);
+    const subSteps = Math.max(1, Math.min(6, Math.ceil(moveDist / 0.25)));
+    const stepX = (desiredX - prevX) / subSteps;
+    const stepZ = (desiredZ - prevZ) / subSteps;
+
+    target.x = prevX;
+    target.z = prevZ;
+    for (let s = 0; s < subSteps; s += 1) {
+      target.x += stepX;
+      target.z += stepZ;
+      for (let iter = 0; iter < 3; iter += 1) {
+        this.resolveObstaclesPass(target, roverRadius);
+      }
+    }
+
+    const dx = target.x - desiredX;
+    const dz = target.z - desiredZ;
+    return dx * dx + dz * dz > 1e-6;
+  }
+
+  public hasHorizontalObstacle(
+    x: number,
+    z: number,
+    clearance: number,
+    refY?: number,
+  ): boolean {
     for (let i = 0; i < this.circles.length; i += 1) {
       const c = this.circles[i];
+      if (refY !== undefined && (refY + 1.65 <= c.minY || refY >= c.maxY)) {
+        continue;
+      }
       const dx = x - c.x;
       const dz = z - c.z;
       const minDist = c.radius + clearance;
@@ -743,6 +809,9 @@ export class CollisionWorld {
     const clearanceSq = clearance * clearance;
     for (let i = 0; i < this.boxes.length; i += 1) {
       const b = this.boxes[i];
+      if (refY !== undefined && (refY + 1.65 <= b.minY || refY >= b.maxY)) {
+        continue;
+      }
       const dx = x - b.cx;
       const dz = z - b.cz;
       const lx = dx * b.cosRot - dz * b.sinRot;
@@ -823,6 +892,9 @@ export class CollisionWorld {
   private resolveObstaclesPass(target: THREE.Vector3, playerRadius: number): void {
     for (let i = 0; i < this.circles.length; i += 1) {
       const c = this.circles[i];
+      if (target.y + 1.65 <= c.minY || target.y >= c.maxY) {
+        continue;
+      }
       const dx = target.x - c.x;
       const dz = target.z - c.z;
       const minDist = c.radius + playerRadius;
@@ -842,6 +914,9 @@ export class CollisionWorld {
 
     for (let i = 0; i < this.boxes.length; i += 1) {
       const b = this.boxes[i];
+      if (target.y + 1.65 <= b.minY || target.y >= b.maxY) {
+        continue;
+      }
       const dx = target.x - b.cx;
       const dz = target.z - b.cz;
 

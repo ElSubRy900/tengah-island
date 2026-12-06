@@ -14,20 +14,24 @@ import {
 export type FootstepSurface = 'wood' | 'water' | 'asphalt' | 'sand' | 'grass';
 
 const AMBIENT_UPDATE_INTERVAL = 0.065;
-const NOISE_DURATION_SEC = 3.0;
+const NOISE_DURATION_SEC = 5.0;
 const OCEAN_PROBE_DISTANCES: readonly [number, number] = [22, 44];
 
-function isInsideBuilding(x: number, z: number): boolean {
+function isInsideBuilding(x: number, y: number, z: number): boolean {
   // TENGAH MART interior
-  if (x >= -24 && x <= -12 && z >= -21 && z <= -11) {
+  if (x >= -24 && x <= -12 && z >= -21 && z <= -11 && y <= 6.0) {
     return true;
   }
   // KOPI CAFE interior
-  if (x >= 12.2 && x <= 24.8 && z >= -21.7 && z <= -11.3) {
+  if (x >= 12.2 && x <= 24.8 && z >= -21.7 && z <= -11.3 && y <= 6.0) {
     return true;
   }
-  // Void-Deck Plaza under cover
-  if (x >= 12 && x <= 30 && z >= 12 && z <= 30) {
+  // Void-Deck Plaza ground floor under cover
+  if (x >= 12 && x <= 30 && z >= 12 && z <= 30 && y <= 6.0) {
+    return true;
+  }
+  // 2nd-Floor Void-Deck Rooftop Pavilion Bench Shelter
+  if (x >= 23.4 && x <= 29.2 && z >= 17.2 && z <= 24.4 && y >= 6.0 && y <= 9.45) {
     return true;
   }
   return false;
@@ -123,7 +127,11 @@ export class SoundSystem {
   private boatEngineGain: GainNode | null = null;
   private boatWakeFilter: BiquadFilterNode | null = null;
   private boatWakeGain: GainNode | null = null;
-  private fireRumbleGain: GainNode | null = null;
+  private roverOsc: OscillatorNode | null = null;
+  private roverWhineOsc: OscillatorNode | null = null;
+  private roverFilter: BiquadFilterNode | null = null;
+  private roverMotorGain: GainNode | null = null;
+  private roverMotorActive = false;
 
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
@@ -135,8 +143,6 @@ export class SoundSystem {
   private isDisposed = false;
   private ambientTimer = 0;
   private cricketCooldown = 2.0;
-  private dripCooldown = 0.25;
-  private campfireProximity = 0;
 
   private readonly boundUnlock = (): void => {
     this.unlock();
@@ -216,7 +222,7 @@ export class SoundSystem {
     nightFactor: number,
     footstep: FootstepEvent | null,
     weather?: WeatherAudioState,
-    nearestCampfireDist = Infinity,
+    _nearestCampfireDist = Infinity,
   ): void {
     if (this.isDisposed || !this.ctx || this.ctx.state !== 'running') {
       return;
@@ -240,27 +246,14 @@ export class SoundSystem {
 
     const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
     const rainIntensity = weather ? Math.max(0, Math.min(1, weather.rainIntensity)) : 0;
-    const isSheltered = weather ? weather.isSheltered : isInsideBuilding(playerPos.x, playerPos.z);
-
-    this.campfireProximity =
-      Number.isFinite(nearestCampfireDist) && nearestCampfireDist < 18
-        ? Math.pow(Math.max(0, 1 - nearestCampfireDist / 18), 1.65)
-        : 0;
+    const isSheltered = weather
+      ? weather.isSheltered
+      : isInsideBuilding(playerPos.x, playerPos.y, playerPos.z);
 
     this.ambientTimer += dt;
     if (this.ambientTimer >= AMBIENT_UPDATE_INTERVAL) {
       this.ambientTimer = 0;
       this.updateAmbientBeds(playerPos.x, playerPos.y, playerPos.z, elapsedSeconds, weather);
-    }
-
-    // Subtle rooftop/eave water droplet texture during active rain
-    if (rainIntensity > 0.12 && !this.mutedValue && this.sfxVolumeValue > 0.001) {
-      this.dripCooldown -= dt;
-      if (this.dripCooldown <= 0) {
-        this.playRainDrip(rainIntensity, isSheltered);
-        const densityScale = 1 + rainIntensity * 0.6 + (isSheltered ? 0.55 : 0);
-        this.dripCooldown = (0.35 + Math.random() * 0.5) / densityScale;
-      }
     }
 
     // Occasional soft tropical night crickets when Dusk/Night approaches (quieted by rain)
@@ -378,6 +371,89 @@ export class SoundSystem {
     }
   }
 
+  public updateRoverMotor(active: boolean, speedNorm: number, boosting: boolean): void {
+    if (
+      this.isDisposed ||
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.roverMotorGain ||
+      !this.roverOsc ||
+      !this.roverWhineOsc ||
+      !this.roverFilter
+    ) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    if (!active || this.mutedValue) {
+      if (this.roverMotorActive) {
+        this.roverMotorActive = false;
+        this.roverMotorGain.gain.cancelScheduledValues(now);
+        this.roverMotorGain.gain.setValueAtTime(this.roverMotorGain.gain.value, now);
+        this.roverMotorGain.gain.linearRampToValueAtTime(0, now + 0.06);
+      } else if (this.roverMotorGain.gain.value !== 0) {
+        this.roverMotorGain.gain.cancelScheduledValues(now);
+        this.roverMotorGain.gain.setValueAtTime(0, now);
+      }
+      return;
+    }
+
+    this.roverMotorActive = true;
+    const s = Math.max(0, Math.min(1, speedNorm));
+    const boostAdd = boosting ? 1 : 0;
+    const baseFreq = 64 + s * 86 + boostAdd * 28;
+    const whineFreq = baseFreq * 3.0;
+    const filterFreq = 220 + s * 560 + boostAdd * 200;
+    const gain = 0.016 + s * 0.034 + boostAdd * 0.014;
+
+    this.roverOsc.frequency.setTargetAtTime(baseFreq, now, 0.08);
+    this.roverWhineOsc.frequency.setTargetAtTime(whineFreq, now, 0.08);
+    this.roverFilter.frequency.setTargetAtTime(filterFreq, now, 0.09);
+    this.roverMotorGain.gain.setTargetAtTime(gain, now, 0.09);
+  }
+
+  public playRoverBoard(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    // Crisp door latch + gentle EV ready tone
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'bandpass', 680, 1.4, 0.055, 0.055);
+    }
+    this.playTone(185, now, 0.06, 0.07, 'triangle');
+    this.playTone(440, now + 0.055, 0.12, 0.045, 'sine');
+    this.playTone(659.25, now + 0.11, 0.16, 0.04, 'sine');
+  }
+
+  public playRoverBump(intensity = 0.5): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const clamped = Math.max(0.25, Math.min(1.0, intensity));
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11 * clamped, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.15);
+
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'lowpass', 420, 0.9, 0.065 * clamped, 0.11);
+    }
+  }
+
   public playSwimStrokeSplash(isSprint: boolean): void {
     if (
       !this.canPlaySfx() ||
@@ -435,24 +511,24 @@ export class SoundSystem {
     const now = this.ctx.currentTime;
     const shelterGain = isSheltered ? 0.72 : 1.0;
 
-    // 1. Deep rolling sub-bass thunder wave
+    // Deep low-passed (< 160 Hz) rolling sub-bass thunder wave (zero crack/click transients)
     const subSrc = this.ctx.createBufferSource();
     subSrc.buffer = this.pinkNoiseBuffer;
     subSrc.loop = true;
 
     const subFilter = this.ctx.createBiquadFilter();
     subFilter.type = 'lowpass';
-    subFilter.Q.value = 0.9;
-    subFilter.frequency.setValueAtTime(isSheltered ? 155 : 210, now);
-    subFilter.frequency.exponentialRampToValueAtTime(58, now + 3.5);
+    subFilter.Q.value = 0.55;
+    subFilter.frequency.setValueAtTime(isSheltered ? 115 : 145, now);
+    subFilter.frequency.exponentialRampToValueAtTime(52, now + 3.8);
 
     const subGain = this.ctx.createGain();
-    const peak = 0.32 * clamped * shelterGain;
+    const peak = 0.26 * clamped * shelterGain;
     subGain.gain.setValueAtTime(0.0001, now);
-    subGain.gain.linearRampToValueAtTime(peak, now + 0.16);
-    subGain.gain.linearRampToValueAtTime(peak * 0.52, now + 0.85);
-    subGain.gain.linearRampToValueAtTime(peak * 0.82, now + 1.45);
-    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.15);
+    subGain.gain.linearRampToValueAtTime(peak, now + 0.42);
+    subGain.gain.linearRampToValueAtTime(peak * 0.62, now + 1.25);
+    subGain.gain.linearRampToValueAtTime(peak * 0.78, now + 1.85);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.35);
 
     subSrc.connect(subFilter);
     subFilter.connect(subGain);
@@ -463,34 +539,7 @@ export class SoundSystem {
       subGain.disconnect();
     };
     subSrc.start(now, Math.random() * 1.2);
-    subSrc.stop(now + 4.25);
-
-    // 2. Distant mid-frequency thunder roll crackle
-    const midSrc = this.ctx.createBufferSource();
-    midSrc.buffer = this.pinkNoiseBuffer;
-    midSrc.loop = true;
-
-    const midFilter = this.ctx.createBiquadFilter();
-    midFilter.type = 'bandpass';
-    midFilter.frequency.value = isSheltered ? 180 : 340;
-    midFilter.Q.value = 0.75;
-
-    const midGain = this.ctx.createGain();
-    const midPeak = 0.14 * clamped * (isSheltered ? 0.38 : 1.0);
-    midGain.gain.setValueAtTime(0.0001, now);
-    midGain.gain.linearRampToValueAtTime(midPeak, now + 0.08);
-    midGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.55);
-
-    midSrc.connect(midFilter);
-    midFilter.connect(midGain);
-    midGain.connect(this.ambientBus);
-    midSrc.onended = () => {
-      midSrc.disconnect();
-      midFilter.disconnect();
-      midGain.disconnect();
-    };
-    midSrc.start(now, Math.random() * 1.2);
-    midSrc.stop(now + 1.65);
+    subSrc.stop(now + 4.45);
   }
 
   public playTorchClick(enabled: boolean): void {
@@ -956,8 +1005,11 @@ export class SoundSystem {
     this.boatEngineGain = null;
     this.boatWakeFilter = null;
     this.boatWakeGain = null;
-    this.fireRumbleGain = null;
-    this.campfireProximity = 0;
+    this.roverOsc = null;
+    this.roverWhineOsc = null;
+    this.roverFilter = null;
+    this.roverMotorGain = null;
+    this.roverMotorActive = false;
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
     this.onContextReadyCb = null;
@@ -1043,7 +1095,7 @@ export class SoundSystem {
     this.oceanFilter.connect(this.oceanGain);
     this.oceanGain.connect(this.ambientBus);
 
-    oceanSrc.start();
+    oceanSrc.start(0, 0);
     oceanLfo.start();
     this.loopingNodes.push(oceanSrc, oceanLfo);
 
@@ -1085,7 +1137,7 @@ export class SoundSystem {
     streamBandHigh.connect(this.streamGain);
     this.streamGain.connect(this.ambientBus);
 
-    streamSrc.start();
+    streamSrc.start(0, 1.1);
     streamLfo.start();
     this.loopingNodes.push(streamSrc, streamLfo);
 
@@ -1114,15 +1166,15 @@ export class SoundSystem {
     breezeFilter.connect(this.breezeGain);
     this.breezeGain.connect(this.ambientBus);
 
-    breezeSrc.start();
+    breezeSrc.start(0, 2.3);
     breezeLfo.start();
     this.loopingNodes.push(breezeSrc, breezeLfo);
 
     // 4. Tropical rain & storm sub-chain routed through crisp shelter lowpass filter
     this.rainShelterFilter = ctx.createBiquadFilter();
     this.rainShelterFilter.type = 'lowpass';
-    this.rainShelterFilter.frequency.value = 5500;
-    this.rainShelterFilter.Q.value = 0.7;
+    this.rainShelterFilter.frequency.value = 1900;
+    this.rainShelterFilter.Q.value = 0.5;
 
     this.rainMasterGain = ctx.createGain();
     this.rainMasterGain.gain.value = 0.0;
@@ -1145,7 +1197,7 @@ export class SoundSystem {
     rainBodySrc.connect(rainBodyHp);
     rainBodyHp.connect(this.rainBodyGain);
     this.rainBodyGain.connect(this.rainShelterFilter);
-    rainBodySrc.start();
+    rainBodySrc.start(0, 0.7);
     this.loopingNodes.push(rainBodySrc);
 
     // 4b. Rain sheet & storm wind wash (650 Hz high-passed modulated pink noise)
@@ -1178,7 +1230,7 @@ export class SoundSystem {
     rainSheetHp.connect(rainSheetBand);
     rainSheetBand.connect(this.rainSheetGain);
     this.rainSheetGain.connect(this.rainShelterFilter);
-    rainSheetSrc.start();
+    rainSheetSrc.start(0, 3.1);
     rainLfo.start();
     this.loopingNodes.push(rainSheetSrc, rainLfo);
 
@@ -1227,42 +1279,38 @@ export class SoundSystem {
     boatWakeSrc.connect(this.boatWakeFilter);
     this.boatWakeFilter.connect(this.boatWakeGain);
     this.boatWakeGain.connect(this.ambientBus);
-    boatWakeSrc.start();
+    boatWakeSrc.start(0, 1.8);
     this.loopingNodes.push(boatWakeSrc);
 
-    // 6. Airy high-passed (> 1100 Hz) whisper-quiet campfire warmth shimmer (zero low hum)
-    const fireWarmthSrc = ctx.createBufferSource();
-    fireWarmthSrc.buffer = this.pinkNoiseBuffer;
-    fireWarmthSrc.loop = true;
+    // 5b. Soft electric/utility Rover motor hum (ramped smoothly while driving)
+    this.roverOsc = ctx.createOscillator();
+    this.roverOsc.type = 'triangle';
+    this.roverOsc.frequency.value = 64;
 
-    const fireHpFilter = ctx.createBiquadFilter();
-    fireHpFilter.type = 'highpass';
-    fireHpFilter.frequency.value = 1400;
-    fireHpFilter.Q.value = 0.7;
+    this.roverWhineOsc = ctx.createOscillator();
+    this.roverWhineOsc.type = 'sine';
+    this.roverWhineOsc.frequency.value = 192;
 
-    const fireSmoothFilter = ctx.createBiquadFilter();
-    fireSmoothFilter.type = 'lowpass';
-    fireSmoothFilter.frequency.value = 3200;
-    fireSmoothFilter.Q.value = 0.6;
+    const roverWhineGain = ctx.createGain();
+    roverWhineGain.gain.value = 0.24;
 
-    const fireWarmthLfo = ctx.createOscillator();
-    fireWarmthLfo.type = 'sine';
-    fireWarmthLfo.frequency.value = 0.25;
-    const fireWarmthLfoGain = ctx.createGain();
-    fireWarmthLfoGain.gain.value = 260;
-    fireWarmthLfo.connect(fireWarmthLfoGain);
-    fireWarmthLfoGain.connect(fireSmoothFilter.frequency);
+    this.roverFilter = ctx.createBiquadFilter();
+    this.roverFilter.type = 'lowpass';
+    this.roverFilter.frequency.value = 220;
+    this.roverFilter.Q.value = 1.1;
 
-    this.fireRumbleGain = ctx.createGain();
-    this.fireRumbleGain.gain.value = 0.0;
+    this.roverMotorGain = ctx.createGain();
+    this.roverMotorGain.gain.value = 0.0;
 
-    fireWarmthSrc.connect(fireHpFilter);
-    fireHpFilter.connect(fireSmoothFilter);
-    fireSmoothFilter.connect(this.fireRumbleGain);
-    this.fireRumbleGain.connect(this.ambientBus);
-    fireWarmthSrc.start();
-    fireWarmthLfo.start();
-    this.loopingNodes.push(fireWarmthSrc, fireWarmthLfo);
+    this.roverOsc.connect(this.roverFilter);
+    this.roverWhineOsc.connect(roverWhineGain);
+    roverWhineGain.connect(this.roverFilter);
+    this.roverFilter.connect(this.roverMotorGain);
+    this.roverMotorGain.connect(this.sfxBus);
+
+    this.roverOsc.start();
+    this.roverWhineOsc.start();
+    this.loopingNodes.push(this.roverOsc, this.roverWhineOsc);
   }
 
   private createNoiseBuffer(ctx: AudioContext, pink: boolean): AudioBuffer {
@@ -1319,7 +1367,7 @@ export class SoundSystem {
     }
 
     const now = this.ctx.currentTime;
-    const indoors = weather ? weather.isSheltered : isInsideBuilding(px, pz);
+    const indoors = weather ? weather.isSheltered : isInsideBuilding(px, py, pz);
     const indoorDamp = indoors ? 0.42 : 1.0;
     const rain = weather ? Math.max(0, Math.min(1, weather.rainIntensity)) : 0;
     const storm = weather ? Math.max(0, Math.min(1, weather.stormIntensity)) : 0;
@@ -1372,28 +1420,23 @@ export class SoundSystem {
       0.014 * ridgeBoost * breezeSwell * weatherWindBoost * (indoors ? 0.35 : 1.0);
     this.breezeGain.gain.setTargetAtTime(targetBreeze, now, 0.25);
 
-    // 4. Rain & storm high-clarity shelter filtering (~2200 Hz sheltered <-> ~5500 Hz outdoor, ~65% softer indoors)
+    // 4. Warm low-pass rain filtering (~1150 Hz sheltered <-> ~1900 Hz outdoor, gentle gain <= 0.030)
     if (
       this.rainShelterFilter &&
       this.rainMasterGain &&
       this.rainBodyGain &&
       this.rainSheetGain
     ) {
-      const targetCutoff = indoors ? 2200 : 5500;
+      const targetCutoff = indoors ? 1150 : 1900;
       this.rainShelterFilter.frequency.setTargetAtTime(targetCutoff, now, 0.14);
 
-      const rainBodyTarget = rain * (0.042 + 0.032 * storm);
-      const rainSheetTarget = rain * (0.045 + 0.035 * storm);
-      const rainMasterTarget = rain > 0.01 ? (indoors ? 0.35 : 1.0) : 0.0;
+      const rainBodyTarget = rain * (0.014 + 0.008 * storm);
+      const rainSheetTarget = rain * (0.018 + 0.012 * storm);
+      const rainMasterTarget = rain > 0.01 ? (indoors ? 0.42 : 1.0) : 0.0;
 
       this.rainBodyGain.gain.setTargetAtTime(rainBodyTarget, now, 0.22);
       this.rainSheetGain.gain.setTargetAtTime(rainSheetTarget, now, 0.22);
       this.rainMasterGain.gain.setTargetAtTime(rainMasterTarget, now, 0.18);
-    }
-
-    // 5. Proximity-modulated whisper-quiet airy campfire warmth (> 1100 Hz, gain <= 0.018)
-    if (this.fireRumbleGain) {
-      this.fireRumbleGain.gain.setTargetAtTime(this.campfireProximity * 0.016, now, 0.22);
     }
   }
 
@@ -1554,36 +1597,6 @@ export class SoundSystem {
       gain.disconnect();
     };
     src.start(now, offset, durationSec + 0.01);
-  }
-
-  private playRainDrip(rainIntensity: number, isSheltered: boolean): void {
-    if (!this.ctx || !this.ambientBus) {
-      return;
-    }
-    const targetNode: AudioNode = this.rainShelterFilter ?? this.ambientBus;
-    const now = this.ctx.currentTime;
-    const baseFreq = (isSheltered ? 820 : 1080) + Math.random() * 1050;
-    const dur = 0.025 + Math.random() * 0.02;
-    const peak = (isSheltered ? 0.022 : 0.012) * Math.min(1, 0.4 + rainIntensity * 0.6);
-
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.38, now + dur);
-
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(peak, now + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-    osc.connect(gain);
-    gain.connect(targetNode);
-    osc.onended = () => {
-      osc.disconnect();
-      gain.disconnect();
-    };
-    osc.start(now);
-    osc.stop(now + dur + 0.006);
   }
 
   private playCricketChirp(intensity: number): void {

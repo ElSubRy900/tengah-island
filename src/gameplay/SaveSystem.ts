@@ -15,12 +15,14 @@ export interface WaypointCoords {
 
 export interface SavedCampfireCoords {
   x: number;
+  y?: number;
   z: number;
   yaw?: number;
 }
 
 export interface SavedTorchCoords {
   x: number;
+  y?: number;
   z: number;
 }
 
@@ -58,6 +60,9 @@ export interface SavedGameData {
   boatX?: number;
   boatZ?: number;
   boatYaw?: number;
+  roverX?: number;
+  roverZ?: number;
+  roverYaw?: number;
   torchOn?: boolean;
   timePreset?: TimePreset;
   timeOfDay?: number;
@@ -195,6 +200,21 @@ export function loadSavedGame(): SavedGameData | null {
       data.boatYaw = record.boatYaw;
     }
 
+    if (
+      typeof record.roverX === 'number' &&
+      Number.isFinite(record.roverX) &&
+      typeof record.roverZ === 'number' &&
+      Number.isFinite(record.roverZ) &&
+      Math.hypot(record.roverX, record.roverZ) <= 280
+    ) {
+      data.roverX = record.roverX;
+      data.roverZ = record.roverZ;
+    }
+
+    if (typeof record.roverYaw === 'number' && Number.isFinite(record.roverYaw)) {
+      data.roverYaw = record.roverYaw;
+    }
+
     if (typeof record.torchOn === 'boolean') {
       data.torchOn = record.torchOn;
     }
@@ -293,6 +313,14 @@ export function loadSavedGame(): SavedGameData | null {
           Math.abs(cf.z) <= 245
         ) {
           const item: SavedCampfireCoords = { x: cf.x, z: cf.z };
+          if (
+            typeof cf.y === 'number' &&
+            Number.isFinite(cf.y) &&
+            cf.y >= -5 &&
+            cf.y <= 120
+          ) {
+            item.y = cf.y;
+          }
           if (typeof cf.yaw === 'number' && Number.isFinite(cf.yaw)) {
             item.yaw = cf.yaw;
           }
@@ -323,7 +351,16 @@ export function loadSavedGame(): SavedGameData | null {
           Math.abs(tr.x) <= 245 &&
           Math.abs(tr.z) <= 245
         ) {
-          torches.push({ x: tr.x, z: tr.z });
+          const item: SavedTorchCoords = { x: tr.x, z: tr.z };
+          if (
+            typeof tr.y === 'number' &&
+            Number.isFinite(tr.y) &&
+            tr.y >= -5 &&
+            tr.y <= 120
+          ) {
+            item.y = tr.y;
+          }
+          torches.push(item);
         }
       }
       data.torches = torches;

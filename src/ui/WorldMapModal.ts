@@ -3,6 +3,7 @@ import type { QuestMarker } from '../gameplay/MissionSystem';
 import type { SavedCampfireCoords, WaypointCoords } from '../gameplay/SaveSystem';
 import { LORE_NOTES } from '../gameplay/SurvivalTypes';
 import type { BoatMapPose } from '../vehicles/CoastalBoat';
+import type { RoverMapPose } from '../vehicles/IslandRover';
 import type { FerryMapPose } from '../world/RescueFerry';
 import {
   BRIDGE_BOUNDS,
@@ -31,6 +32,7 @@ export interface WorldMapData {
   objectiveText: string;
   ferryPos: FerryMapPose | null;
   boatPos: BoatMapPose | null;
+  roverPos?: RoverMapPose | null;
   campfires: readonly SavedCampfireCoords[];
   materials?: readonly MapResourceDot[];
 }
@@ -180,6 +182,7 @@ export class WorldMapModal {
       objectiveText: data.objectiveText,
       ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
       boatPos: data.boatPos ? { ...data.boatPos } : null,
+      roverPos: data.roverPos ? { ...data.roverPos } : null,
       campfires: data.campfires.map((cf) => ({ x: cf.x, z: cf.z })),
       materials: data.materials
         ? data.materials.map((m) => ({ x: m.x, z: m.z, kind: m.kind }))
@@ -233,6 +236,7 @@ export class WorldMapModal {
       objectiveText: data.objectiveText,
       ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
       boatPos: data.boatPos ? { ...data.boatPos } : null,
+      roverPos: data.roverPos ? { ...data.roverPos } : null,
       campfires: data.campfires.map((cf) => ({ x: cf.x, z: cf.z })),
       materials: data.materials
         ? data.materials.map((m) => ({ x: m.x, z: m.z, kind: m.kind }))
@@ -900,6 +904,52 @@ export class WorldMapModal {
         ctx.stroke();
         ctx.fillStyle = '#d4fff9';
         ctx.fillText(boatTag, tagX, tagY + 0.5);
+      }
+      ctx.restore();
+    }
+
+    // 5.6 Island Utility Rover (🚙)
+    if (data.roverPos) {
+      const rx = clamp(toX(data.roverPos.x), 12, cssSize - 12);
+      const ry = clamp(toY(data.roverPos.z), 12, cssSize - 12);
+
+      ctx.save();
+      const rHalo = ctx.createRadialGradient(rx, ry, 2, rx, ry, 13);
+      rHalo.addColorStop(0, 'rgba(246, 208, 112, 0.75)');
+      rHalo.addColorStop(1, 'rgba(246, 208, 112, 0)');
+      ctx.fillStyle = rHalo;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 13, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(24, 28, 22, 0.92)';
+      ctx.strokeStyle = 'rgba(242, 207, 120, 0.92)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🚙', rx, ry + 0.5);
+
+      if (!data.roverPos.driven) {
+        const roverTag = '🚙 Rover';
+        ctx.font = '700 8.5px Inter, system-ui, sans-serif';
+        const rtw = ctx.measureText(roverTag).width + 8;
+        const tagX = clamp(rx + 18, rtw * 0.5 + 6, cssSize - rtw * 0.5 - 6);
+        const tagY = clamp(ry + 12, 14, cssSize - 14);
+        ctx.fillStyle = 'rgba(24, 28, 22, 0.9)';
+        ctx.strokeStyle = 'rgba(242, 207, 120, 0.75)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(tagX - rtw * 0.5, tagY - 6.5, rtw, 13, 4.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff2cf';
+        ctx.fillText(roverTag, tagX, tagY + 0.5);
       }
       ctx.restore();
     }

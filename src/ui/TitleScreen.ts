@@ -15,6 +15,7 @@ export interface SettingsSnapshot {
   audioMuted: boolean;
   musicVolume: number;
   sfxVolume: number;
+  customMusicName: string | null;
   fxMode: FxMode;
   timePreset: TimePreset;
   weatherMode: WeatherMode;
@@ -29,6 +30,8 @@ export interface TitleScreenCallbacks {
   onToggleMute: () => void;
   onMusicVolumeChange: (value: number) => void;
   onSfxVolumeChange: (value: number) => void;
+  onImportCustomMusic: (file: File) => void;
+  onResetCustomMusic: () => void;
   onSelectFxMode: (mode: FxMode) => void;
   onSelectTimePreset: (preset: TimePreset) => void;
   onSelectWeatherMode: (mode: WeatherMode) => void;
@@ -96,6 +99,10 @@ export class TitleScreen {
   private readonly settingsMuteBtn: HTMLButtonElement;
   private readonly musicSlider: HTMLInputElement;
   private readonly musicValueEl: HTMLSpanElement;
+  private readonly customMusicStatusEl: HTMLSpanElement;
+  private readonly customMusicInput: HTMLInputElement;
+  private readonly importCustomMusicBtn: HTMLButtonElement;
+  private readonly resetCustomMusicBtn: HTMLButtonElement;
   private readonly sfxSlider: HTMLInputElement;
   private readonly sfxValueEl: HTMLSpanElement;
   private readonly returnToTitleBtn: HTMLButtonElement;
@@ -130,7 +137,7 @@ export class TitleScreen {
 
     const versionPill = document.createElement('span');
     versionPill.className = 'title-version-pill';
-    versionPill.textContent = 'TENGAH ISLAND • v1.2.0';
+    versionPill.textContent = 'TENGAH ISLAND • v1.3.0';
 
     const actions = document.createElement('div');
     actions.className = 'title-actions';
@@ -193,7 +200,7 @@ export class TitleScreen {
 
     const versionTag = document.createElement('span');
     versionTag.className = 'settings-version-tag';
-    versionTag.textContent = 'TENGAH ISLAND • v1.2.0';
+    versionTag.textContent = 'TENGAH ISLAND • v1.3.0';
 
     headerTitleWrap.append(headerTitle, versionTag);
 
@@ -395,6 +402,40 @@ export class TitleScreen {
 
     musicGroup.append(musicLabelRow, this.musicSlider);
 
+    // Custom MP3 / Audio File Soundtrack Loader (stored in IndexedDB)
+    const customMusicGroup = document.createElement('div');
+    customMusicGroup.className = 'settings-group settings-custom-music';
+
+    this.customMusicStatusEl = document.createElement('span');
+    this.customMusicStatusEl.id = 'settings-custom-music-status';
+    this.customMusicStatusEl.className = 'settings-custom-music-status';
+    this.customMusicStatusEl.textContent = 'Soundtrack: 🎹 Island Piano';
+
+    this.customMusicInput = document.createElement('input');
+    this.customMusicInput.id = 'settings-custom-music-input';
+    this.customMusicInput.type = 'file';
+    this.customMusicInput.accept = 'audio/*';
+    this.customMusicInput.hidden = true;
+
+    const customMusicActions = document.createElement('div');
+    customMusicActions.className = 'settings-custom-music-actions';
+
+    this.importCustomMusicBtn = document.createElement('button');
+    this.importCustomMusicBtn.id = 'settings-import-music-btn';
+    this.importCustomMusicBtn.type = 'button';
+    this.importCustomMusicBtn.className = 'settings-action-btn touch-control-interactive';
+    this.importCustomMusicBtn.textContent = '🎵 Import Custom Music (.MP3 / Audio)';
+
+    this.resetCustomMusicBtn = document.createElement('button');
+    this.resetCustomMusicBtn.id = 'settings-reset-music-btn';
+    this.resetCustomMusicBtn.type = 'button';
+    this.resetCustomMusicBtn.className = 'settings-action-btn touch-control-interactive';
+    this.resetCustomMusicBtn.textContent = '🎹 Reset to Island Piano';
+    this.resetCustomMusicBtn.disabled = true;
+
+    customMusicActions.append(this.importCustomMusicBtn, this.resetCustomMusicBtn);
+    customMusicGroup.append(this.customMusicStatusEl, this.customMusicInput, customMusicActions);
+
     // SFX Volume Slider (0–100%)
     const sfxGroup = document.createElement('div');
     sfxGroup.className = 'settings-group';
@@ -441,6 +482,7 @@ export class TitleScreen {
       sensGroup,
       audioGroup,
       musicGroup,
+      customMusicGroup,
       sfxGroup,
       this.returnToTitleBtn,
     );
@@ -467,6 +509,9 @@ export class TitleScreen {
     this.sensitivitySlider.addEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.addEventListener('click', this.onSettingsMuteClick);
     this.musicSlider.addEventListener('input', this.onMusicInput);
+    this.importCustomMusicBtn.addEventListener('click', this.onImportCustomMusicClick);
+    this.customMusicInput.addEventListener('change', this.onCustomMusicInputChange);
+    this.resetCustomMusicBtn.addEventListener('click', this.onResetCustomMusicClick);
     this.sfxSlider.addEventListener('input', this.onSfxInput);
     this.returnToTitleBtn.addEventListener('click', this.onReturnToTitleClick);
 
@@ -564,6 +609,15 @@ export class TitleScreen {
     this.musicSlider.value = String(musicPct);
     this.musicValueEl.textContent = `${musicPct}%`;
 
+    const hasCustomMusic = Boolean(
+      snapshot.customMusicName && snapshot.customMusicName.length > 0,
+    );
+    this.customMusicStatusEl.textContent = hasCustomMusic
+      ? `🎵 Custom: ${snapshot.customMusicName}`
+      : 'Soundtrack: 🎹 Island Piano';
+    this.customMusicStatusEl.classList.toggle('is-custom', hasCustomMusic);
+    this.resetCustomMusicBtn.disabled = !hasCustomMusic;
+
     const sfxPct = Math.round(Math.max(0, Math.min(1, snapshot.sfxVolume)) * 100);
     this.sfxSlider.value = String(sfxPct);
     this.sfxValueEl.textContent = `${sfxPct}%`;
@@ -618,6 +672,9 @@ export class TitleScreen {
     this.sensitivitySlider.removeEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.removeEventListener('click', this.onSettingsMuteClick);
     this.musicSlider.removeEventListener('input', this.onMusicInput);
+    this.importCustomMusicBtn.removeEventListener('click', this.onImportCustomMusicClick);
+    this.customMusicInput.removeEventListener('change', this.onCustomMusicInputChange);
+    this.resetCustomMusicBtn.removeEventListener('click', this.onResetCustomMusicClick);
     this.sfxSlider.removeEventListener('input', this.onSfxInput);
     this.returnToTitleBtn.removeEventListener('click', this.onReturnToTitleClick);
 
@@ -784,6 +841,24 @@ export class TitleScreen {
       this.musicValueEl.textContent = `${pct}%`;
       this.callbacks.onMusicVolumeChange(pct / 100);
     }
+  };
+
+  private readonly onImportCustomMusicClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.customMusicInput.click();
+  };
+
+  private readonly onCustomMusicInputChange = (): void => {
+    const file = this.customMusicInput.files?.[0];
+    this.customMusicInput.value = '';
+    if (file) {
+      this.callbacks.onImportCustomMusic(file);
+    }
+  };
+
+  private readonly onResetCustomMusicClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.callbacks.onResetCustomMusic();
   };
 
   private readonly onSfxInput = (): void => {

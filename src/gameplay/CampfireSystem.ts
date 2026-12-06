@@ -61,6 +61,7 @@ export interface CampfirePlacementCheck {
   canPlace: boolean;
   reason: string;
   x: number;
+  y: number;
   z: number;
   yaw: number;
   placedCount: number;
@@ -185,8 +186,8 @@ const MATERIAL_PLACEMENTS: readonly MaterialPlacement[] = [
   { id: 'fl_town_ne1', kind: 'flint', x: 5.2, z: -38.0, yaw: 0.3 },
 
   // Void-Deck Park Edges (5 Driftwood, 4 Flint)
-  { id: 'dw_vd_w1', kind: 'driftwood', x: 10.5, z: 16.0, yaw: 0.25 },
-  { id: 'dw_vd_w2', kind: 'driftwood', x: 10.5, z: 26.0, yaw: 1.5 },
+  { id: 'dw_vd_w1', kind: 'driftwood', x: 7.4, z: 15.6, yaw: 0.25 },
+  { id: 'dw_vd_w2', kind: 'driftwood', x: 7.4, z: 26.5, yaw: 1.5 },
   { id: 'dw_vd_s1', kind: 'driftwood', x: 16.0, z: 32.5, yaw: -0.8 },
   { id: 'dw_vd_s2', kind: 'driftwood', x: 26.0, z: 32.5, yaw: 0.4 },
   { id: 'dw_vd_e1', kind: 'driftwood', x: 32.5, z: 21.0, yaw: 1.95 },
@@ -346,6 +347,7 @@ export class CampfireSystem {
     canPlace: false,
     reason: '',
     x: 0,
+    y: 0,
     z: 0,
     yaw: 0,
     placedCount: 0,
@@ -356,6 +358,7 @@ export class CampfireSystem {
     canPlace: false,
     reason: '',
     x: 0,
+    y: 0,
     z: 0,
     yaw: 0,
     placedCount: 0,
@@ -424,7 +427,10 @@ export class CampfireSystem {
       if (saved) {
         slot.x = saved.x;
         slot.z = saved.z;
-        slot.y = this.getSurfaceY(saved.x, saved.z);
+        slot.y =
+          typeof saved.y === 'number' && Number.isFinite(saved.y)
+            ? saved.y
+            : this.getSurfaceY(saved.x, saved.z);
         slot.yaw = typeof saved.yaw === 'number' ? saved.yaw : 0;
         slot.root.position.set(slot.x, slot.y, slot.z);
         slot.root.rotation.y = slot.yaw;
@@ -444,7 +450,10 @@ export class CampfireSystem {
       if (saved) {
         slot.x = saved.x;
         slot.z = saved.z;
-        slot.y = this.getSurfaceY(saved.x, saved.z);
+        slot.y =
+          typeof saved.y === 'number' && Number.isFinite(saved.y)
+            ? saved.y
+            : this.getSurfaceY(saved.x, saved.z);
         slot.root.position.set(slot.x, slot.y, slot.z);
         slot.visible = true;
         slot.root.visible = true;
@@ -486,12 +495,13 @@ export class CampfireSystem {
     const out = this.placementScratch;
     const tx = playerPos.x + Math.sin(aimYaw) * PLACEMENT_PREVIEW_DIST;
     const tz = playerPos.z + Math.cos(aimYaw) * PLACEMENT_PREVIEW_DIST;
-    const ty = this.getSurfaceY(tx, tz, playerPos.y + 1.0);
+    const ty = this.getSurfaceY(tx, tz, playerPos.y);
     const onBridgeOrPier =
       this.collisionWorldRef?.isOnWaterBridgeSurface(tx, tz, ty) ?? false;
     const logYaw = aimYaw + Math.PI;
 
     out.x = tx;
+    out.y = ty;
     out.z = tz;
     out.yaw = logYaw;
     out.placedCount = placedCount;
@@ -525,7 +535,7 @@ export class CampfireSystem {
 
     const logX = tx + Math.sin(logYaw) * CAMPFIRE_LOG_DISTANCE;
     const logZ = tz + Math.cos(logYaw) * CAMPFIRE_LOG_DISTANCE;
-    const logY = this.getSurfaceY(logX, logZ, ty + 0.8);
+    const logY = this.getSurfaceY(logX, logZ, ty);
     const logOnBridgeOrPier =
       this.collisionWorldRef?.isOnWaterBridgeSurface(logX, logZ, logY) ?? false;
     if (
@@ -565,13 +575,13 @@ export class CampfireSystem {
       if (!slot.visible) {
         continue;
       }
-      if (Math.hypot(tx - slot.x, tz - slot.z) < FIRE_MIN_SPACING) {
+      if (Math.abs(ty - slot.y) < 2.2 && Math.hypot(tx - slot.x, tz - slot.z) < FIRE_MIN_SPACING) {
         out.reason = 'Too close to another campfire.';
         return out;
       }
     }
 
-    if (this.collisionWorldRef?.hasHorizontalObstacle(tx, tz, 1.6)) {
+    if (this.collisionWorldRef?.hasHorizontalObstacle(tx, tz, 1.6, ty)) {
       out.reason = 'Too close to walls, furniture, or trees (< 1.6m).';
       return out;
     }
@@ -593,11 +603,12 @@ export class CampfireSystem {
     const out = this.torchPlacementScratch;
     const tx = playerPos.x + Math.sin(aimYaw) * PLACEMENT_PREVIEW_DIST;
     const tz = playerPos.z + Math.cos(aimYaw) * PLACEMENT_PREVIEW_DIST;
-    const ty = this.getSurfaceY(tx, tz, playerPos.y + 1.0);
+    const ty = this.getSurfaceY(tx, tz, playerPos.y);
     const onBridgeOrPier =
       this.collisionWorldRef?.isOnWaterBridgeSurface(tx, tz, ty) ?? false;
 
     out.x = tx;
+    out.y = ty;
     out.z = tz;
     out.yaw = 0;
     out.placedCount = placedCount;
@@ -644,7 +655,7 @@ export class CampfireSystem {
       if (!slot.visible) {
         continue;
       }
-      if (Math.hypot(tx - slot.x, tz - slot.z) < 1.6) {
+      if (Math.abs(ty - slot.y) < 2.2 && Math.hypot(tx - slot.x, tz - slot.z) < 1.6) {
         out.reason = 'Too close to a campfire ring.';
         return out;
       }
@@ -655,13 +666,13 @@ export class CampfireSystem {
       if (!slot.visible) {
         continue;
       }
-      if (Math.hypot(tx - slot.x, tz - slot.z) < TORCH_MIN_SPACING) {
+      if (Math.abs(ty - slot.y) < 2.2 && Math.hypot(tx - slot.x, tz - slot.z) < TORCH_MIN_SPACING) {
         out.reason = 'Too close to another trail torch.';
         return out;
       }
     }
 
-    if (this.collisionWorldRef?.hasHorizontalObstacle(tx, tz, 0.95)) {
+    if (this.collisionWorldRef?.hasHorizontalObstacle(tx, tz, 0.95, ty)) {
       out.reason = 'Too close to walls, furniture, or trees.';
       return out;
     }
@@ -726,7 +737,7 @@ export class CampfireSystem {
             flintCount,
           );
 
-    const surfaceY = this.getSurfaceY(check.x, check.z, playerPos.y + 1.0);
+    const surfaceY = check.y;
     const pulse = Math.sin(elapsedSeconds * 5.2);
 
     if (this.ghostSolidMat) {
@@ -924,7 +935,7 @@ export class CampfireSystem {
     }
     const logX = slot.x + Math.sin(slot.yaw) * CAMPFIRE_LOG_DISTANCE;
     const logZ = slot.z + Math.cos(slot.yaw) * CAMPFIRE_LOG_DISTANCE;
-    const logGroundY = this.getSurfaceY(logX, logZ, slot.y + 1.0);
+    const logGroundY = this.getSurfaceY(logX, logZ, slot.y);
     out.id = `campfire_log_${slotIndex}`;
     out.label = 'Campfire Log';
     out.x = logX;
@@ -963,9 +974,10 @@ export class CampfireSystem {
       }
       if (writeIdx < out.length) {
         out[writeIdx].x = slot.x;
+        out[writeIdx].y = slot.y;
         out[writeIdx].z = slot.z;
       } else {
-        out.push({ x: slot.x, z: slot.z });
+        out.push({ x: slot.x, y: slot.y, z: slot.z });
       }
       writeIdx += 1;
     }
@@ -1128,7 +1140,7 @@ export class CampfireSystem {
       const glowNightBoost = THREE.MathUtils.lerp(0.28, 0.76, nightFactor);
       slot.glowMat.opacity = glowNightBoost * (0.88 + 0.12 * flickerA);
       const glowScale = 0.96 + 0.08 * flickerB;
-      slot.glowDecal.scale.set(glowScale, glowScale, 1);
+      slot.glowDecal.scale.set(glowScale, 1, glowScale);
 
       const coalBright = 0.78 + 0.22 * flickerA;
       slot.coalMat.color.setRGB(1.0 * coalBright, 0.34 * coalBright, 0.08 * coalBright);
@@ -1223,7 +1235,7 @@ export class CampfireSystem {
       const glowBoost = THREE.MathUtils.lerp(0.24, 0.68, nightFactor);
       slot.glowMat.opacity = glowBoost * (0.88 + 0.12 * flickerA);
       const glowScale = 0.96 + 0.08 * flickerB;
-      slot.glowDecal.scale.set(glowScale, glowScale, 1);
+      slot.glowDecal.scale.set(glowScale, 1, glowScale);
     }
   }
 
@@ -1435,8 +1447,9 @@ export class CampfireSystem {
         transparent: true,
         opacity: 0.68,
         blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        depthTest: true,
         depthWrite: false,
-        side: THREE.DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -4,
@@ -1701,6 +1714,8 @@ export class CampfireSystem {
           transparent: true,
           opacity: 0.45,
           blending: THREE.AdditiveBlending,
+          side: THREE.FrontSide,
+          depthTest: true,
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -4,
@@ -1863,6 +1878,8 @@ export class CampfireSystem {
           transparent: true,
           opacity: 0.36,
           blending: THREE.AdditiveBlending,
+          side: THREE.FrontSide,
+          depthTest: true,
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -4,

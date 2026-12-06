@@ -24,6 +24,8 @@ export interface BoatFollowOptions {
   active: boolean;
   boatYaw: number;
   forwardSpeed: number;
+  distanceOffset?: number;
+  pivotYOffset?: number;
 }
 
 export class ThirdPersonCamera {
@@ -156,15 +158,17 @@ export class ThirdPersonCamera {
     this.timeSinceLookInput = Math.min(10, this.timeSinceLookInput + dt);
 
     const isBoating = boatFollow?.active === true;
+    const targetModeDist = isBoating ? (boatFollow.distanceOffset ?? 1.9) : 0;
+    const targetModePivotY = isBoating ? (boatFollow.pivotYOffset ?? 0.12) : 0;
     this.modeDistanceOffset = THREE.MathUtils.damp(
       this.modeDistanceOffset,
-      isBoating ? 1.9 : 0,
+      targetModeDist,
       6.0,
       dt,
     );
     this.modePivotYOffset = THREE.MathUtils.damp(
       this.modePivotYOffset,
-      isBoating ? 0.12 : 0,
+      targetModePivotY,
       6.0,
       dt,
     );

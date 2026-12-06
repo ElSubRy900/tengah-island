@@ -194,7 +194,7 @@ const LORE_BY_ID = new Map<string, LoreNoteDef>(
   LORE_NOTES.map((note) => [note.id, note]),
 );
 
-export const TOTAL_SUPPLY_PICKUPS = 18;
+export const TOTAL_SUPPLY_PICKUPS = 20;
 
 export function isLorePickupId(id: string): boolean {
   return LORE_BY_ID.has(id);
@@ -345,6 +345,26 @@ export function createWorldPickups(): readonly PickupPlacement[] {
       y: 2.74,
       z: 18.15,
       yaw: 0.2,
+    },
+
+    // Void-Deck 2nd-Floor Rooftop Garden Overlook (2 bonus supplies)
+    {
+      id: 'water_rooftop',
+      kind: 'water',
+      label: 'Mineral Water',
+      x: 24.8,
+      y: 6.44,
+      z: 16.4,
+      yaw: 0.35,
+    },
+    {
+      id: 'medkit_rooftop',
+      kind: 'medkit',
+      label: 'First-Aid Kit',
+      x: 24.8,
+      y: 6.44,
+      z: 25.2,
+      yaw: -0.45,
     },
 
     // 15–17. Rainforest Valley & Bridge

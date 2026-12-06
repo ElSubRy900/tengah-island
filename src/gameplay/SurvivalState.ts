@@ -2,6 +2,7 @@ import type { TimePreset } from '../world/AtmosphereSystem';
 import {
   BOAT_HOME_POSE,
   PLAYER_SPAWN,
+  ROVER_HOME_POSE,
   type ZoneName,
   getZoneName,
 } from '../world/Terrain';
@@ -60,6 +61,9 @@ export interface SurvivalUpdateOptions {
   boatX?: number;
   boatZ?: number;
   boatYaw?: number;
+  roverX?: number;
+  roverZ?: number;
+  roverYaw?: number;
   timePreset: TimePreset;
   timeOfDay: number;
 }
@@ -92,6 +96,10 @@ export class SurvivalState {
   public boatZ: number = BOAT_HOME_POSE.z;
   public boatYaw: number = BOAT_HOME_POSE.yaw;
   public hasSavedBoatPose = false;
+  public roverX: number = ROVER_HOME_POSE.x;
+  public roverZ: number = ROVER_HOME_POSE.z;
+  public roverYaw: number = ROVER_HOME_POSE.yaw;
+  public hasSavedRoverPose = false;
   public torchOn = false;
   public timePreset: TimePreset = 'sunset';
   public timeOfDay = 0.5;
@@ -135,6 +143,10 @@ export class SurvivalState {
       this.boatX = BOAT_HOME_POSE.x;
       this.boatZ = BOAT_HOME_POSE.z;
       this.boatYaw = BOAT_HOME_POSE.yaw;
+      this.hasSavedRoverPose = false;
+      this.roverX = ROVER_HOME_POSE.x;
+      this.roverZ = ROVER_HOME_POSE.z;
+      this.roverYaw = ROVER_HOME_POSE.yaw;
       this.waypoint = null;
       this.missionStage = 1;
       this.collectedFuseIds.clear();
@@ -182,6 +194,18 @@ export class SurvivalState {
       this.boatZ = BOAT_HOME_POSE.z;
       this.boatYaw = BOAT_HOME_POSE.yaw;
       this.hasSavedBoatPose = false;
+    }
+
+    if (saved.roverX !== undefined && saved.roverZ !== undefined) {
+      this.roverX = saved.roverX;
+      this.roverZ = saved.roverZ;
+      this.roverYaw = saved.roverYaw ?? ROVER_HOME_POSE.yaw;
+      this.hasSavedRoverPose = true;
+    } else {
+      this.roverX = ROVER_HOME_POSE.x;
+      this.roverZ = ROVER_HOME_POSE.z;
+      this.roverYaw = ROVER_HOME_POSE.yaw;
+      this.hasSavedRoverPose = false;
     }
 
     this.torchOn = saved.torchOn ?? false;
@@ -238,16 +262,25 @@ export class SurvivalState {
     if (saved.campfires) {
       for (let i = 0; i < saved.campfires.length && i < MAX_PLACED_CAMPFIRES; i += 1) {
         const cf = saved.campfires[i];
-        this.placedCampfires.push(
-          typeof cf.yaw === 'number' ? { x: cf.x, z: cf.z, yaw: cf.yaw } : { x: cf.x, z: cf.z },
-        );
+        const entry: SavedCampfireCoords = { x: cf.x, z: cf.z };
+        if (typeof cf.y === 'number' && Number.isFinite(cf.y)) {
+          entry.y = cf.y;
+        }
+        if (typeof cf.yaw === 'number' && Number.isFinite(cf.yaw)) {
+          entry.yaw = cf.yaw;
+        }
+        this.placedCampfires.push(entry);
       }
     }
     this.placedTorches.length = 0;
     if (saved.torches) {
       for (let i = 0; i < saved.torches.length && i < MAX_PLACED_TORCHES; i += 1) {
         const tr = saved.torches[i];
-        this.placedTorches.push({ x: tr.x, z: tr.z });
+        const entry: SavedTorchCoords = { x: tr.x, z: tr.z };
+        if (typeof tr.y === 'number' && Number.isFinite(tr.y)) {
+          entry.y = tr.y;
+        }
+        this.placedTorches.push(entry);
       }
     }
     this.shipwreckPitLit = saved.shipwreckPitLit === true;
@@ -280,6 +313,9 @@ export class SurvivalState {
       boatX: Math.round(this.boatX * 100) / 100,
       boatZ: Math.round(this.boatZ * 100) / 100,
       boatYaw: Math.round(this.boatYaw * 1000) / 1000,
+      roverX: Math.round(this.roverX * 100) / 100,
+      roverZ: Math.round(this.roverZ * 100) / 100,
+      roverYaw: Math.round(this.roverYaw * 1000) / 1000,
       torchOn: this.torchOn,
       timePreset: this.timePreset,
       timeOfDay: Math.round(this.timeOfDay * 10000) / 10000,
@@ -300,23 +336,30 @@ export class SurvivalState {
         flint: this.materials.flint,
       },
       gatheredMaterialIds: Array.from(this.gatheredMaterialIds),
-      campfires: this.placedCampfires.map((cf) =>
-        typeof cf.yaw === 'number'
-          ? {
-              x: Math.round(cf.x * 100) / 100,
-              z: Math.round(cf.z * 100) / 100,
-              yaw: Math.round(cf.yaw * 1000) / 1000,
-            }
-          : {
-              x: Math.round(cf.x * 100) / 100,
-              z: Math.round(cf.z * 100) / 100,
-            },
-      ),
+      campfires: this.placedCampfires.map((cf) => {
+        const out: SavedCampfireCoords = {
+          x: Math.round(cf.x * 100) / 100,
+          z: Math.round(cf.z * 100) / 100,
+        };
+        if (typeof cf.y === 'number' && Number.isFinite(cf.y)) {
+          out.y = Math.round(cf.y * 100) / 100;
+        }
+        if (typeof cf.yaw === 'number' && Number.isFinite(cf.yaw)) {
+          out.yaw = Math.round(cf.yaw * 1000) / 1000;
+        }
+        return out;
+      }),
       shipwreckPitLit: this.shipwreckPitLit,
-      torches: this.placedTorches.map((tr) => ({
-        x: Math.round(tr.x * 100) / 100,
-        z: Math.round(tr.z * 100) / 100,
-      })),
+      torches: this.placedTorches.map((tr) => {
+        const out: SavedTorchCoords = {
+          x: Math.round(tr.x * 100) / 100,
+          z: Math.round(tr.z * 100) / 100,
+        };
+        if (typeof tr.y === 'number' && Number.isFinite(tr.y)) {
+          out.y = Math.round(tr.y * 100) / 100;
+        }
+        return out;
+      }),
     };
 
     writeSavedGame(payload);
@@ -347,6 +390,13 @@ export class SurvivalState {
     }
     if (opts.boatYaw !== undefined) {
       this.boatYaw = opts.boatYaw;
+    }
+    if (opts.roverX !== undefined && opts.roverZ !== undefined) {
+      this.roverX = opts.roverX;
+      this.roverZ = opts.roverZ;
+    }
+    if (opts.roverYaw !== undefined) {
+      this.roverYaw = opts.roverYaw;
     }
     this.torchOn = opts.torchOn;
     this.timePreset = opts.timePreset;
@@ -515,13 +565,18 @@ export class SurvivalState {
     );
   }
 
-  public placeCampfire(x: number, z: number, yaw = 0): boolean {
-    if (!this.canCraftCampfire() || !Number.isFinite(x) || !Number.isFinite(z)) {
+  public placeCampfire(x: number, y: number, z: number, yaw = 0): boolean {
+    if (
+      !this.canCraftCampfire() ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(z)
+    ) {
       return false;
     }
     this.materials.driftwood -= 1;
     this.materials.flint -= 1;
-    this.placedCampfires.push({ x, z, yaw: Number.isFinite(yaw) ? yaw : 0 });
+    this.placedCampfires.push({ x, y, z, yaw: Number.isFinite(yaw) ? yaw : 0 });
     this.saveNow();
     return true;
   }
@@ -543,12 +598,17 @@ export class SurvivalState {
     );
   }
 
-  public placeTrailTorch(x: number, z: number): boolean {
-    if (!this.canCraftTrailTorch() || !Number.isFinite(x) || !Number.isFinite(z)) {
+  public placeTrailTorch(x: number, y: number, z: number): boolean {
+    if (
+      !this.canCraftTrailTorch() ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(z)
+    ) {
       return false;
     }
     this.materials.driftwood -= 1;
-    this.placedTorches.push({ x, z });
+    this.placedTorches.push({ x, y, z });
     this.saveNow();
     return true;
   }
@@ -795,6 +855,10 @@ export class SurvivalState {
     this.boatZ = BOAT_HOME_POSE.z;
     this.boatYaw = BOAT_HOME_POSE.yaw;
     this.hasSavedBoatPose = false;
+    this.roverX = ROVER_HOME_POSE.x;
+    this.roverZ = ROVER_HOME_POSE.z;
+    this.roverYaw = ROVER_HOME_POSE.yaw;
+    this.hasSavedRoverPose = false;
     this.torchOn = false;
     this.timePreset = 'sunset';
     this.timeOfDay = 0.5;
