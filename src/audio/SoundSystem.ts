@@ -143,7 +143,6 @@ export class SoundSystem {
   private isDisposed = false;
   private ambientTimer = 0;
   private cricketCooldown = 2.0;
-  private dripCooldown = 0.25;
 
   private readonly boundUnlock = (): void => {
     this.unlock();
@@ -255,16 +254,6 @@ export class SoundSystem {
     if (this.ambientTimer >= AMBIENT_UPDATE_INTERVAL) {
       this.ambientTimer = 0;
       this.updateAmbientBeds(playerPos.x, playerPos.y, playerPos.z, elapsedSeconds, weather);
-    }
-
-    // Subtle rooftop/eave water droplet texture during active rain
-    if (rainIntensity > 0.12 && !this.mutedValue && this.sfxVolumeValue > 0.001) {
-      this.dripCooldown -= dt;
-      if (this.dripCooldown <= 0) {
-        this.playRainDrip(rainIntensity, isSheltered);
-        const densityScale = 1 + rainIntensity * 0.6 + (isSheltered ? 0.55 : 0);
-        this.dripCooldown = (0.35 + Math.random() * 0.5) / densityScale;
-      }
     }
 
     // Occasional soft tropical night crickets when Dusk/Night approaches (quieted by rain)
@@ -522,24 +511,24 @@ export class SoundSystem {
     const now = this.ctx.currentTime;
     const shelterGain = isSheltered ? 0.72 : 1.0;
 
-    // 1. Deep rolling sub-bass thunder wave
+    // Deep low-passed (< 160 Hz) rolling sub-bass thunder wave (zero crack/click transients)
     const subSrc = this.ctx.createBufferSource();
     subSrc.buffer = this.pinkNoiseBuffer;
     subSrc.loop = true;
 
     const subFilter = this.ctx.createBiquadFilter();
     subFilter.type = 'lowpass';
-    subFilter.Q.value = 0.9;
-    subFilter.frequency.setValueAtTime(isSheltered ? 155 : 210, now);
-    subFilter.frequency.exponentialRampToValueAtTime(58, now + 3.5);
+    subFilter.Q.value = 0.55;
+    subFilter.frequency.setValueAtTime(isSheltered ? 115 : 145, now);
+    subFilter.frequency.exponentialRampToValueAtTime(52, now + 3.8);
 
     const subGain = this.ctx.createGain();
-    const peak = 0.32 * clamped * shelterGain;
+    const peak = 0.26 * clamped * shelterGain;
     subGain.gain.setValueAtTime(0.0001, now);
-    subGain.gain.linearRampToValueAtTime(peak, now + 0.16);
-    subGain.gain.linearRampToValueAtTime(peak * 0.52, now + 0.85);
-    subGain.gain.linearRampToValueAtTime(peak * 0.82, now + 1.45);
-    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.15);
+    subGain.gain.linearRampToValueAtTime(peak, now + 0.42);
+    subGain.gain.linearRampToValueAtTime(peak * 0.62, now + 1.25);
+    subGain.gain.linearRampToValueAtTime(peak * 0.78, now + 1.85);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.35);
 
     subSrc.connect(subFilter);
     subFilter.connect(subGain);
@@ -550,34 +539,7 @@ export class SoundSystem {
       subGain.disconnect();
     };
     subSrc.start(now, Math.random() * 1.2);
-    subSrc.stop(now + 4.25);
-
-    // 2. Distant mid-frequency thunder roll crackle
-    const midSrc = this.ctx.createBufferSource();
-    midSrc.buffer = this.pinkNoiseBuffer;
-    midSrc.loop = true;
-
-    const midFilter = this.ctx.createBiquadFilter();
-    midFilter.type = 'bandpass';
-    midFilter.frequency.value = isSheltered ? 180 : 340;
-    midFilter.Q.value = 0.75;
-
-    const midGain = this.ctx.createGain();
-    const midPeak = 0.14 * clamped * (isSheltered ? 0.38 : 1.0);
-    midGain.gain.setValueAtTime(0.0001, now);
-    midGain.gain.linearRampToValueAtTime(midPeak, now + 0.08);
-    midGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.55);
-
-    midSrc.connect(midFilter);
-    midFilter.connect(midGain);
-    midGain.connect(this.ambientBus);
-    midSrc.onended = () => {
-      midSrc.disconnect();
-      midFilter.disconnect();
-      midGain.disconnect();
-    };
-    midSrc.start(now, Math.random() * 1.2);
-    midSrc.stop(now + 1.65);
+    subSrc.stop(now + 4.45);
   }
 
   public playTorchClick(enabled: boolean): void {
@@ -1635,36 +1597,6 @@ export class SoundSystem {
       gain.disconnect();
     };
     src.start(now, offset, durationSec + 0.01);
-  }
-
-  private playRainDrip(rainIntensity: number, isSheltered: boolean): void {
-    if (!this.ctx || !this.ambientBus) {
-      return;
-    }
-    const targetNode: AudioNode = this.rainShelterFilter ?? this.ambientBus;
-    const now = this.ctx.currentTime;
-    const baseFreq = (isSheltered ? 820 : 1080) + Math.random() * 1050;
-    const dur = 0.025 + Math.random() * 0.02;
-    const peak = (isSheltered ? 0.022 : 0.012) * Math.min(1, 0.4 + rainIntensity * 0.6);
-
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.38, now + dur);
-
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(peak, now + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-    osc.connect(gain);
-    gain.connect(targetNode);
-    osc.onended = () => {
-      osc.disconnect();
-      gain.disconnect();
-    };
-    osc.start(now);
-    osc.stop(now + dur + 0.006);
   }
 
   private playCricketChirp(intensity: number): void {
