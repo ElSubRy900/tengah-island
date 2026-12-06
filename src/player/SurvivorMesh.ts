@@ -10,8 +10,7 @@ export type SurvivorAnimState =
   | 'swim'
   | 'swim_sprint'
   | 'boat_seated'
-  | 'seated'
-  | 'seated_fire';
+  | 'seated';
 
 export interface GlbAttachOptions {
   scale?: number;
@@ -432,6 +431,7 @@ export class SurvivorMesh {
     this.headPivot.add(capButton);
 
     // 5. True 2-Bone Arms: Upper Arm -> Elbow Pivot -> Forearm + Hand
+    this.leftShoulderPivot.rotation.order = 'YXZ';
     this.buildArm(
       this.leftShoulderPivot,
       this.leftElbowPivot,
@@ -499,7 +499,6 @@ export class SurvivorMesh {
       swim_sprint: findGlbAction(asset.actions, ['swim', 'sprint', 'run']),
       boat_seated: findGlbAction(asset.actions, ['sit', 'idle']),
       seated: findGlbAction(asset.actions, ['sit', 'idle']),
-      seated_fire: findGlbAction(asset.actions, ['sit', 'idle']),
     };
 
     const scale = options.scale ?? 1.0;
@@ -551,7 +550,9 @@ export class SurvivorMesh {
       this.landSquashTimer = Math.max(0, this.landSquashTimer - deltaSeconds);
     }
 
-    if (this.interactReachTimer > 0) {
+    if (state === 'seated') {
+      this.interactReachTimer = 0;
+    } else if (this.interactReachTimer > 0) {
       this.interactReachTimer = Math.max(0, this.interactReachTimer - deltaSeconds);
     }
 
@@ -559,13 +560,12 @@ export class SurvivorMesh {
       state === 'swim' ||
       state === 'swim_sprint' ||
       state === 'boat_seated' ||
-      state === 'seated' ||
-      state === 'seated_fire';
+      state === 'seated';
     const targetTorchRaise = torchEnabled && !suppressTorchPose ? 1 : 0;
     this.torchRaiseBlend = THREE.MathUtils.damp(
       this.torchRaiseBlend,
       targetTorchRaise,
-      10,
+      state === 'seated' ? 24 : 10,
       deltaSeconds,
     );
 
@@ -740,13 +740,12 @@ export class SurvivorMesh {
       rightShoulderZ = 0.12;
       leftElbowX = -0.58;
       rightElbowX = -0.58;
-    } else if (state === 'seated' || state === 'seated_fire') {
-      const warming = state === 'seated_fire';
+    } else if (state === 'seated') {
       const breath = Math.sin(elapsedSeconds * 1.45);
       pelvisY = PELVIS_BASE_Y - 0.315;
       pelvisPitch = -0.02;
-      torsoPitch = (warming ? 0.08 : 0.04) + breath * 0.014;
-      torsoYaw = Math.sin(elapsedSeconds * 0.65) * 0.02;
+      torsoPitch = 0.05 + breath * 0.012;
+      torsoYaw = Math.sin(elapsedSeconds * 0.65) * 0.018;
       headPitch = -0.02 + Math.sin(elapsedSeconds * 1.1) * 0.02;
       headYaw = Math.sin(elapsedSeconds * 0.48) * 0.08;
 
@@ -756,27 +755,16 @@ export class SurvivorMesh {
       leftKneeX = 1.48;
       rightKneeX = 1.48;
 
-      if (warming) {
-        // Both palms held gently forward to warm by the campfire flames
-        leftShoulderX = -0.56 + breath * 0.022;
-        rightShoulderX = -0.56 + breath * 0.022;
-        leftShoulderY = -0.22;
-        rightShoulderY = 0.22;
-        leftShoulderZ = 0.04;
-        rightShoulderZ = -0.04;
-        leftElbowX = -0.94 + breath * 0.025;
-        rightElbowX = -0.94 + breath * 0.025;
-      } else {
-        // Symmetric relaxed arms resting naturally with hands on thighs/knees
-        leftShoulderX = -0.36 + breath * 0.012;
-        rightShoulderX = -0.36 + breath * 0.012;
-        leftShoulderY = -0.14;
-        rightShoulderY = 0.14;
-        leftShoulderZ = 0.05;
-        rightShoulderZ = -0.05;
-        leftElbowX = -0.80;
-        rightElbowX = -0.80;
-      }
+      // Upper arms hang nearly vertically beside ribs; forearms angle gently inward/downward
+      // so both hands physically touch and rest directly on top of the thighs/lap
+      leftShoulderX = -0.06 + breath * 0.008;
+      rightShoulderX = -0.06 + breath * 0.008;
+      leftShoulderY = -0.64;
+      rightShoulderY = 0.64;
+      leftShoulderZ = 0.05;
+      rightShoulderZ = -0.05;
+      leftElbowX = -0.78;
+      rightElbowX = -0.78;
     } else {
       // Airborne / Jump pose
       const rising = verticalVelocity > 0.8;
@@ -834,8 +822,7 @@ export class SurvivorMesh {
     if (
       this.interactReachTimer > 0 &&
       state !== 'boat_seated' &&
-      state !== 'seated' &&
-      state !== 'seated_fire'
+      state !== 'seated'
     ) {
       const reach = Math.sin((1 - this.interactReachTimer / 0.34) * Math.PI);
       rightShoulderX = THREE.MathUtils.lerp(rightShoulderX, -1.18, reach);

@@ -102,6 +102,12 @@ export class SurvivorTorch {
     this.mountGroup.visible = visible;
   }
 
+  public forceZeroBeam(): void {
+    this.powerLevel = 0;
+    this.spotLight.intensity = 0;
+    this.lensMat.emissiveIntensity = 0.05;
+  }
+
   public toggle(): boolean {
     this.enabledValue = !this.enabledValue;
     return this.enabledValue;

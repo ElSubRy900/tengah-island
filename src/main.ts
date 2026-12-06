@@ -357,7 +357,7 @@ const flushSaveNow = (): void => {
     survivalState.boatZ = coastalBoat.position.z;
     survivalState.boatYaw = coastalBoat.yaw;
   }
-  survivalState.torchOn = player.isTorchEnabled();
+  survivalState.torchOn = player.getPreferredTorchEnabled();
   survivalState.timePreset = islandWorld.getTimePreset();
   survivalState.weatherMode = islandWorld.getWeatherMode();
   const atm = islandWorld.getAtmosphereState();
@@ -1851,7 +1851,7 @@ const gameWorld: WorldScene = {
       islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
     }
 
-    if (frameInput.torchToggleQueued) {
+    if (frameInput.torchToggleQueued && !player.isSeated) {
       const torchEnabled = player.isTorchEnabled();
       soundSystem.playTorchClick(torchEnabled);
       survivalState.setTorchOn(torchEnabled);
@@ -2116,7 +2116,7 @@ const gameWorld: WorldScene = {
 
     const atmAfter = islandWorld.getAtmosphereState();
     const isStarryNight = atmAfter ? atmAfter.isStarryNight : false;
-    if (isStarryNight && !wasStarryNight && !player.isTorchEnabled()) {
+    if (isStarryNight && !wasStarryNight && !player.getPreferredTorchEnabled()) {
       player.setTorchEnabled(true);
     }
     wasStarryNight = isStarryNight;

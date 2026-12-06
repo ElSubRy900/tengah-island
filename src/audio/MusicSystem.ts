@@ -106,9 +106,13 @@ function resolvePublicPath(pathOrUrl: string): string {
   return `${normalizedBase}${trimmedPath}`;
 }
 
+const AUDIO_LOOKAHEAD_SEC = 0.065;
+const MAX_ACTIVE_VOICES = 8;
+
 export class MusicSystem {
   private ctx: AudioContext | null = null;
   private musicMasterGain: GainNode | null = null;
+  private musicCompressor: DynamicsCompressorNode | null = null;
   private synthBusGain: GainNode | null = null;
   private fileBusGain: GainNode | null = null;
   private dryGain: GainNode | null = null;
@@ -118,6 +122,7 @@ export class MusicSystem {
 
   // Continuous ambient pad/drone foundation (zero silence between phrases)
   private padFilter: BiquadFilterNode | null = null;
+  private padBreathGain: GainNode | null = null;
   private padGain: GainNode | null = null;
   private padVoiceGains: GainNode[] = [];
   private padOscs: OscillatorNode[] = [];
@@ -140,16 +145,18 @@ export class MusicSystem {
   private lastCustomTrackIndex = -1;
   private failedTrackCount = 0;
 
-  // Continuous felt-piano & ambient harmonic progression state machine
+  // Continuous felt-piano & ambient harmonic progression state machine (Web Audio clock scheduled)
   private synthStarted = false;
+  private schedulerRunning = false;
   private lastWantsNightMood = false;
   private lastDayProgIndex = -1;
   private lastNightProgIndex = -1;
   private activeProgression: ChordProgression = DAY_PROGRESSIONS[0];
   private chordIndex = 0;
-  private chordRemainingSec = 0;
-  private noteCooldownSec = 0;
+  private nextChordAudioTime = 0;
+  private nextNoteAudioTime = 0;
   private lastMelodyFreq = 0;
+  private activeVoices = 0;
 
   public setVolume(volume: number): void {
     if (!Number.isFinite(volume)) {
@@ -168,34 +175,83 @@ export class MusicSystem {
     this.syncMasterGain();
   }
 
+  public start(): void {
+    if (this.isDisposed || !this.ctx) {
+      return;
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    if (this.customModeActive || this.schedulerRunning) {
+      return;
+    }
+    this.schedulerRunning = true;
+    if (!this.synthStarted) {
+      this.synthStarted = true;
+      this.beginNextProgression(
+        this.lastWantsNightMood,
+        this.ctx.currentTime + AUDIO_LOOKAHEAD_SEC,
+      );
+    }
+  }
+
+  public resume(): void {
+    if (this.isDisposed || !this.ctx) {
+      return;
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    if (!this.synthStarted) {
+      this.start();
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (now > this.nextChordAudioTime + 1.0) {
+      this.nextChordAudioTime = now + AUDIO_LOOKAHEAD_SEC;
+      this.nextNoteAudioTime = now + 0.65;
+    }
+  }
+
   public attachAudioContext(ctx: AudioContext, masterGain: GainNode): void {
     if (this.isDisposed || this.ctx === ctx) {
       return;
     }
     this.ctx = ctx;
+    this.activeVoices = 0;
+    this.schedulerRunning = false;
+
+    this.musicCompressor = ctx.createDynamicsCompressor();
+    this.musicCompressor.threshold.value = -8;
+    this.musicCompressor.knee.value = 12;
+    this.musicCompressor.ratio.value = 10;
+    this.musicCompressor.attack.value = 0.003;
+    this.musicCompressor.release.value = 0.25;
 
     this.musicMasterGain = ctx.createGain();
-    this.musicMasterGain.gain.value = this.mutedValue ? 0 : 0.6 * this.volumeValue;
-    this.musicMasterGain.connect(masterGain);
+    this.musicMasterGain.gain.value = this.mutedValue ? 0 : 0.5 * this.volumeValue;
+    this.musicMasterGain.connect(this.musicCompressor);
+    this.musicCompressor.connect(masterGain);
 
     this.synthBusGain = ctx.createGain();
     this.synthBusGain.gain.value = 1.0;
 
     this.dryGain = ctx.createGain();
-    this.dryGain.gain.value = 0.62;
+    this.dryGain.gain.value = 0.72;
     this.synthBusGain.connect(this.dryGain);
     this.dryGain.connect(this.musicMasterGain);
 
     this.wetConvolver = ctx.createConvolver();
-    this.wetConvolver.buffer = this.createImpulseResponse(ctx, 3.6);
+    this.wetConvolver.normalize = true;
+    this.wetConvolver.buffer = this.createImpulseResponse(ctx, 2.6);
 
     this.wetFilter = ctx.createBiquadFilter();
     this.wetFilter.type = 'lowpass';
-    this.wetFilter.frequency.value = 2700;
+    this.wetFilter.frequency.value = 2400;
     this.wetFilter.Q.value = 0.7;
 
     this.wetGain = ctx.createGain();
-    this.wetGain.gain.value = 0.58;
+    this.wetGain.gain.value = 0.13;
 
     this.synthBusGain.connect(this.wetConvolver);
     this.wetConvolver.connect(this.wetFilter);
@@ -244,28 +300,39 @@ export class MusicSystem {
       return;
     }
 
-    // 2. Continuous Felt Piano, Acoustic Pluck & Ambient Pad Soundtrack Engine (zero silence)
+    // 2. Continuous Felt Piano, Acoustic Pluck & Ambient Pad Soundtrack Engine (single-instance lookahead)
+    const now = this.ctx.currentTime;
     if (!this.synthStarted) {
       this.synthStarted = true;
-      this.beginNextProgression(wantsNightMood);
+      this.schedulerRunning = true;
+      this.beginNextProgression(wantsNightMood, now + AUDIO_LOOKAHEAD_SEC);
       return;
     }
+    this.schedulerRunning = true;
 
-    this.chordRemainingSec -= dt;
-    this.noteCooldownSec -= dt;
-
-    if (this.noteCooldownSec <= 0) {
-      this.playRandomMelodyNote(wantsNightMood);
-      this.noteCooldownSec = 1.15 + Math.random() * 1.45;
+    // Resync smoothly after tab pause or Sleep transition without catch-up bursts
+    if (now > this.nextChordAudioTime + 1.5) {
+      this.nextChordAudioTime = now + AUDIO_LOOKAHEAD_SEC;
+      this.nextNoteAudioTime = now + 0.65;
+    }
+    if (now > this.nextNoteAudioTime + 1.5) {
+      this.nextNoteAudioTime = now + 0.65;
     }
 
-    if (this.chordRemainingSec <= 0) {
+    if (now + AUDIO_LOOKAHEAD_SEC >= this.nextNoteAudioTime) {
+      const noteAt = Math.max(now + AUDIO_LOOKAHEAD_SEC, this.nextNoteAudioTime);
+      this.playRandomMelodyNote(wantsNightMood, noteAt);
+      this.nextNoteAudioTime = noteAt + 1.35 + Math.random() * 1.45;
+    }
+
+    if (now + AUDIO_LOOKAHEAD_SEC >= this.nextChordAudioTime) {
+      const chordAt = Math.max(now + AUDIO_LOOKAHEAD_SEC, this.nextChordAudioTime);
       this.chordIndex += 1;
       if (this.chordIndex >= this.activeProgression.chords.length) {
-        this.beginNextProgression(wantsNightMood);
+        this.beginNextProgression(wantsNightMood, chordAt);
         return;
       }
-      this.triggerCurrentChord(wantsNightMood);
+      this.triggerCurrentChord(wantsNightMood, chordAt);
     }
   }
 
@@ -274,6 +341,9 @@ export class MusicSystem {
       return;
     }
     this.isDisposed = true;
+    this.schedulerRunning = false;
+    this.synthStarted = false;
+    this.activeVoices = 0;
 
     if (this.customAudioEl) {
       this.customAudioEl.pause();
@@ -297,6 +367,7 @@ export class MusicSystem {
       this.padLfoFilterGain?.disconnect();
       this.padLfoAmpGain?.disconnect();
       this.padFilter?.disconnect();
+      this.padBreathGain?.disconnect();
       this.padGain?.disconnect();
 
       this.customMediaSource?.disconnect();
@@ -307,6 +378,7 @@ export class MusicSystem {
       this.wetFilter?.disconnect();
       this.wetGain?.disconnect();
       this.musicMasterGain?.disconnect();
+      this.musicCompressor?.disconnect();
     } catch {
       // Ignore already disconnected audio nodes
     }
@@ -317,6 +389,7 @@ export class MusicSystem {
     this.padLfoFilterGain = null;
     this.padLfoAmpGain = null;
     this.padFilter = null;
+    this.padBreathGain = null;
     this.padGain = null;
 
     this.customMediaSource = null;
@@ -327,6 +400,7 @@ export class MusicSystem {
     this.wetFilter = null;
     this.wetGain = null;
     this.musicMasterGain = null;
+    this.musicCompressor = null;
     this.ctx = null;
     this.customTracks = [];
   }
@@ -341,10 +415,14 @@ export class MusicSystem {
     filter.frequency.value = 720;
     filter.Q.value = 0.55;
 
+    const breathGain = ctx.createGain();
+    breathGain.gain.value = 1.0;
+
     const gain = ctx.createGain();
     gain.gain.value = 0.0001;
 
-    filter.connect(gain);
+    filter.connect(breathGain);
+    breathGain.connect(gain);
     gain.connect(this.synthBusGain);
 
     const initialFreqs = DAY_PROGRESSIONS[0].chords[0];
@@ -377,15 +455,16 @@ export class MusicSystem {
     lfoFilterGain.gain.value = 110;
 
     const lfoAmpGain = ctx.createGain();
-    lfoAmpGain.gain.value = 0.01;
+    lfoAmpGain.gain.value = 0.1;
 
     lfo.connect(lfoFilterGain);
     lfoFilterGain.connect(filter.frequency);
     lfo.connect(lfoAmpGain);
-    lfoAmpGain.connect(gain.gain);
+    lfoAmpGain.connect(breathGain.gain);
     lfo.start();
 
     this.padFilter = filter;
+    this.padBreathGain = breathGain;
     this.padGain = gain;
     this.padLfo = lfo;
     this.padLfoFilterGain = lfoFilterGain;
@@ -395,7 +474,7 @@ export class MusicSystem {
   private syncMasterGain(): void {
     const active = !this.mutedValue && this.volumeValue > 0.001;
     if (this.ctx && this.musicMasterGain) {
-      const target = active ? 0.6 * this.volumeValue : 0;
+      const target = active ? 0.5 * this.volumeValue : 0;
       this.musicMasterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.06);
     }
 
@@ -496,12 +575,13 @@ export class MusicSystem {
         // Fall back smoothly to continuous procedural soundtrack
         this.customModeActive = false;
         this.synthStarted = true;
+        this.schedulerRunning = true;
         if (this.ctx && this.fileBusGain && this.synthBusGain) {
           const now = this.ctx.currentTime;
           this.fileBusGain.gain.setTargetAtTime(0.0, now, 0.4);
           this.synthBusGain.gain.setTargetAtTime(1.0, now, 0.6);
+          this.beginNextProgression(this.lastWantsNightMood, now + AUDIO_LOOKAHEAD_SEC);
         }
-        this.beginNextProgression(this.lastWantsNightMood);
       }
     };
 
@@ -548,16 +628,17 @@ export class MusicSystem {
       this.customTrackPlaying = false;
       this.customModeActive = false;
       this.synthStarted = true;
+      this.schedulerRunning = true;
       if (this.ctx && this.fileBusGain && this.synthBusGain) {
         const t = this.ctx.currentTime;
         this.fileBusGain.gain.setTargetAtTime(0.0, t, 0.4);
         this.synthBusGain.gain.setTargetAtTime(1.0, t, 0.6);
+        this.beginNextProgression(wantsNightMood, t + AUDIO_LOOKAHEAD_SEC);
       }
-      this.beginNextProgression(wantsNightMood);
     });
   }
 
-  private beginNextProgression(wantsNightMood: boolean): void {
+  private beginNextProgression(wantsNightMood: boolean, scheduleTime: number): void {
     const bank = wantsNightMood ? NIGHT_PROGRESSIONS : DAY_PROGRESSIONS;
     const prevIdx = wantsNightMood ? this.lastNightProgIndex : this.lastDayProgIndex;
 
@@ -575,44 +656,50 @@ export class MusicSystem {
     this.activeProgression = bank[nextIdx];
     this.chordIndex = 0;
     this.lastMelodyFreq = 0;
-    this.triggerCurrentChord(wantsNightMood);
-    this.noteCooldownSec = 0.65 + Math.random() * 0.85;
+    this.triggerCurrentChord(wantsNightMood, scheduleTime);
+    this.nextNoteAudioTime = scheduleTime + 0.75 + Math.random() * 0.85;
   }
 
-  private triggerCurrentChord(wantsNightMood: boolean): void {
+  private triggerCurrentChord(wantsNightMood: boolean, scheduleTime: number): void {
     if (!this.ctx || !this.synthBusGain) {
       return;
     }
 
     const chord = this.activeProgression.chords[this.chordIndex];
     const chordDur = 6.2 + Math.random() * 2.2;
-    this.chordRemainingSec = chordDur;
+    this.nextChordAudioTime = scheduleTime + chordDur;
 
     // Glide continuous pad/drone voices seamlessly into the new chord
-    const now = this.ctx.currentTime;
+    const glideAt = Math.max(this.ctx.currentTime, scheduleTime - 0.01);
     for (let i = 0; i < this.padOscs.length && i < chord.length; i += 1) {
-      this.padOscs[i].frequency.setTargetAtTime(chord[i], now, 0.95);
+      this.padOscs[i].frequency.setTargetAtTime(chord[i], glideAt, 0.95);
     }
     if (this.padFilter) {
-      this.padFilter.frequency.setTargetAtTime(wantsNightMood ? 520 : 760, now, 1.3);
+      this.padFilter.frequency.setTargetAtTime(wantsNightMood ? 500 : 720, glideAt, 1.3);
     }
     if (this.padGain) {
-      this.padGain.gain.setTargetAtTime(wantsNightMood ? 0.05 : 0.058, now, 1.2);
+      this.padGain.gain.setTargetAtTime(wantsNightMood ? 0.036 : 0.042, glideAt, 1.2);
     }
 
     // Soft overlapping harmonic bloom layer across chord boundary
-    const padCutoff = wantsNightMood ? 640 : 880;
-    this.triggerPadBloom(chord, chordDur + 2.4, padCutoff, wantsNightMood);
+    const padCutoff = wantsNightMood ? 620 : 840;
+    this.triggerPadBloom(chord, scheduleTime, chordDur + 2.0, padCutoff, wantsNightMood);
 
     // Warm felt-piano root + gentle fifth harmonic motion
     const pan = (Math.random() - 0.5) * 0.35;
-    this.triggerFeltPianoNote(chord[0], 0.02, 3.8, 0.135, pan);
+    this.triggerFeltPianoNote(chord[0], scheduleTime + 0.02, 3.8, 0.095, pan);
     if (Math.random() < 0.72) {
-      this.triggerFeltPianoNote(chord[1], 0.4 + Math.random() * 0.35, 3.2, 0.09, -pan * 0.6);
+      this.triggerFeltPianoNote(
+        chord[1],
+        scheduleTime + 0.4 + Math.random() * 0.35,
+        3.2,
+        0.068,
+        -pan * 0.6,
+      );
     }
   }
 
-  private playRandomMelodyNote(wantsNightMood: boolean): void {
+  private playRandomMelodyNote(wantsNightMood: boolean, scheduleTime: number): void {
     const pool = this.activeProgression.melodyPool;
     let freq = pool[Math.floor(Math.random() * pool.length)];
     if (pool.length > 1 && freq === this.lastMelodyFreq) {
@@ -621,14 +708,14 @@ export class MusicSystem {
     }
     this.lastMelodyFreq = freq;
 
-    const gain = (wantsNightMood ? 0.09 : 0.11) * (0.78 + Math.random() * 0.34);
+    const gain = (wantsNightMood ? 0.072 : 0.088) * (0.78 + Math.random() * 0.32);
     const dur = 2.6 + Math.random() * 1.4;
     const pan = (Math.random() - 0.5) * 0.55;
 
     if (Math.random() < 0.32) {
-      this.triggerAcousticPluck(freq, 0.01, dur * 0.85, gain * 0.85, pan);
+      this.triggerAcousticPluck(freq, scheduleTime, dur * 0.85, gain * 0.8, pan);
     } else {
-      this.triggerFeltPianoNote(freq, 0.01, dur, gain, pan);
+      this.triggerFeltPianoNote(freq, scheduleTime, dur, gain, pan);
     }
 
     // Occasional delicate high-register grace reply
@@ -636,9 +723,9 @@ export class MusicSystem {
       const replyFreq = pool[Math.floor(Math.random() * pool.length)];
       this.triggerFeltPianoNote(
         replyFreq,
-        0.5 + Math.random() * 0.38,
+        scheduleTime + 0.5 + Math.random() * 0.38,
         2.5,
-        gain * 0.6,
+        gain * 0.58,
         -pan * 0.7,
       );
     }
@@ -646,17 +733,20 @@ export class MusicSystem {
 
   private triggerFeltPianoNote(
     freq: number,
-    delaySec: number,
+    scheduleTime: number,
     durationSec: number,
     peakGain: number,
     pan: number,
   ): void {
-    if (!this.ctx || !this.synthBusGain) {
+    if (!this.ctx || !this.synthBusGain || this.activeVoices >= MAX_ACTIVE_VOICES) {
       return;
     }
 
     const ctx = this.ctx;
-    const start = ctx.currentTime + delaySec;
+    const start = Math.max(ctx.currentTime + AUDIO_LOOKAHEAD_SEC, scheduleTime);
+    const fadeEnd = start + durationSec;
+    const stopAt = fadeEnd + 0.06;
+    this.activeVoices += 1;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -669,9 +759,10 @@ export class MusicSystem {
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, start);
-    env.gain.linearRampToValueAtTime(peakGain, start + 0.022);
+    env.gain.linearRampToValueAtTime(peakGain, start + 0.024);
     env.gain.exponentialRampToValueAtTime(peakGain * 0.42, start + durationSec * 0.34);
-    env.gain.exponentialRampToValueAtTime(0.0001, start + durationSec);
+    env.gain.exponentialRampToValueAtTime(0.0001, fadeEnd);
+    env.gain.setValueAtTime(0.0001, stopAt);
 
     let outputTarget: AudioNode = this.synthBusGain;
     let panner: StereoPannerNode | null = null;
@@ -708,7 +799,12 @@ export class MusicSystem {
     oscOvertone.connect(overtoneGain);
     overtoneGain.connect(filter);
 
+    let released = false;
     oscBody.onended = () => {
+      if (!released) {
+        released = true;
+        this.activeVoices = Math.max(0, this.activeVoices - 1);
+      }
       oscBody.disconnect();
       oscSub.disconnect();
       oscOvertone.disconnect();
@@ -718,7 +814,6 @@ export class MusicSystem {
       panner?.disconnect();
     };
 
-    const stopAt = start + durationSec + 0.05;
     oscBody.start(start);
     oscSub.start(start);
     oscOvertone.start(start);
@@ -729,22 +824,25 @@ export class MusicSystem {
 
   private triggerAcousticPluck(
     freq: number,
-    delaySec: number,
+    scheduleTime: number,
     durationSec: number,
     peakGain: number,
     pan: number,
   ): void {
-    if (!this.ctx || !this.synthBusGain) {
+    if (!this.ctx || !this.synthBusGain || this.activeVoices >= MAX_ACTIVE_VOICES) {
       return;
     }
 
     const ctx = this.ctx;
-    const start = ctx.currentTime + delaySec;
+    const start = Math.max(ctx.currentTime + AUDIO_LOOKAHEAD_SEC, scheduleTime);
+    const fadeEnd = start + durationSec;
+    const stopAt = fadeEnd + 0.06;
+    this.activeVoices += 1;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.Q.value = 1.25;
-    filter.frequency.setValueAtTime(Math.min(3200, freq * 5.2), start);
+    filter.Q.value = 1.15;
+    filter.frequency.setValueAtTime(Math.min(3000, freq * 4.8), start);
     filter.frequency.exponentialRampToValueAtTime(
       Math.max(280, freq * 1.2),
       start + durationSec * 0.58,
@@ -752,9 +850,10 @@ export class MusicSystem {
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, start);
-    env.gain.linearRampToValueAtTime(peakGain, start + 0.01);
+    env.gain.linearRampToValueAtTime(peakGain, start + 0.012);
     env.gain.exponentialRampToValueAtTime(peakGain * 0.35, start + durationSec * 0.28);
-    env.gain.exponentialRampToValueAtTime(0.0001, start + durationSec);
+    env.gain.exponentialRampToValueAtTime(0.0001, fadeEnd);
+    env.gain.setValueAtTime(0.0001, stopAt);
 
     let outputTarget: AudioNode = this.synthBusGain;
     let panner: StereoPannerNode | null = null;
@@ -777,13 +876,18 @@ export class MusicSystem {
     oscHarm.frequency.setValueAtTime(freq * 2.0, start);
 
     const harmGain = ctx.createGain();
-    harmGain.gain.value = 0.24;
+    harmGain.gain.value = 0.22;
 
     oscMain.connect(filter);
     oscHarm.connect(harmGain);
     harmGain.connect(filter);
 
+    let released = false;
     oscMain.onended = () => {
+      if (!released) {
+        released = true;
+        this.activeVoices = Math.max(0, this.activeVoices - 1);
+      }
       oscMain.disconnect();
       oscHarm.disconnect();
       harmGain.disconnect();
@@ -792,7 +896,6 @@ export class MusicSystem {
       panner?.disconnect();
     };
 
-    const stopAt = start + durationSec + 0.05;
     oscMain.start(start);
     oscHarm.start(start);
     oscMain.stop(stopAt);
@@ -801,19 +904,22 @@ export class MusicSystem {
 
   private triggerPadBloom(
     freqs: readonly [number, number, number],
+    scheduleTime: number,
     durationSec: number,
     cutoffHz: number,
     wantsNightMood: boolean,
   ): void {
-    if (!this.ctx || !this.synthBusGain) {
+    if (!this.ctx || !this.synthBusGain || this.activeVoices >= MAX_ACTIVE_VOICES) {
       return;
     }
 
     const ctx = this.ctx;
-    const start = ctx.currentTime + 0.02;
+    const start = Math.max(ctx.currentTime + AUDIO_LOOKAHEAD_SEC, scheduleTime);
     const attackEnd = start + Math.min(3.4, durationSec * 0.36);
     const holdEnd = Math.max(attackEnd + 0.2, start + durationSec - 3.6);
-    const stopAt = start + durationSec + 0.08;
+    const fadeEnd = start + durationSec;
+    const stopAt = fadeEnd + 0.08;
+    this.activeVoices += 1;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -821,11 +927,12 @@ export class MusicSystem {
     filter.Q.value = 0.55;
 
     const env = ctx.createGain();
-    const peak = wantsNightMood ? 0.036 : 0.042;
+    const peak = wantsNightMood ? 0.022 : 0.026;
     env.gain.setValueAtTime(0.0001, start);
     env.gain.linearRampToValueAtTime(peak, attackEnd);
     env.gain.setValueAtTime(peak, holdEnd);
-    env.gain.exponentialRampToValueAtTime(0.0001, start + durationSec);
+    env.gain.exponentialRampToValueAtTime(0.0001, fadeEnd);
+    env.gain.setValueAtTime(0.0001, stopAt);
 
     filter.connect(env);
     env.connect(this.synthBusGain);
@@ -842,7 +949,12 @@ export class MusicSystem {
       oscs.push(osc);
     }
 
+    let released = false;
     oscs[0].onended = () => {
+      if (!released) {
+        released = true;
+        this.activeVoices = Math.max(0, this.activeVoices - 1);
+      }
       for (let i = 0; i < oscs.length; i += 1) {
         oscs[i].disconnect();
       }
@@ -855,17 +967,28 @@ export class MusicSystem {
     const sampleRate = ctx.sampleRate;
     const length = Math.max(1, Math.floor(sampleRate * durationSec));
     const buffer = ctx.createBuffer(2, length, sampleRate);
+    const targetRms = 0.08;
 
     for (let ch = 0; ch < 2; ch += 1) {
       const data = buffer.getChannelData(ch);
       let lp = 0;
-      const damp = 0.22 + ch * 0.03;
+      const damp = 0.2 + ch * 0.03;
+      let sumSq = 0;
       for (let i = 0; i < length; i += 1) {
         const t = i / length;
-        const env = Math.pow(1 - t, 2.75) * Math.min(1, i / (sampleRate * 0.025));
+        const env = Math.pow(1 - t, 2.9) * Math.min(1, i / (sampleRate * 0.03));
         const white = Math.random() * 2 - 1;
         lp = lp + damp * (white - lp);
-        data[i] = lp * env * 0.55;
+        const sample = lp * env;
+        data[i] = sample;
+        sumSq += sample * sample;
+      }
+
+      const rms = Math.sqrt(sumSq / length);
+      const scale = rms > 1e-6 ? targetRms / rms : 1.0;
+      for (let i = 0; i < length; i += 1) {
+        const scaled = data[i] * scale;
+        data[i] = Math.max(-0.85, Math.min(0.85, scaled));
       }
     }
 

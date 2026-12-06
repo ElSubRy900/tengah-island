@@ -106,6 +106,7 @@ export class PlayerController {
   private isSwimmingState = false;
   private pilotingBoatState = false;
   private seatedState = false;
+  private torchWasEnabledBeforeSit = false;
   private activeSeat: SeatAnchor | null = null;
   private readonly preSitPos = new THREE.Vector3();
   private hasPreSitPos = false;
@@ -179,6 +180,8 @@ export class PlayerController {
       this.seatedState = false;
       this.activeSeat = null;
       this.hasPreSitPos = false;
+      this.torch.setEnabled(this.torchWasEnabledBeforeSit);
+      this.torchWasEnabledBeforeSit = false;
     }
     if (this.pilotingBoatState === piloting) {
       return;
@@ -209,9 +212,12 @@ export class PlayerController {
     if (!this.seatedState) {
       this.preSitPos.copy(this.position);
       this.hasPreSitPos = true;
+      this.torchWasEnabledBeforeSit = this.torch.isEnabled;
     }
     this.seatedState = true;
     this.activeSeat = seat;
+    this.torch.setEnabled(false);
+    this.torch.forceZeroBeam();
     this.torch.setHandheldVisible(false);
     this.isSwimmingState = false;
     this.isGrounded = true;
@@ -237,6 +243,8 @@ export class PlayerController {
     const seat = this.activeSeat;
     this.seatedState = false;
     this.activeSeat = null;
+    this.torch.setEnabled(this.torchWasEnabledBeforeSit);
+    this.torchWasEnabledBeforeSit = false;
     this.torch.setHandheldVisible(true);
     this.velocity.set(0, 0, 0);
     this.isSwimmingState = false;
@@ -333,6 +341,10 @@ export class PlayerController {
       );
     }
 
+    if (this.seatedState) {
+      this.torch.setEnabled(this.torchWasEnabledBeforeSit);
+      this.torchWasEnabledBeforeSit = false;
+    }
     this.seatedState = false;
     this.activeSeat = null;
     this.hasPreSitPos = false;
@@ -381,10 +393,20 @@ export class PlayerController {
   }
 
   public isTorchEnabled(): boolean {
-    return this.torch.isEnabled;
+    return this.seatedState ? false : this.torch.isEnabled;
+  }
+
+  public getPreferredTorchEnabled(): boolean {
+    return this.seatedState ? this.torchWasEnabledBeforeSit : this.torch.isEnabled;
   }
 
   public setTorchEnabled(enabled: boolean): void {
+    if (this.seatedState) {
+      this.torchWasEnabledBeforeSit = enabled;
+      this.torch.setEnabled(false);
+      this.torch.forceZeroBeam();
+      return;
+    }
     this.torch.setEnabled(enabled);
   }
 
@@ -479,9 +501,8 @@ export class PlayerController {
           return;
         }
       } else {
-        if (input.torchToggleQueued) {
-          this.torch.toggle();
-        }
+        this.torch.setEnabled(false);
+        this.torch.forceZeroBeam();
         this.torch.setHandheldVisible(false);
         if (this.activeSeat) {
           this.position.set(this.activeSeat.x, this.activeSeat.y - 0.48, this.activeSeat.z);
@@ -496,34 +517,16 @@ export class PlayerController {
         this.mesh.root.rotation.order = 'XYZ';
         this.mesh.root.rotation.set(0, this.yaw, 0);
 
-        const seatedAnim: SurvivorAnimState = this.activeSeat?.warmHands
-          ? 'seated_fire'
-          : 'seated';
-
         this.mesh.updateAnimation(
           dt,
           elapsedSeconds,
-          seatedAnim,
+          'seated',
           0,
           0,
           false,
           false,
           0,
           0,
-        );
-        this.steadyTorchOriginScratch.set(
-          this.position.x + Math.sin(this.yaw) * 0.24,
-          this.position.y + 1.05,
-          this.position.z + Math.cos(this.yaw) * 0.24,
-        );
-        this.torch.update(
-          dt,
-          this.yaw,
-          cameraYaw,
-          cameraPitch,
-          nightFactor,
-          torchBatteryNorm,
-          this.steadyTorchOriginScratch,
         );
         return;
       }

@@ -103,6 +103,7 @@ export interface WeatherAudioState {
 export class SoundSystem {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
   private sfxMasterGain: GainNode | null = null;
   private ambientBus: GainNode | null = null;
   private sfxBus: GainNode | null = null;
@@ -123,7 +124,6 @@ export class SoundSystem {
   private boatWakeFilter: BiquadFilterNode | null = null;
   private boatWakeGain: GainNode | null = null;
   private fireRumbleGain: GainNode | null = null;
-  private fireHissGain: GainNode | null = null;
 
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
@@ -137,7 +137,6 @@ export class SoundSystem {
   private cricketCooldown = 2.0;
   private dripCooldown = 0.25;
   private campfireProximity = 0;
-  private campfireCrackleCooldown = 0.12;
 
   private readonly boundUnlock = (): void => {
     this.unlock();
@@ -252,15 +251,6 @@ export class SoundSystem {
     if (this.ambientTimer >= AMBIENT_UPDATE_INTERVAL) {
       this.ambientTimer = 0;
       this.updateAmbientBeds(playerPos.x, playerPos.y, playerPos.z, elapsedSeconds, weather);
-    }
-
-    // Proximity-modulated organic wood-fire crackle pops
-    if (this.campfireProximity > 0.04 && !this.mutedValue && this.sfxVolumeValue > 0.001) {
-      this.campfireCrackleCooldown -= dt;
-      if (this.campfireCrackleCooldown <= 0) {
-        this.playFireCracklePop(this.campfireProximity);
-        this.campfireCrackleCooldown = 0.07 + Math.random() * 0.24;
-      }
     }
 
     // Subtle rooftop/eave water droplet texture during active rain
@@ -948,6 +938,7 @@ export class SoundSystem {
       this.ctx = null;
     }
     this.masterGain = null;
+    this.masterCompressor = null;
     this.sfxMasterGain = null;
     this.ambientBus = null;
     this.sfxBus = null;
@@ -966,7 +957,6 @@ export class SoundSystem {
     this.boatWakeFilter = null;
     this.boatWakeGain = null;
     this.fireRumbleGain = null;
-    this.fireHissGain = null;
     this.campfireProximity = 0;
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
@@ -996,9 +986,17 @@ export class SoundSystem {
     this.whiteNoiseBuffer = this.createNoiseBuffer(ctx, false);
     this.pinkNoiseBuffer = this.createNoiseBuffer(ctx, true);
 
+    this.masterCompressor = ctx.createDynamicsCompressor();
+    this.masterCompressor.threshold.value = -8;
+    this.masterCompressor.knee.value = 12;
+    this.masterCompressor.ratio.value = 10;
+    this.masterCompressor.attack.value = 0.003;
+    this.masterCompressor.release.value = 0.25;
+
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this.mutedValue ? 0 : 1.0;
-    this.masterGain.connect(ctx.destination);
+    this.masterGain.connect(this.masterCompressor);
+    this.masterCompressor.connect(ctx.destination);
 
     this.sfxMasterGain = ctx.createGain();
     this.sfxMasterGain.gain.value = 0.72 * this.sfxVolumeValue;
@@ -1214,21 +1212,21 @@ export class SoundSystem {
     boatWakeSrc.start();
     this.loopingNodes.push(boatWakeSrc);
 
-    // 6. Cozy campfire flame rumble + ember hiss beds (ramped by proximity)
+    // 6. Warm low-pass (< 320 Hz) campfire hearth breeze hum (ramped smoothly by proximity)
     const fireRumbleSrc = ctx.createBufferSource();
     fireRumbleSrc.buffer = this.pinkNoiseBuffer;
     fireRumbleSrc.loop = true;
 
     const fireRumbleFilter = ctx.createBiquadFilter();
     fireRumbleFilter.type = 'lowpass';
-    fireRumbleFilter.frequency.value = 290;
-    fireRumbleFilter.Q.value = 0.85;
+    fireRumbleFilter.frequency.value = 210;
+    fireRumbleFilter.Q.value = 0.65;
 
     const fireRumbleLfo = ctx.createOscillator();
     fireRumbleLfo.type = 'sine';
-    fireRumbleLfo.frequency.value = 0.55;
+    fireRumbleLfo.frequency.value = 0.28;
     const fireRumbleLfoGain = ctx.createGain();
-    fireRumbleLfoGain.gain.value = 85;
+    fireRumbleLfoGain.gain.value = 55;
     fireRumbleLfo.connect(fireRumbleLfoGain);
     fireRumbleLfoGain.connect(fireRumbleFilter.frequency);
 
@@ -1241,24 +1239,6 @@ export class SoundSystem {
     fireRumbleSrc.start();
     fireRumbleLfo.start();
     this.loopingNodes.push(fireRumbleSrc, fireRumbleLfo);
-
-    const fireHissSrc = ctx.createBufferSource();
-    fireHissSrc.buffer = this.whiteNoiseBuffer;
-    fireHissSrc.loop = true;
-
-    const fireHissFilter = ctx.createBiquadFilter();
-    fireHissFilter.type = 'bandpass';
-    fireHissFilter.frequency.value = 1850;
-    fireHissFilter.Q.value = 1.4;
-
-    this.fireHissGain = ctx.createGain();
-    this.fireHissGain.gain.value = 0.0;
-
-    fireHissSrc.connect(fireHissFilter);
-    fireHissFilter.connect(this.fireHissGain);
-    this.fireHissGain.connect(this.ambientBus);
-    fireHissSrc.start();
-    this.loopingNodes.push(fireHissSrc);
   }
 
   private createNoiseBuffer(ctx: AudioContext, pink: boolean): AudioBuffer {
@@ -1271,30 +1251,29 @@ export class SoundSystem {
       for (let i = 0; i < length; i += 1) {
         data[i] = Math.random() * 2 - 1;
       }
-      return buffer;
+    } else {
+      // Paul Kellet pink noise filter
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      let b3 = 0;
+      let b4 = 0;
+      let b5 = 0;
+      let b6 = 0;
+      for (let i = 0; i < length; i += 1) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.969 * b2 + white * 0.153852;
+        b3 = 0.8665 * b3 + white * 0.3104856;
+        b4 = 0.55 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.016898;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+        b6 = white * 0.115926;
+      }
     }
 
-    // Paul Kellet pink noise filter
-    let b0 = 0;
-    let b1 = 0;
-    let b2 = 0;
-    let b3 = 0;
-    let b4 = 0;
-    let b5 = 0;
-    let b6 = 0;
-    for (let i = 0; i < length; i += 1) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.969 * b2 + white * 0.153852;
-      b3 = 0.8665 * b3 + white * 0.3104856;
-      b4 = 0.55 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.016898;
-      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
-      b6 = white * 0.115926;
-    }
-
-    // Smooth crossfade loop seam
+    // Smooth crossfade loop seam on all noise buffers so looping ambient beds never click
     const seamSamples = Math.min(512, Math.floor(length * 0.05));
     for (let i = 0; i < seamSamples; i += 1) {
       const alpha = i / seamSamples;
@@ -1388,11 +1367,9 @@ export class SoundSystem {
       this.rainMasterGain.gain.setTargetAtTime(rainMasterTarget, now, 0.18);
     }
 
-    // 5. Proximity-modulated campfire rumble & wood-ember hiss
-    if (this.fireRumbleGain && this.fireHissGain) {
-      const prox = this.campfireProximity;
-      this.fireRumbleGain.gain.setTargetAtTime(prox * 0.14, now, 0.14);
-      this.fireHissGain.gain.setTargetAtTime(prox * 0.032, now, 0.14);
+    // 5. Proximity-modulated smooth warm hearth breeze hum (< 320 Hz)
+    if (this.fireRumbleGain) {
+      this.fireRumbleGain.gain.setTargetAtTime(this.campfireProximity * 0.065, now, 0.22);
     }
   }
 
@@ -1615,40 +1592,6 @@ export class SoundSystem {
       osc.start(t0);
       osc.stop(t0 + 0.05);
     }
-  }
-
-  private playFireCracklePop(proximity: number): void {
-    if (!this.ctx || !this.ambientBus || !this.whiteNoiseBuffer) {
-      return;
-    }
-    const now = this.ctx.currentTime;
-    const dur = 0.012 + Math.random() * 0.016;
-    const offset = Math.random() * Math.max(0.1, NOISE_DURATION_SEC - dur - 0.1);
-
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.whiteNoiseBuffer;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 2400 + Math.random() * 2800;
-    filter.Q.value = 1.6 + Math.random() * 1.4;
-
-    const peak = (0.045 + Math.random() * 0.065) * proximity;
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(peak, now + 0.003);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.ambientBus);
-
-    src.onended = () => {
-      src.disconnect();
-      filter.disconnect();
-      gain.disconnect();
-    };
-    src.start(now, offset, dur + 0.005);
   }
 
   private playTone(
