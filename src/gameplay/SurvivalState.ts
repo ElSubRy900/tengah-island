@@ -134,6 +134,7 @@ export class SurvivalState {
   public bunkerUnlocked = false;
   public bunkerDiscovered = false;
   public bunkerArchiveRead = false;
+  public clinicLogRead = false;
   public hasFishingRod = false;
   public rawFishCount = 0;
 
@@ -171,6 +172,7 @@ export class SurvivalState {
       this.bunkerUnlocked = false;
       this.bunkerDiscovered = false;
       this.bunkerArchiveRead = false;
+      this.clinicLogRead = false;
       this.hasFishingRod = false;
       this.rawFishCount = 0;
       return;
@@ -306,6 +308,7 @@ export class SurvivalState {
     this.bunkerUnlocked = saved.bunkerUnlocked === true;
     this.bunkerDiscovered = saved.bunkerDiscovered === true || this.bunkerUnlocked;
     this.bunkerArchiveRead = saved.bunkerArchiveRead === true;
+    this.clinicLogRead = saved.clinicLogRead === true;
     this.hasFishingRod = saved.hasFishingRod === true;
     this.rawFishCount = saved.rawFishCount ?? 0;
 
@@ -390,6 +393,7 @@ export class SurvivalState {
       bunkerUnlocked: this.bunkerUnlocked,
       bunkerDiscovered: this.bunkerDiscovered,
       bunkerArchiveRead: this.bunkerArchiveRead,
+      clinicLogRead: this.clinicLogRead,
       hasFishingRod: this.hasFishingRod,
       rawFishCount: this.rawFishCount,
     };
@@ -952,6 +956,25 @@ export class SurvivalState {
     return true;
   }
 
+  public markClinicLogRead(): boolean {
+    if (this.clinicLogRead) {
+      return false;
+    }
+    this.clinicLogRead = true;
+    this.saveNow();
+    return true;
+  }
+
+  public restAndRecoverAtClinic(): boolean {
+    const didRecover =
+      this.energy < 99.5 || this.stamina < 99.5 || this.isSprintExhausted;
+    this.energy = 100;
+    this.stamina = 100;
+    this.isSprintExhausted = false;
+    this.saveNow();
+    return didRecover;
+  }
+
   public isSignalBunkerVisibleOnMap(): boolean {
     return (
       this.bunkerDiscovered ||
@@ -1018,6 +1041,7 @@ export class SurvivalState {
     this.bunkerUnlocked = false;
     this.bunkerDiscovered = false;
     this.bunkerArchiveRead = false;
+    this.clinicLogRead = false;
     this.hasFishingRod = false;
     this.rawFishCount = 0;
 

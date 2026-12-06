@@ -227,6 +227,21 @@ export const CLASSIFIED_BUNKER_DOSSIER: LoreNoteDef = {
   hintLocation: 'Hillside Signal Bunker Terminal 04',
 };
 
+export const CLINIC_MEDICAL_LOG: LoreNoteDef = {
+  id: 'log_tengah_clinic',
+  index: 8,
+  title: 'Clinic Medical Log',
+  zoneLabel: 'Town Crossroads & Plaza',
+  timestamp: '14 OCT • 06:35',
+  source: 'Nurse Tan — Tengah Island Clinic',
+  paragraphs: [
+    '06:20 — Completed final ward roll call ahead of the town council evacuation. Zero acute injuries on the island—all thirty-eight residents cleared triage in good spirits and walked south beneath the new Pedestrian Overpass toward Harbor Pier.',
+    '06:30 — Left the coastal clinic doors unlocked, exam bed sanitized with clean linens, and two fresh First-Aid Kits stocked on the back supply rack for anyone crossing the newly paved Coastal Ring Road or returning from Watchtower Ridge.',
+    'If you are fatigued from scavenging or driving, rest on the clinic exam bed anytime to restore full Energy and Stamina before heading back out.',
+  ],
+  hintLocation: 'Tengah Island Clinic reception desk',
+};
+
 export function isLorePickupId(id: string): boolean {
   return LORE_BY_ID.has(id);
 }
@@ -406,7 +421,7 @@ export function createWorldPickups(): readonly PickupPlacement[] {
       label: 'Valley Ranger Memo',
       x: 105.4,
       y: getBridgeDeckY(105.4),
-      z: -6.95,
+      z: -5.85,
       yaw: 0.5,
     },
     {
@@ -414,8 +429,8 @@ export function createWorldPickups(): readonly PickupPlacement[] {
       kind: 'water',
       label: 'Mineral Water',
       x: 122.4,
-      y: getTerrainHeight(122.4, -7.2),
-      z: -7.2,
+      y: getTerrainHeight(122.4, -4.2),
+      z: -4.2,
       yaw: -0.2,
     },
     {
@@ -537,6 +552,25 @@ export function createWorldPickups(): readonly PickupPlacement[] {
       y: SIGNAL_BUNKER_POS.floorY + 0.96,
       z: SIGNAL_BUNKER_POS.z - 0.25,
       yaw: -Math.PI / 2,
+    },
+    // 25–26. Tengah Island Clinic Supply Shelf Bonus Medkits
+    {
+      id: 'medkit_clinic_1',
+      kind: 'medkit',
+      label: 'Clinic First-Aid Kit',
+      x: -21.45,
+      y: 3.12,
+      z: 14.95,
+      yaw: 0.2,
+    },
+    {
+      id: 'medkit_clinic_2',
+      kind: 'medkit',
+      label: 'Clinic First-Aid Kit',
+      x: -20.35,
+      y: 3.12,
+      z: 14.95,
+      yaw: -0.25,
     },
   ];
 }

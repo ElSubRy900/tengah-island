@@ -61,10 +61,20 @@ export const BRIDGE_BOUNDS = {
   minX: 104,
   maxX: 120,
   centerZ: -8,
-  halfWidthZ: 1.7,
+  halfWidthZ: 2.75,
   endY: 2.35,
   archLift: 0.5,
 } as const;
+
+export const SE_CAUSEWAY_BOUNDS = {
+  minX: 117,
+  maxX: 137,
+  centerZ: 54,
+  halfWidthZ: 3.15,
+  deckY: 2.55,
+} as const;
+
+export const RING_ROAD_HALF_WIDTH = 3.1;
 
 export const LIGHTHOUSE_POS = {
   x: -146,
@@ -105,6 +115,23 @@ export const SAFEHOUSE_POS = {
   x: -36.2,
   z: 11.6,
   entryZ: 7.4,
+} as const;
+
+export const CLINIC_POS = {
+  x: -22.0,
+  z: 11.5,
+  entryZ: 7.4,
+} as const;
+
+export const OVERHEAD_BRIDGE_POS = {
+  centerZ: 28.0,
+  minX: -8.5,
+  maxX: 8.5,
+  minZ: 26.6,
+  maxZ: 29.4,
+  stairEndZ: 38.8,
+  deckY: 7.18,
+  canopyY: 9.85,
 } as const;
 
 export const SIGNAL_BUNKER_POS = {
@@ -501,7 +528,7 @@ export function getTownFlatMask(x: number, z: number): number {
   return Math.max(plazaMask, nsMask, ewMask);
 }
 
-export function getTerrainHeight(x: number, z: number): number {
+function computeBaseTerrainHeight(x: number, z: number): number {
   const r = Math.hypot(x, z);
   const angle = Math.atan2(z, x);
 
@@ -631,12 +658,12 @@ export function getTerrainHeight(x: number, z: number): number {
 
   // Smooth bridge abutment grading at West (104, -8) & East (120, -8) so deck meets trail cleanly
   const westAbutDist = Math.hypot(x - BRIDGE_BOUNDS.minX, z - BRIDGE_BOUNDS.centerZ);
-  if (westAbutDist < 6.2) {
-    height = THREE.MathUtils.lerp(height, 2.32, smoothstep(6.2, 1.8, westAbutDist));
+  if (westAbutDist < 7.2) {
+    height = THREE.MathUtils.lerp(height, 2.31, smoothstep(7.2, 2.0, westAbutDist));
   }
   const eastAbutDist = Math.hypot(x - BRIDGE_BOUNDS.maxX, z - BRIDGE_BOUNDS.centerZ);
-  if (eastAbutDist < 6.2) {
-    height = THREE.MathUtils.lerp(height, 2.32, smoothstep(6.2, 1.8, eastAbutDist));
+  if (eastAbutDist < 7.2) {
+    height = THREE.MathUtils.lerp(height, 2.31, smoothstep(7.2, 2.0, eastAbutDist));
   }
 
   // Flat hillside cut for Secret Signal Bunker chamber (x: 13..23, z: -123..-113) + entry apron (z: -113..-110)
@@ -651,6 +678,376 @@ export function getTerrainHeight(x: number, z: number): number {
   if (bunkerPadDist < 7.0) {
     const bunkerFlatT = 1 - smoothstep(0.0, 7.0, bunkerPadDist);
     height = THREE.MathUtils.lerp(height, SIGNAL_BUNKER_POS.floorY - 0.17, bunkerFlatT);
+  }
+
+  return height;
+}
+
+export interface RingRoadSample {
+  readonly x: number;
+  readonly z: number;
+  readonly nx: number;
+  readonly nz: number;
+  readonly s: number;
+  readonly roadY: number;
+}
+
+export interface RingRoadQueryResult {
+  dist: number;
+  roadY: number;
+}
+
+const TOWN_JUNCTION_BASE_Y = STREET_BOUNDS.roadY - 0.055; // 2.025 -> ribbon top matches roadY 2.08
+const BRIDGE_END_BASE_Y = BRIDGE_BOUNDS.endY - 0.055; // 2.295 -> ribbon top matches endY 2.35
+const SE_CAUSEWAY_BASE_Y = SE_CAUSEWAY_BOUNDS.deckY - 0.055; // 2.495 -> ribbon top matches deckY 2.55
+
+export const COASTAL_RING_ROAD_SAMPLES: readonly RingRoadSample[] = (() => {
+  const waypoints: ReadonlyArray<readonly [number, number]> = [
+    [0, 60.5],
+    [-38, 61],
+    [-76, 69],
+    [-110, 76],
+    [-138, 56],
+    [-156, 22],
+    [-164, -18],
+    [-162, -56],
+    [-138, -90],
+    [-102, -114],
+    [-60, -116],
+    [-22, -100],
+    [0, -93],
+    [24, -93],
+    [64, -96],
+    [100, -106],
+    [130, -118],
+    [150, -90],
+    [152, -48],
+    [146, -8],
+    [144, 24],
+    [145, 48],
+    [137, 54],
+    [127, 54],
+    [117, 54],
+    [108, 55],
+    [88, 61],
+    [46, 61],
+  ];
+
+  const curve = new THREE.CatmullRomCurve3(
+    waypoints.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+    true,
+    'catmullrom',
+    0.45,
+  );
+
+  const count = 220;
+  const spaced = curve.getSpacedPoints(count);
+  const rawPoints: Array<{ x: number; z: number; y: number }> = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const p = spaced[i];
+    let y = Math.max(computeBaseTerrainHeight(p.x, p.z), 1.85);
+    const dCauseway = Math.hypot(
+      Math.max(0, Math.max(SE_CAUSEWAY_BOUNDS.minX - p.x, p.x - SE_CAUSEWAY_BOUNDS.maxX)),
+      p.z - SE_CAUSEWAY_BOUNDS.centerZ,
+    );
+    if (dCauseway < 18) {
+      y = THREE.MathUtils.lerp(y, SE_CAUSEWAY_BASE_Y, 1 - smoothstep(0, 18, dCauseway));
+    }
+    const dSouth = Math.hypot(p.x, p.z - 60.5);
+    if (dSouth < 16) {
+      y = THREE.MathUtils.lerp(y, TOWN_JUNCTION_BASE_Y, 1 - smoothstep(4, 16, dSouth));
+    }
+    rawPoints.push({ x: p.x, z: p.z, y });
+  }
+
+  for (let pass = 0; pass < 24; pass += 1) {
+    const smoothedY = rawPoints.map((pt, i) => {
+      const prev = rawPoints[(i - 1 + count) % count];
+      const next = rawPoints[(i + 1) % count];
+      let y = 0.25 * prev.y + 0.5 * pt.y + 0.25 * next.y;
+      if (Math.hypot(pt.x, pt.z - 60.5) < 6.0) {
+        y = TOWN_JUNCTION_BASE_Y;
+      }
+      if (
+        pt.x >= SE_CAUSEWAY_BOUNDS.minX &&
+        pt.x <= SE_CAUSEWAY_BOUNDS.maxX &&
+        Math.abs(pt.z - SE_CAUSEWAY_BOUNDS.centerZ) < 3.5
+      ) {
+        y = SE_CAUSEWAY_BASE_Y;
+      }
+      return y;
+    });
+    for (let i = 0; i < count; i += 1) {
+      rawPoints[i].y = smoothedY[i];
+    }
+  }
+
+  const samples: RingRoadSample[] = [];
+  let accumS = 0;
+  for (let i = 0; i < count; i += 1) {
+    const curr = rawPoints[i];
+    const prev = rawPoints[(i - 1 + count) % count];
+    const next = rawPoints[(i + 1) % count];
+    if (i > 0) {
+      accumS += Math.hypot(curr.x - prev.x, curr.z - prev.z);
+    }
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const tLen = Math.hypot(tx, tz) || 1;
+    samples.push({
+      x: curr.x,
+      z: curr.z,
+      nx: -tz / tLen,
+      nz: tx / tLen,
+      s: accumS,
+      roadY: curr.y,
+    });
+  }
+  return samples;
+})();
+
+function findNearestRingRoadSample(tx: number, tz: number): RingRoadSample {
+  let best = COASTAL_RING_ROAD_SAMPLES[0];
+  let bestDistSq = Infinity;
+  for (let i = 0; i < COASTAL_RING_ROAD_SAMPLES.length; i += 1) {
+    const s = COASTAL_RING_ROAD_SAMPLES[i];
+    const dx = s.x - tx;
+    const dz = s.z - tz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      best = s;
+    }
+  }
+  return best;
+}
+
+function buildConnectorRibbonSamples(
+  waypoints: ReadonlyArray<readonly [number, number]>,
+  startPinnedY: number,
+  endPinnedY: number,
+  samplesPerSeg = 6,
+): readonly RingRoadSample[] {
+  const curve = new THREE.CatmullRomCurve3(
+    waypoints.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+    false,
+    'catmullrom',
+    0.45,
+  );
+  const count = Math.max(6, (waypoints.length - 1) * samplesPerSeg);
+  const spaced = curve.getSpacedPoints(count);
+  const rawY: number[] = [];
+
+  for (let i = 0; i <= count; i += 1) {
+    const t = i / count;
+    const p = spaced[i];
+    let y = computeBaseTerrainHeight(p.x, p.z);
+    if (t < 0.25) {
+      y = THREE.MathUtils.lerp(startPinnedY, y, smoothstep(0, 0.25, t));
+    } else if (t > 0.75) {
+      y = THREE.MathUtils.lerp(y, endPinnedY, smoothstep(0.75, 1.0, t));
+    }
+    rawY.push(y);
+  }
+  rawY[0] = startPinnedY;
+  rawY[count] = endPinnedY;
+
+  for (let pass = 0; pass < 14; pass += 1) {
+    const nextY = rawY.slice();
+    for (let i = 1; i < count; i += 1) {
+      nextY[i] = 0.25 * rawY[i - 1] + 0.5 * rawY[i] + 0.25 * rawY[i + 1];
+    }
+    nextY[0] = startPinnedY;
+    nextY[count] = endPinnedY;
+    for (let i = 0; i <= count; i += 1) {
+      rawY[i] = nextY[i];
+    }
+  }
+
+  const out: RingRoadSample[] = [];
+  let accumS = 0;
+  for (let i = 0; i <= count; i += 1) {
+    const p = spaced[i];
+    if (i > 0) {
+      accumS += Math.hypot(p.x - spaced[i - 1].x, p.z - spaced[i - 1].z);
+    }
+    const prev = spaced[Math.max(0, i - 1)];
+    const next = spaced[Math.min(count, i + 1)];
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const tLen = Math.hypot(tx, tz) || 1;
+    out.push({
+      x: p.x,
+      z: p.z,
+      nx: -tz / tLen,
+      nz: tx / tLen,
+      s: accumS,
+      roadY: rawY[i],
+    });
+  }
+  return out;
+}
+
+export const RING_ROAD_CONNECTOR_SAMPLES: readonly (readonly RingRoadSample[])[] = (() => {
+  const northJoin = findNearestRingRoadSample(0, -93);
+  const westJoin = findNearestRingRoadSample(-164, -18);
+  const eastJoin = findNearestRingRoadSample(146, -8);
+
+  return [
+    // 1. North Avenue -> Watchtower Base Ring Road
+    buildConnectorRibbonSamples(
+      [
+        [0, STREET_BOUNDS.nsMinZ + 0.5],
+        [0, -82],
+        [northJoin.x, northJoin.z],
+      ],
+      TOWN_JUNCTION_BASE_Y,
+      northJoin.roadY,
+      5,
+    ),
+    // 2. West Avenue -> Lighthouse Headland Ring Road
+    buildConnectorRibbonSamples(
+      [
+        [STREET_BOUNDS.ewMinX + 0.5, 0],
+        [-106, -7],
+        [-136, -16],
+        [westJoin.x, westJoin.z],
+      ],
+      TOWN_JUNCTION_BASE_Y,
+      westJoin.roadY,
+      6,
+    ),
+    // 3. East Avenue -> Widened Rainforest Bridge West Approach
+    buildConnectorRibbonSamples(
+      [
+        [STREET_BOUNDS.ewMaxX - 0.5, 0],
+        [90, -5.5],
+        [BRIDGE_BOUNDS.minX - 0.6, BRIDGE_BOUNDS.centerZ],
+      ],
+      TOWN_JUNCTION_BASE_Y,
+      BRIDGE_END_BASE_Y,
+      5,
+    ),
+    // 4. Widened Rainforest Bridge East Approach -> East Coastal Ring Road
+    buildConnectorRibbonSamples(
+      [
+        [BRIDGE_BOUNDS.maxX + 0.6, BRIDGE_BOUNDS.centerZ],
+        [133, -8],
+        [eastJoin.x, eastJoin.z],
+      ],
+      BRIDGE_END_BASE_Y,
+      eastJoin.roadY,
+      5,
+    ),
+  ];
+})();
+
+export const COASTAL_RING_ROAD_POINTS: readonly TrailPoint[] = COASTAL_RING_ROAD_SAMPLES.map(
+  (s) => ({ x: s.x, z: s.z }),
+);
+
+export const RING_ROAD_CONNECTOR_POLYLINES: readonly (readonly TrailPoint[])[] =
+  RING_ROAD_CONNECTOR_SAMPLES.map((list) => list.map((s) => ({ x: s.x, z: s.z })));
+
+const RING_ROAD_QUERY_BOUNDS = {
+  minX: -180,
+  maxX: 168,
+  minZ: -134,
+  maxZ: 92,
+} as const;
+
+const ringRoadQueryScratch: RingRoadQueryResult = {
+  dist: Infinity,
+  roadY: TOWN_ELEVATION,
+};
+
+function queryRibbonPolyline(
+  x: number,
+  z: number,
+  samples: readonly RingRoadSample[],
+  closed: boolean,
+  bestDistSq: number,
+): number {
+  const segCount = closed ? samples.length : samples.length - 1;
+  let currentBest = bestDistSq;
+  for (let i = 0; i < segCount; i += 1) {
+    const a = samples[i];
+    const b = samples[(i + 1) % samples.length];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const lenSq = abx * abx + abz * abz;
+    const frac =
+      lenSq > 1e-6
+        ? THREE.MathUtils.clamp(((x - a.x) * abx + (z - a.z) * abz) / lenSq, 0, 1)
+        : 0;
+    const cx = a.x + abx * frac;
+    const cz = a.z + abz * frac;
+    const dx = x - cx;
+    const dz = z - cz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < currentBest) {
+      currentBest = dSq;
+      ringRoadQueryScratch.roadY = a.roadY + (b.roadY - a.roadY) * frac;
+    }
+  }
+  return currentBest;
+}
+
+export function sampleRingRoad(x: number, z: number): RingRoadQueryResult | null {
+  if (
+    x < RING_ROAD_QUERY_BOUNDS.minX ||
+    x > RING_ROAD_QUERY_BOUNDS.maxX ||
+    z < RING_ROAD_QUERY_BOUNDS.minZ ||
+    z > RING_ROAD_QUERY_BOUNDS.maxZ
+  ) {
+    return null;
+  }
+
+  let bestDistSq = queryRibbonPolyline(x, z, COASTAL_RING_ROAD_SAMPLES, true, Infinity);
+  for (let c = 0; c < RING_ROAD_CONNECTOR_SAMPLES.length; c += 1) {
+    bestDistSq = queryRibbonPolyline(
+      x,
+      z,
+      RING_ROAD_CONNECTOR_SAMPLES[c],
+      false,
+      bestDistSq,
+    );
+  }
+
+  if (bestDistSq > 144.0) {
+    return null;
+  }
+
+  ringRoadQueryScratch.dist = Math.sqrt(bestDistSq);
+  return ringRoadQueryScratch;
+}
+
+export function isOnRingRoad(x: number, z: number, margin = 0): boolean {
+  const sample = sampleRingRoad(x, z);
+  return sample !== null && sample.dist <= RING_ROAD_HALF_WIDTH + margin;
+}
+
+export function getTerrainHeight(x: number, z: number): number {
+  let height = computeBaseTerrainHeight(x, z);
+
+  const inRainforestBridgeGap =
+    x >= BRIDGE_BOUNDS.minX + 0.6 &&
+    x <= BRIDGE_BOUNDS.maxX - 0.6 &&
+    Math.abs(z - BRIDGE_BOUNDS.centerZ) < 6.8;
+  const inCausewayGap =
+    x >= SE_CAUSEWAY_BOUNDS.minX + 0.8 &&
+    x <= SE_CAUSEWAY_BOUNDS.maxX - 0.8 &&
+    Math.abs(z - SE_CAUSEWAY_BOUNDS.centerZ) < 6.8;
+
+  if (!inRainforestBridgeGap && !inCausewayGap) {
+    const roadSample = sampleRingRoad(x, z);
+    if (roadSample !== null && roadSample.dist < RING_ROAD_HALF_WIDTH + 5.2) {
+      const gradeT =
+        1 -
+        smoothstep(RING_ROAD_HALF_WIDTH + 1.2, RING_ROAD_HALF_WIDTH + 5.2, roadSample.dist);
+      height = THREE.MathUtils.lerp(height, roadSample.roadY, gradeT);
+    }
   }
 
   return height;
@@ -690,12 +1087,13 @@ export function getWalkableHeight(x: number, z: number): number {
     return Math.max(groundY, STREET_BOUNDS.roadY);
   }
 
-  // Raised sidewalks flanking N-S and E-W town avenues
+  // Raised sidewalks flanking N-S and E-W town avenues (split cleanly around z=60.5 Ring Road junction)
   const onNsSidewalkStrip =
     absX >= STREET_BOUNDS.roadHalfWidth - 0.05 &&
     absX <= STREET_BOUNDS.sidewalkOuterX + 0.05 &&
     ((z >= STREET_BOUNDS.sidewalkNsMinZ && z <= -STREET_BOUNDS.sidewalkOuterX) ||
-      (z >= STREET_BOUNDS.sidewalkOuterX && z <= STREET_BOUNDS.sidewalkNsMaxZ));
+      (z >= STREET_BOUNDS.sidewalkOuterX && z <= 56.8) ||
+      (z >= 64.2 && z <= STREET_BOUNDS.sidewalkNsMaxZ));
 
   const onEwSidewalkStrip =
     absZ >= STREET_BOUNDS.roadHalfWidth - 0.05 &&
@@ -724,6 +1122,21 @@ export function getWalkableHeight(x: number, z: number): number {
       curbBlend,
     );
     return Math.max(groundY, sidewalkHeight);
+  }
+
+  const inBridgeSpan =
+    (x >= BRIDGE_BOUNDS.minX - 0.8 &&
+      x <= BRIDGE_BOUNDS.maxX + 0.8 &&
+      Math.abs(z - BRIDGE_BOUNDS.centerZ) <= BRIDGE_BOUNDS.halfWidthZ + 0.5) ||
+    (x >= SE_CAUSEWAY_BOUNDS.minX - 0.8 &&
+      x <= SE_CAUSEWAY_BOUNDS.maxX + 0.8 &&
+      Math.abs(z - SE_CAUSEWAY_BOUNDS.centerZ) <= SE_CAUSEWAY_BOUNDS.halfWidthZ + 0.5);
+
+  if (!inBridgeSpan) {
+    const ringSample = sampleRingRoad(x, z);
+    if (ringSample !== null && ringSample.dist <= RING_ROAD_HALF_WIDTH + 0.12) {
+      return Math.max(groundY, ringSample.roadY + 0.055);
+    }
   }
 
   return groundY;
@@ -831,6 +1244,7 @@ export function createIslandTerrainMesh(
   const cliffRock = new THREE.Color(0x7d746a);
   const riverBedStone = new THREE.Color(0x7c7d6d);
   const packedDirt = new THREE.Color(0xa3825c);
+  const roadGravel = new THREE.Color(0x88847a);
   const townVergeGrass = new THREE.Color(0x728a4c);
   const tempColor = new THREE.Color();
 
@@ -892,6 +1306,15 @@ export function createIslandTerrainMesh(
       if (pathT > 0) {
         tempColor.lerp(packedDirt, pathT * 0.86);
         sandWeight *= 1 - pathT * 0.86;
+      }
+
+      // Subtle gravel shoulder framing the 360° Coastal Ring Road & connectors
+      const ringSample = sampleRingRoad(x, z);
+      if (ringSample !== null && ringSample.dist < RING_ROAD_HALF_WIDTH + 2.4) {
+        const shoulderT =
+          1 - smoothstep(RING_ROAD_HALF_WIDTH - 0.1, RING_ROAD_HALF_WIDTH + 2.4, ringSample.dist);
+        tempColor.lerp(roadGravel, shoulderT * 0.72);
+        sandWeight *= 1 - shoulderT * 0.75;
       }
 
       const microTint =

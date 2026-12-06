@@ -337,13 +337,13 @@ export class WestGuesthouseSafehouse {
     addWallSegment(MAX_X - WALL_T, MAX_X, MIN_Z, MAX_Z, FLOOR1_Y, CEILING2_Y, true, false, true);
     addWallSegment(MIN_X, MAX_X, MAX_Z - WALL_T, MAX_Z, FLOOR1_Y, CEILING2_Y, true, false, true);
 
-    // 1st-Floor North Facade Wall (open 3.0m front doorway: x = -37.7 .. -34.7, doorTopY = 4.94)
+    // 1st-Floor North Facade Wall (extended up to FLOOR2_Y = 5.84 so ZERO seam gap exists between floors!)
     const door1MinX = -37.7;
     const door1MaxX = -34.7;
     const door1TopY = 4.94;
-    addWallSegment(MIN_X, door1MinX, MIN_Z, MIN_Z + WALL_T, FLOOR1_Y, CEILING1_Y, true, true, true);
-    addWallSegment(door1MaxX, MAX_X, MIN_Z, MIN_Z + WALL_T, FLOOR1_Y, CEILING1_Y, true, true, true);
-    addWallSegment(door1MinX, door1MaxX, MIN_Z, MIN_Z + WALL_T, door1TopY, CEILING1_Y, false, true, true);
+    addWallSegment(MIN_X, door1MinX, MIN_Z, MIN_Z + WALL_T, FLOOR1_Y, FLOOR2_Y, true, true, true);
+    addWallSegment(door1MaxX, MAX_X, MIN_Z, MIN_Z + WALL_T, FLOOR1_Y, FLOOR2_Y, true, true, true);
+    addWallSegment(door1MinX, door1MaxX, MIN_Z, MIN_Z + WALL_T, door1TopY, FLOOR2_Y, false, true, true);
 
     // 2nd-Floor North Facade Wall (open 2.4m balcony doorway: x = -37.8 .. -35.4, doorTopY = 8.34)
     const door2MinX = -37.8;
@@ -353,10 +353,36 @@ export class WestGuesthouseSafehouse {
     addWallSegment(door2MaxX, MAX_X, MIN_Z, MIN_Z + WALL_T, FLOOR2_Y, CEILING2_Y, true, true, true);
     addWallSegment(door2MinX, door2MaxX, MIN_Z, MIN_Z + WALL_T, door2TopY, CEILING2_Y, false, true, true);
 
-    // 3. Structural 2nd-Floor Slab (opaque between floors, leaving East stair bay x=-33.30..-31.34, z=7.74..14.15 OPEN!)
+    // Proud non-coplanar exterior cream belt-course / fascia band overlapping >= 0.24m on both floors
+    const fasciaMinY = CEILING1_Y - 0.24; // 5.30
+    const fasciaMaxY = FLOOR2_Y + 0.24; // 6.08
+    const addFasciaBand = (fx0: number, fx1: number, fz0: number, fz1: number, fy0: number, fy1: number): void => {
+      const band = new THREE.BoxGeometry(fx1 - fx0, fy1 - fy0, fz1 - fz0);
+      band.translate((fx0 + fx1) * 0.5, (fy0 + fy1) * 0.5, (fz0 + fz1) * 0.5);
+      trimParts.push(band);
+    };
+    addFasciaBand(MIN_X - 0.05, MIN_X + 0.03, MIN_Z - 0.05, MAX_Z + 0.05, fasciaMinY, fasciaMaxY); // West
+    addFasciaBand(MAX_X - 0.03, MAX_X + 0.05, MIN_Z - 0.05, MAX_Z + 0.05, fasciaMinY, fasciaMaxY); // East
+    addFasciaBand(MIN_X - 0.05, MAX_X + 0.05, MAX_Z - 0.03, MAX_Z + 0.05, fasciaMinY, fasciaMaxY); // South
+    // North fascia split cleanly around 2nd-floor balcony doorway threshold
+    addFasciaBand(MIN_X - 0.05, door2MinX + 0.04, MIN_Z - 0.05, MIN_Z + 0.03, fasciaMinY, fasciaMaxY);
+    addFasciaBand(door2MinX, door2MaxX, MIN_Z - 0.05, MIN_Z + 0.03, fasciaMinY, FLOOR2_Y);
+    addFasciaBand(door2MaxX - 0.04, MAX_X + 0.05, MIN_Z - 0.05, MIN_Z + 0.03, fasciaMinY, fasciaMaxY);
+
+    // Proud interior dark-wood floor-beam trim overlapping >= 0.20m on both floors along inside North wall
+    const addInnerBeamTrim = (bx0: number, bx1: number, by0: number, by1: number): void => {
+      const beam = new THREE.BoxGeometry(bx1 - bx0, by1 - by0, 0.05);
+      beam.translate((bx0 + bx1) * 0.5, (by0 + by1) * 0.5, MIN_Z + WALL_T + 0.045);
+      darkWoodParts.push(beam);
+    };
+    addInnerBeamTrim(MIN_X + WALL_T, door2MinX, CEILING1_Y - 0.2, FLOOR2_Y + 0.2);
+    addInnerBeamTrim(door2MinX, door2MaxX, CEILING1_Y - 0.2, FLOOR2_Y);
+    addInnerBeamTrim(door2MaxX, MAX_X - WALL_T, CEILING1_Y - 0.2, FLOOR2_Y + 0.2);
+
+    // 3. Structural 2nd-Floor Slab (full 0.30m opaque separator under floorboards, leaving East stair bay OPEN!)
     const stairSplitX = -33.3;
     const landingMinZ = 14.15;
-    const slabH = FLOOR2_Y - CEILING1_Y - 0.03; // 0.27m opaque separator under floorboards
+    const slabH = FLOOR2_Y - CEILING1_Y; // 0.30m full thickness under floorboards
 
     const westSlabGeo = new THREE.BoxGeometry(stairSplitX - MIN_X, slabH, MAX_Z - MIN_Z);
     westSlabGeo.translate((MIN_X + stairSplitX) * 0.5, CEILING1_Y + slabH * 0.5, CZ);
@@ -418,26 +444,28 @@ export class WestGuesthouseSafehouse {
     c2Mesh.position.set(CX, CEILING2_Y - 0.012, CZ);
     this.group.add(c2Mesh);
 
-    // 5. 2nd-Floor Street-View Balcony (x: -41.2..-31.2, z: 5.5..7.4) + Veranda Columns + Railings
+    // 5. 2nd-Floor Street-View Balcony (full building width, embedded 0.20m into North wall, spanning CEILING1_Y..FLOOR2_Y)
     const balcMinX = -41.2;
     const balcMaxX = -31.2;
     const balcMinZ = 5.5;
     const balcMaxZ = MIN_Z;
     const balcSpanX = balcMaxX - balcMinX;
     const balcDepth = balcMaxZ - balcMinZ;
-    const balcDeckGeo = new THREE.BoxGeometry(balcSpanX, 0.24, balcDepth);
-    balcDeckGeo.translate((balcMinX + balcMaxX) * 0.5, FLOOR2_Y - 0.12, (balcMinZ + balcMaxZ) * 0.5);
+    const balcEmbedZ = MIN_Z + 0.2;
+    const balcSlabH = FLOOR2_Y - CEILING1_Y; // 0.30m
+    const balcDeckGeo = new THREE.BoxGeometry(MAX_X - MIN_X, balcSlabH, balcEmbedZ - balcMinZ);
+    balcDeckGeo.translate(CX, CEILING1_Y + balcSlabH * 0.5, (balcMinZ + balcEmbedZ) * 0.5);
     trimParts.push(balcDeckGeo);
 
     // Matte underside plane beneath balcony so porch looks crisp from ground
     const porchUnderGeo = this.trackGeo(new THREE.PlaneGeometry(balcSpanX - 0.1, balcDepth - 0.06));
     porchUnderGeo.rotateX(Math.PI / 2);
     const porchUnderMesh = new THREE.Mesh(porchUnderGeo, creamTrimMat);
-    porchUnderMesh.position.set(CX, FLOOR2_Y - 0.245, (balcMinZ + balcMaxZ) * 0.5);
+    porchUnderMesh.position.set(CX, CEILING1_Y - 0.005, (balcMinZ + balcMaxZ) * 0.5);
     this.group.add(porchUnderMesh);
 
     collisionWorld.addWalkableSurface(balcMinX, balcMaxX, balcMinZ, balcMaxZ + 0.15, FLOOR2_Y, 0.75);
-    collisionWorld.addCameraBox(balcMinX - 0.1, FLOOR2_Y - 0.26, balcMinZ - 0.1, balcMaxX + 0.1, FLOOR2_Y + 0.02, balcMaxZ);
+    collisionWorld.addCameraBox(balcMinX - 0.1, CEILING1_Y - 0.02, balcMinZ - 0.1, balcMaxX + 0.1, FLOOR2_Y + 0.02, balcMaxZ);
 
     // Ground-floor corner veranda columns supporting the balcony
     const col1Geo = new THREE.BoxGeometry(0.24, FLOOR2_Y - FLOOR1_Y - 0.2, 0.24);
@@ -511,9 +539,9 @@ export class WestGuesthouseSafehouse {
     collisionWorld.addBox3(-31.42, FLOOR2_Y, 5.46, -31.16, FLOOR2_Y + 1.45, MIN_Z + 0.1, false, true);
 
     // 6. Pitched Tropical Roof + Balcony Awning Overhang + Signboard + Shutters
-    const roofCapGeo = this.trackGeo(new THREE.BoxGeometry(MAX_X - MIN_X + 0.5, 0.22, MAX_Z - MIN_Z + 0.5));
+    const roofCapGeo = this.trackGeo(new THREE.BoxGeometry(MAX_X - MIN_X + 0.5, 0.34, MAX_Z - MIN_Z + 0.5));
     const roofCapMesh = new THREE.Mesh(roofCapGeo, darkWoodMat);
-    roofCapMesh.position.set(CX, CEILING2_Y + 0.11, CZ);
+    roofCapMesh.position.set(CX, CEILING2_Y + 0.07, CZ);
     roofCapMesh.castShadow = true;
     roofCapMesh.receiveShadow = true;
     this.group.add(roofCapMesh);

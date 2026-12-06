@@ -145,7 +145,7 @@ export class TitleScreen {
 
     const versionPill = document.createElement('span');
     versionPill.className = 'title-version-pill';
-    versionPill.textContent = 'TENGAH ISLAND • v1.7.0';
+    versionPill.textContent = 'TENGAH ISLAND • v1.8.0';
 
     const actions = document.createElement('div');
     actions.className = 'title-actions';
@@ -208,7 +208,7 @@ export class TitleScreen {
 
     const versionTag = document.createElement('span');
     versionTag.className = 'settings-version-tag';
-    versionTag.textContent = 'TENGAH ISLAND • v1.7.0';
+    versionTag.textContent = 'TENGAH ISLAND • v1.8.0';
 
     headerTitleWrap.append(headerTitle, versionTag);
 

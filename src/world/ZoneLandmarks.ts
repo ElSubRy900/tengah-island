@@ -11,10 +11,12 @@ import type { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
   BRIDGE_BOUNDS,
   RADIO_TOWER_POS,
+  SE_CAUSEWAY_BOUNDS,
   SHIPWRECK_POS,
   STREAM_SAMPLES,
   getBridgeDeckY,
   getTerrainHeight,
+  isOnRingRoad,
 } from './Terrain';
 import type { RoofShelterBounds, WetSurfaceSpec } from './WeatherSystem';
 
@@ -757,8 +759,18 @@ export class ZoneLandmarks {
       const bx = sample.x + sample.nx * side * dist;
       const bz = sample.z + sample.nz * side * dist;
 
-      // Keep wooden footbridge footprint & trail approaches completely clear
-      if (bx >= 100 && bx <= 124 && Math.abs(bz - BRIDGE_BOUNDS.centerZ) < 6.5) {
+      // Keep wooden footbridge, SE Causeway & Ring Road approaches completely clear
+      if (bx >= 98 && bx <= 126 && Math.abs(bz - BRIDGE_BOUNDS.centerZ) < 7.8) {
+        continue;
+      }
+      if (
+        bx >= SE_CAUSEWAY_BOUNDS.minX - 4 &&
+        bx <= SE_CAUSEWAY_BOUNDS.maxX + 4 &&
+        Math.abs(bz - SE_CAUSEWAY_BOUNDS.centerZ) < 7.8
+      ) {
+        continue;
+      }
+      if (isOnRingRoad(bx, bz, 3.2)) {
         continue;
       }
 

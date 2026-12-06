@@ -9,6 +9,7 @@ import {
   BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
   RADIO_TOWER_POS,
+  SE_CAUSEWAY_BOUNDS,
   SHIPWRECK_POS,
   SIGNAL_BUNKER_POS,
   STREAM_SAMPLES,
@@ -18,6 +19,7 @@ import {
   getTownFlatMask,
   getWalkableHeight,
   isInStreamChannel,
+  isOnRingRoad,
   sampleStreamChannel,
 } from './Terrain';
 import { TOWN_EXCLUSION_BOXES } from './TownProps';
@@ -74,6 +76,10 @@ function isNearBuildingDoorwayOrPatio(x: number, z: number): boolean {
   }
   // West Guesthouse Safehouse north doorway & veranda
   if (x >= -42.4 && x <= -30.0 && z >= 4.2 && z <= 16.5) {
+    return true;
+  }
+  // Tengah Island Clinic north doorway & veranda
+  if (x >= -28.0 && x <= -16.0 && z >= 4.4 && z <= 16.4) {
     return true;
   }
   return false;
@@ -556,6 +562,12 @@ export class TropicalFlora {
       if (isNearBuildingDoorwayOrPatio(x, z)) {
         return false;
       }
+      if (isOnRingRoad(x, z, 2.8)) {
+        return false;
+      }
+      if (Math.abs(x) >= 5.5 && Math.abs(x) <= 9.6 && z >= 25.5 && z <= 41.2) {
+        return false;
+      }
       if (Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z) < 9.8) {
         return false;
       }
@@ -575,7 +587,14 @@ export class TropicalFlora {
       if (
         x >= BRIDGE_BOUNDS.minX - 4 &&
         x <= BRIDGE_BOUNDS.maxX + 4 &&
-        Math.abs(z - BRIDGE_BOUNDS.centerZ) < 6.0
+        Math.abs(z - BRIDGE_BOUNDS.centerZ) < 7.4
+      ) {
+        return false;
+      }
+      if (
+        x >= SE_CAUSEWAY_BOUNDS.minX - 5 &&
+        x <= SE_CAUSEWAY_BOUNDS.maxX + 5 &&
+        Math.abs(z - SE_CAUSEWAY_BOUNDS.centerZ) < 7.5
       ) {
         return false;
       }
@@ -728,6 +747,12 @@ export class TropicalFlora {
       if (isNearBuildingDoorwayOrPatio(x, z)) {
         return;
       }
+      if (isOnRingRoad(x, z, 1.8)) {
+        return;
+      }
+      if (Math.abs(x) >= 5.8 && Math.abs(x) <= 9.2 && z >= 26.0 && z <= 40.8) {
+        return;
+      }
       if (
         Math.abs(x - SIGNAL_BUNKER_POS.x) < 11.5 &&
         z >= SIGNAL_BUNKER_POS.z - 11.5 &&
@@ -804,7 +829,14 @@ export class TropicalFlora {
       if (
         bx >= BRIDGE_BOUNDS.minX - 2 &&
         bx <= BRIDGE_BOUNDS.maxX + 2 &&
-        Math.abs(bz - BRIDGE_BOUNDS.centerZ) < 4.5
+        Math.abs(bz - BRIDGE_BOUNDS.centerZ) < 5.8
+      ) {
+        continue;
+      }
+      if (
+        bx >= SE_CAUSEWAY_BOUNDS.minX - 3 &&
+        bx <= SE_CAUSEWAY_BOUNDS.maxX + 3 &&
+        Math.abs(bz - SE_CAUSEWAY_BOUNDS.centerZ) < 6.2
       ) {
         continue;
       }

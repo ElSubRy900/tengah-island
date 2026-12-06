@@ -3,6 +3,7 @@ import {
   BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
   RADIO_TOWER_POS,
+  SE_CAUSEWAY_BOUNDS,
   SHIPWRECK_POS,
   SIGNAL_BUNKER_POS,
   STREAM_SAMPLES,
@@ -11,6 +12,7 @@ import {
   getTerrainHeight,
   getWalkableHeight,
   isInStreamChannel,
+  isOnRingRoad,
   sampleStreamChannel,
 } from './Terrain';
 import { TOWN_EXCLUSION_BOXES } from './TownProps';
@@ -253,7 +255,10 @@ export class FoliageSystem {
         if (Math.abs(x) < 6.8) continue;
       }
 
-      if (isInsideTownExclusion(x, z, 0.25)) {
+      if (isInsideTownExclusion(x, z, 0.25) || isOnRingRoad(x, z, 0.5)) {
+        continue;
+      }
+      if (Math.abs(x) >= 6.0 && Math.abs(x) <= 9.0 && z >= 26.2 && z <= 40.5) {
         continue;
       }
 
@@ -340,10 +345,17 @@ export class FoliageSystem {
       const x = sample.x + sample.nx * side * bankDist + (rand(seed++) - 0.5) * 2.4;
       const z = sample.z + sample.nz * side * bankDist + (rand(seed++) - 0.5) * 2.4;
 
-      if (x >= BRIDGE_BOUNDS.minX - 2 && x <= BRIDGE_BOUNDS.maxX + 2 && Math.abs(z - BRIDGE_BOUNDS.centerZ) < 4.5) {
+      if (x >= BRIDGE_BOUNDS.minX - 2 && x <= BRIDGE_BOUNDS.maxX + 2 && Math.abs(z - BRIDGE_BOUNDS.centerZ) < 5.8) {
         continue;
       }
-      if (getDirtPathFactor(x, z) > 0.45) {
+      if (
+        x >= SE_CAUSEWAY_BOUNDS.minX - 3 &&
+        x <= SE_CAUSEWAY_BOUNDS.maxX + 3 &&
+        Math.abs(z - SE_CAUSEWAY_BOUNDS.centerZ) < 6.2
+      ) {
+        continue;
+      }
+      if (isOnRingRoad(x, z, 1.1) || getDirtPathFactor(x, z) > 0.45) {
         continue;
       }
       const streamInfo = sampleStreamChannel(x, z);
@@ -393,13 +405,26 @@ export class FoliageSystem {
       if (isOnPavedTownCore(x, z) || isInsideTownExclusion(x, z, 0.4)) {
         continue;
       }
+      if (isOnRingRoad(x, z, 1.1)) {
+        continue;
+      }
+      if (Math.abs(x) >= 6.0 && Math.abs(x) <= 9.0 && z >= 26.2 && z <= 40.5) {
+        continue;
+      }
       if (isInStreamChannel(x, z, 4.4)) {
         continue;
       }
       if (
         x >= BRIDGE_BOUNDS.minX - 2.5 &&
         x <= BRIDGE_BOUNDS.maxX + 2.5 &&
-        Math.abs(z - BRIDGE_BOUNDS.centerZ) < 4.5
+        Math.abs(z - BRIDGE_BOUNDS.centerZ) < 5.8
+      ) {
+        continue;
+      }
+      if (
+        x >= SE_CAUSEWAY_BOUNDS.minX - 3 &&
+        x <= SE_CAUSEWAY_BOUNDS.maxX + 3 &&
+        Math.abs(z - SE_CAUSEWAY_BOUNDS.centerZ) < 6.2
       ) {
         continue;
       }

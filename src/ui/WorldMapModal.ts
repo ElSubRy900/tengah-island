@@ -7,12 +7,18 @@ import type { RoverMapPose } from '../vehicles/IslandRover';
 import type { FerryMapPose } from '../world/RescueFerry';
 import {
   BRIDGE_BOUNDS,
+  CLINIC_POS,
+  COASTAL_RING_ROAD_POINTS,
   DIRT_TRAIL_POLYLINES,
   ISLAND_POIS,
   LIGHTHOUSE_POS,
+  OVERHEAD_BRIDGE_POS,
   PIER_BOUNDS,
   RADIO_TOWER_POS,
+  RING_ROAD_CONNECTOR_POLYLINES,
+  RING_ROAD_HALF_WIDTH,
   SAFEHOUSE_POS,
+  SE_CAUSEWAY_BOUNDS,
   SHIPWRECK_POS,
   SIGNAL_BUNKER_POS,
   STREAM_SAMPLES,
@@ -477,6 +483,60 @@ export class WorldMapModal {
     }
     ctx.restore();
 
+    // 4.8 Full 360° Coastal Ring Road & Town connectors
+    if (COASTAL_RING_ROAD_POINTS.length >= 3) {
+      const ringW = Math.max(2.6, RING_ROAD_HALF_WIDTH * 2 * scaleM);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      const traceRingAndConnectors = (): void => {
+        ctx.beginPath();
+        for (let i = 0; i < COASTAL_RING_ROAD_POINTS.length; i += 1) {
+          const pt = COASTAL_RING_ROAD_POINTS[i];
+          const px = toPx(pt.x);
+          const py = toPy(pt.z);
+          if (i === 0) {
+            ctx.moveTo(px, py);
+          } else {
+            ctx.lineTo(px, py);
+          }
+        }
+        ctx.closePath();
+        for (let c = 0; c < RING_ROAD_CONNECTOR_POLYLINES.length; c += 1) {
+          const line = RING_ROAD_CONNECTOR_POLYLINES[c];
+          for (let i = 0; i < line.length; i += 1) {
+            const px = toPx(line[i].x);
+            const py = toPy(line[i].z);
+            if (i === 0) {
+              ctx.moveTo(px, py);
+            } else {
+              ctx.lineTo(px, py);
+            }
+          }
+        }
+      };
+
+      // Subtle shoulder border + clean asphalt fill + dashed centerline
+      ctx.strokeStyle = 'rgba(235, 224, 198, 0.42)';
+      ctx.lineWidth = ringW + 1.4;
+      traceRingAndConnectors();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#3b3e47';
+      ctx.lineWidth = ringW;
+      traceRingAndConnectors();
+      ctx.stroke();
+
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(238, 212, 138, 0.45)';
+      ctx.lineWidth = 0.7;
+      traceRingAndConnectors();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
     // 5. Paved town roads & crossroads
     const roadW = STREET_BOUNDS.roadHalfWidth * 2 * scaleM;
     ctx.save();
@@ -497,7 +557,7 @@ export class WorldMapModal {
     ctx.strokeRect(ewX, ewY, ewW, roadW);
     ctx.restore();
 
-    // 6. Harbor Pier & Rainforest Footbridge (weathered timber)
+    // 6. Harbor Pier, Rainforest Bridge, SE Causeway Bridge & Town Overhead Bridge
     ctx.save();
     ctx.fillStyle = '#b48a5a';
     ctx.strokeStyle = '#3a2918';
@@ -515,6 +575,33 @@ export class WorldMapModal {
     const brH = BRIDGE_BOUNDS.halfWidthZ * 2 * scaleM;
     ctx.fillRect(brX, brY, brW, brH);
     ctx.strokeRect(brX, brY, brW, brH);
+
+    // Southeast Coastal Causeway Bridge
+    const seX = toPx(SE_CAUSEWAY_BOUNDS.minX);
+    const seY = toPy(SE_CAUSEWAY_BOUNDS.centerZ - SE_CAUSEWAY_BOUNDS.halfWidthZ);
+    const seW = (SE_CAUSEWAY_BOUNDS.maxX - SE_CAUSEWAY_BOUNDS.minX) * scaleM;
+    const seH = SE_CAUSEWAY_BOUNDS.halfWidthZ * 2 * scaleM;
+    ctx.fillStyle = '#8b9196';
+    ctx.strokeStyle = '#363c42';
+    ctx.fillRect(seX, seY, seW, seH);
+    ctx.strokeRect(seX, seY, seW, seH);
+
+    // Covered Overhead Pedestrian Bridge across South Avenue
+    const obX = toPx(OVERHEAD_BRIDGE_POS.minX);
+    const obY = toPy(OVERHEAD_BRIDGE_POS.minZ);
+    const obW = (OVERHEAD_BRIDGE_POS.maxX - OVERHEAD_BRIDGE_POS.minX) * scaleM;
+    const obH = (OVERHEAD_BRIDGE_POS.maxZ - OVERHEAD_BRIDGE_POS.minZ) * scaleM;
+    const stairH = (OVERHEAD_BRIDGE_POS.stairEndZ - OVERHEAD_BRIDGE_POS.maxZ) * scaleM;
+    const stairW = 2.0 * scaleM;
+    ctx.fillStyle = '#dfe6de';
+    ctx.strokeStyle = '#24625d';
+    ctx.lineWidth = 1.15;
+    ctx.fillRect(obX, obY, obW, obH);
+    ctx.strokeRect(obX, obY, obW, obH);
+    ctx.fillRect(obX, obY + obH, stairW, stairH);
+    ctx.strokeRect(obX, obY + obH, stairW, stairH);
+    ctx.fillRect(obX + obW - stairW, obY + obH, stairW, stairH);
+    ctx.strokeRect(obX + obW - stairW, obY + obH, stairW, stairH);
     ctx.restore();
 
     // 7. Town building footprints + landmarks
@@ -1022,7 +1109,7 @@ export class WorldMapModal {
       const safeTag = '🏠 Safehouse';
       ctx.font = '700 8.5px Inter, system-ui, sans-serif';
       const stw = ctx.measureText(safeTag).width + 8;
-      const tagX = clamp(sx, stw * 0.5 + 6, cssSize - stw * 0.5 - 6);
+      const tagX = clamp(sx - 8, stw * 0.5 + 6, cssSize - stw * 0.5 - 6);
       const tagY = clamp(sy + 14, 14, cssSize - 14);
       ctx.fillStyle = 'rgba(28, 20, 12, 0.9)';
       ctx.strokeStyle = 'rgba(246, 206, 118, 0.75)';
@@ -1033,6 +1120,50 @@ export class WorldMapModal {
       ctx.stroke();
       ctx.fillStyle = '#fff2cf';
       ctx.fillText(safeTag, tagX, tagY + 0.5);
+      ctx.restore();
+    }
+
+    // 5.85 Tengah Island Clinic (🏥)
+    {
+      const cx = clamp(toX(CLINIC_POS.x), 14, cssSize - 14);
+      const cy = clamp(toY(CLINIC_POS.z), 14, cssSize - 14);
+
+      ctx.save();
+      const cHalo = ctx.createRadialGradient(cx, cy, 2, cx, cy, 13);
+      cHalo.addColorStop(0, 'rgba(92, 236, 188, 0.72)');
+      cHalo.addColorStop(1, 'rgba(92, 236, 188, 0)');
+      ctx.fillStyle = cHalo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(12, 34, 30, 0.92)';
+      ctx.strokeStyle = 'rgba(110, 238, 198, 0.92)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '10.5px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🏥', cx, cy + 0.5);
+
+      const clinicTag = '🏥 Clinic';
+      ctx.font = '700 8.5px Inter, system-ui, sans-serif';
+      const ctw = ctx.measureText(clinicTag).width + 8;
+      const cTagX = clamp(cx + 8, ctw * 0.5 + 6, cssSize - ctw * 0.5 - 6);
+      const cTagY = clamp(cy + 15, 14, cssSize - 14);
+      ctx.fillStyle = 'rgba(12, 34, 30, 0.9)';
+      ctx.strokeStyle = 'rgba(110, 238, 198, 0.78)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(cTagX - ctw * 0.5, cTagY - 6.5, ctw, 13, 4.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#dcfff4';
+      ctx.fillText(clinicTag, cTagX, cTagY + 0.5);
       ctx.restore();
     }
 

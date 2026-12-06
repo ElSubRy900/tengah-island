@@ -83,6 +83,7 @@ export interface SavedGameData {
   bunkerUnlocked?: boolean;
   bunkerDiscovered?: boolean;
   bunkerArchiveRead?: boolean;
+  clinicLogRead?: boolean;
   hasFishingRod?: boolean;
   rawFishCount?: number;
 }
@@ -384,6 +385,7 @@ export function loadSavedGame(): SavedGameData | null {
     data.bunkerUnlocked = record.bunkerUnlocked === true;
     data.bunkerDiscovered = record.bunkerDiscovered === true || data.bunkerUnlocked;
     data.bunkerArchiveRead = record.bunkerArchiveRead === true;
+    data.clinicLogRead = record.clinicLogRead === true;
     data.hasFishingRod = record.hasFishingRod === true;
     data.rawFishCount = clampCount(record.rawFishCount);
 

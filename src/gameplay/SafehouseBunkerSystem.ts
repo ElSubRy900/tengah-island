@@ -9,12 +9,18 @@ import {
   SAFEHOUSE_KEYCARD_POS,
   SAFEHOUSE_SWITCH_POS,
 } from '../world/WestGuesthouseSafehouse';
+import {
+  CLINIC_EXAM_BED_POS,
+  CLINIC_MEDICAL_LOG_POS,
+} from '../world/TengahClinic';
 import type { SurvivalState } from './SurvivalState';
 
 export type StructureInteractAction =
   | 'pickup_bunker_keycard'
   | 'toggle_safehouse_lights'
   | 'sleep_safehouse_bed'
+  | 'rest_clinic_bed'
+  | 'read_clinic_log'
   | 'bunker_door_locked'
   | 'unlock_bunker_door'
   | 'read_bunker_archive';
@@ -35,6 +41,8 @@ const BUNKER_DISCOVER_RADIUS_SQ = 20.0 * 20.0;
 const KEYCARD_RANGE_SQ = 2.4 * 2.4;
 const SWITCH_RANGE_SQ = 2.15 * 2.15;
 const BED_RANGE_SQ = 2.35 * 2.35;
+const CLINIC_BED_RANGE_SQ = 2.45 * 2.45;
+const CLINIC_LOG_RANGE_SQ = 2.35 * 2.35;
 const DOOR_RANGE_SQ = 2.8 * 2.8;
 const ARCHIVE_RANGE_SQ = 2.4 * 2.4;
 
@@ -77,6 +85,38 @@ export class SafehouseBunkerSystem {
         this.targetScratch.action = 'pickup_bunker_keycard';
         this.targetScratch.promptText = '🔑 Bunker Keycard';
         this.targetScratch.styleKind = 'mission';
+        this.resultScratch.interact = this.targetScratch;
+        return this.resultScratch;
+      }
+    }
+
+    // 1.5 Tengah Island Clinic Exam Bed & Clinic Medical Log (1st-floor elevation y=2.24)
+    if (Math.abs(py - 2.24) < 1.3) {
+      const bedDx = px - CLINIC_EXAM_BED_POS.x;
+      const bedDz = pz - CLINIC_EXAM_BED_POS.z;
+      const bedDistSq = bedDx * bedDx + bedDz * bedDz;
+
+      const logDx = px - CLINIC_MEDICAL_LOG_POS.x;
+      const logDz = pz - CLINIC_MEDICAL_LOG_POS.z;
+      const logDistSq = logDx * logDx + logDz * logDz;
+
+      const bedHit = bedDistSq <= CLINIC_BED_RANGE_SQ;
+      const logHit = logDistSq <= CLINIC_LOG_RANGE_SQ;
+
+      if (bedHit && (!logHit || bedDistSq <= logDistSq)) {
+        this.targetScratch.id = 'clinic_exam_bed';
+        this.targetScratch.action = 'rest_clinic_bed';
+        this.targetScratch.promptText = '✋ Rest & Recover';
+        this.targetScratch.styleKind = 'campfire';
+        this.resultScratch.interact = this.targetScratch;
+        return this.resultScratch;
+      }
+
+      if (logHit) {
+        this.targetScratch.id = 'clinic_medical_log';
+        this.targetScratch.action = 'read_clinic_log';
+        this.targetScratch.promptText = '📋 Read Clinic Medical Log';
+        this.targetScratch.styleKind = 'note';
         this.resultScratch.interact = this.targetScratch;
         return this.resultScratch;
       }
