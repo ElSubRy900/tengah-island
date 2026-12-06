@@ -422,7 +422,7 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
     fxMode: '120hz',
     showFps: false,
     cameraMode: 'third',
-    characterModel: 'civilian',
+    characterModel: 'glb',
   };
 
   try {
@@ -466,11 +466,7 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
       record.cameraMode === 'first' ? 'first' : defaults.cameraMode;
 
     const characterModel: CharacterModelMode =
-      record.characterModel === 'explorer'
-        ? 'explorer'
-        : record.characterModel === 'stylized'
-          ? 'stylized'
-          : defaults.characterModel;
+      record.characterModel === 'stylized' ? 'stylized' : defaults.characterModel;
 
     return {
       lookSensitivity,
@@ -500,10 +496,7 @@ export function writeGameSettings(settings: GameSettingsData): void {
       fxMode: VALID_FX_MODES.has(settings.fxMode) ? settings.fxMode : '120hz',
       showFps: settings.showFps === true,
       cameraMode: settings.cameraMode === 'first' ? 'first' : 'third',
-      characterModel:
-        settings.characterModel === 'explorer' || settings.characterModel === 'stylized'
-          ? settings.characterModel
-          : 'civilian',
+      characterModel: settings.characterModel === 'stylized' ? 'stylized' : 'glb',
     };
     window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
   } catch {

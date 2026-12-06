@@ -279,14 +279,14 @@
 
 ### 🚧 Current — `v1.7.0`: Real Motion-Captured GLB 3D Survivor & Skeletal Animation System
 *In progress on branch `feat/v1.7-mocap-glb-survivor`*
-- **Casual Civilian (`public/models/civilian.glb`) & Restyled Outdoor Explorer (`public/models/survivor.glb`)**:
-  - Ships official Three.js `Michelle.glb` (`public/models/civilian.glb`, default **`🧍 Casual Civilian`** at `~1.70m` human height) alongside `Soldier.glb` restyled as **`🧥 Outdoor Explorer (.GLB)`** (visor hidden, neutral cloth texture + height-banded coastal tan jacket, indigo denim, and brown boots at `~1.75m`).
-  - Both models are normalized detached using `Box3.setFromObject(scene, true)` (`precise = true`) with `SkinnedMesh` `castShadow = true`, `frustumCulled = false`, `envMapIntensity = 0.2`, and `y = 0` foot grounding.
-- **Cross-Rig Motion-Capture Retargeting & Meter-Space Post-Mixer Poses (`src/player/SurvivorMesh.ts`, `src/player/PlayerController.ts`)**:
-  - Retargets `Soldier.glb`'s `Idle`, `Walk`, and `Run` `AnimationClip` quaternion tracks onto `Michelle.glb`'s shared Mixamo skeleton using rest-pose delta transforms (`inv(dstParentW) * srcParentW * q * inv(srcW) * dstW`) with per-clip `Box3(true)` foot grounding, smooth `~0.2s` cross-fading, and speed-proportional `timeScale`.
-  - Applies universal world-relative post-mixer bone overrides strictly **after `mixer.update(dt)`** for natural **Seated** (`glbRootGroup.position.y` meter offset, ~90° bent knees, hands on thighs), **Boat/Rover Seated**, **Swimming**, **Jump**, **Interact**, **Fishing**, and **Cooking** poses, while syncing `torchMount` props (`Flashlight`, `Fishing Rod`, `Roasting Skewer`) in meter-space `glbRootGroup` from `RightHand` world transforms (`worldToLocal`).
-- **3-Way `Character Style` Toggle (`src/ui/TitleScreen.ts`, `src/gameplay/SaveSystem.ts`, `src/main.ts`)**:
-  - Added **`Character Style`** cycling (`🧍 Casual Civilian` default → `🧥 Outdoor Explorer (.GLB)` → `🧑 Classic Stylized`) inside `⚙️ Quick Settings` persisted in `SaveSystem`, alongside updated `v1.7.0` Title Screen, Settings badge, and PWA cache (`tengah-v1.7`).
+- **Motion-Captured 3D Human Survivor (`public/models/survivor.glb`, `src/core/AssetLoader.ts`)**:
+  - Ships official Three.js `Soldier.glb` (`public/models/survivor.glb`, `~2.1 MB`) via `manifest.json` (`"survivorGlb": "./models/survivor.glb"`), preserving its crisp native PBR materials (`envMapIntensity = 0.2`), `SkinnedMesh` `castShadow = true`, and `frustumCulled = false`.
+  - Detached meter-space normalization using `new THREE.Box3().setFromObject(scene, true)` (`precise = true` with Mixamo `0.01` cm-ancestor guard), `+Z` forward alignment (`yawOffset = Math.PI`), `~1.75m` human standing height, and `y = 0` foot grounding.
+- **Skeletal `AnimationMixer` & Meter-Space Post-Mixer Poses (`src/player/SurvivorMesh.ts`, `src/player/PlayerController.ts`)**:
+  - Smoothly cross-fades native `Idle`, `Walk`, and `Run` `AnimationClip`s (`~0.2s`) with speed-proportional `timeScale`.
+  - Applies world-relative post-mixer Mixamo bone overrides strictly **after `mixer.update(dt)`** for natural **Seated** (`glbRootGroup.position.y` meter offset, ~90° bent knees, hands on thighs), **Boat/Rover Seated**, **Swimming**, **Jump**, **Interact**, **Fishing**, and **Cooking** poses, while syncing `torchMount` props (`Flashlight`, `Fishing Rod`, `Roasting Skewer`) in meter-space `glbRootGroup` from `RightHand` world transforms (`worldToLocal`).
+- **2-Way `Character Model` Toggle (`src/ui/TitleScreen.ts`, `src/gameplay/SaveSystem.ts`, `src/main.ts`)**:
+  - Added **`Character Model`** toggle (`🧍 Tactical Survivor (.GLB)` default vs `🧑 Classic Stylized`) inside `⚙️ Quick Settings` persisted in `SaveSystem`, alongside updated `v1.7.0` Title Screen, Settings badge, and PWA cache (`tengah-v1.7`).
 
 ---
 

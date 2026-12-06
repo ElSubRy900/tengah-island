@@ -349,19 +349,19 @@ export class TitleScreen {
 
     cameraModeGroup.append(cameraModeLabel, this.cameraModeBtn);
 
-    // Character Style Toggle (Casual Civilian / Outdoor Explorer .GLB / Classic Stylized)
+    // Character Model Toggle (Tactical Survivor .GLB / Classic Stylized)
     const characterModelGroup = document.createElement('div');
     characterModelGroup.className = 'settings-group settings-row-between';
 
     const characterModelLabel = document.createElement('span');
     characterModelLabel.className = 'settings-label';
-    characterModelLabel.textContent = 'Character Style';
+    characterModelLabel.textContent = 'Character Model';
 
     this.characterModelBtn = document.createElement('button');
     this.characterModelBtn.id = 'settings-character-model-btn';
     this.characterModelBtn.type = 'button';
     this.characterModelBtn.className = 'settings-toggle-btn touch-control-interactive';
-    this.characterModelBtn.textContent = '🧍 Casual Civilian';
+    this.characterModelBtn.textContent = '🧍 Tactical Survivor (.GLB)';
     this.characterModelBtn.setAttribute('aria-pressed', 'true');
 
     characterModelGroup.append(characterModelLabel, this.characterModelBtn);
@@ -677,14 +677,10 @@ export class TitleScreen {
     this.cameraModeBtn.classList.toggle('is-muted', !isFirstPerson);
     this.cameraModeBtn.setAttribute('aria-pressed', isFirstPerson ? 'true' : 'false');
 
-    const modelLabel =
-      snapshot.characterModel === 'civilian'
-        ? '🧍 Casual Civilian'
-        : snapshot.characterModel === 'explorer'
-          ? '🧥 Outdoor Explorer (.GLB)'
-          : '🧑 Classic Stylized';
-    const isGlb = snapshot.characterModel !== 'stylized';
-    this.characterModelBtn.textContent = modelLabel;
+    const isGlb = snapshot.characterModel === 'glb';
+    this.characterModelBtn.textContent = isGlb
+      ? '🧍 Tactical Survivor (.GLB)'
+      : '🧑 Classic Stylized';
     this.characterModelBtn.classList.toggle('is-muted', !isGlb);
     this.characterModelBtn.setAttribute('aria-pressed', isGlb ? 'true' : 'false');
 

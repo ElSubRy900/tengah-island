@@ -13,7 +13,7 @@ export type SurvivorAnimState =
   | 'boat_seated'
   | 'seated';
 
-export type CharacterModelMode = 'civilian' | 'explorer' | 'stylized';
+export type CharacterModelMode = 'glb' | 'stylized';
 
 export interface GlbAttachOptions {
   scale?: number;
@@ -48,8 +48,6 @@ interface PreparedGlbRig {
   asset: LoadedGlbAsset;
   mixer: THREE.AnimationMixer;
   bones: GlbBoneRig;
-  allBonesByCleanName: Map<string, THREE.Object3D>;
-  restLocalQuats: Map<THREE.Object3D, THREE.Quaternion>;
   restLocalPositions: Map<THREE.Object3D, THREE.Vector3>;
   restWorldQuats: Map<THREE.Object3D, THREE.Quaternion>;
   parentRestWorldQuats: Map<THREE.Object3D, THREE.Quaternion>;
@@ -58,10 +56,6 @@ interface PreparedGlbRig {
   idleAction: THREE.AnimationAction | null;
   walkAction: THREE.AnimationAction | null;
   runAction: THREE.AnimationAction | null;
-  idleGroundY: number;
-  walkGroundY: number;
-  runGroundY: number;
-  extraTextures: THREE.Texture[];
 }
 
 function wrapAngleRad(angle: number): number {
@@ -232,9 +226,8 @@ export class SurvivorMesh {
   private torchRaiseBlend = 0;
   private interactReachTimer = 0;
 
-  private characterModelMode: CharacterModelMode = 'civilian';
-  private civilianRig: PreparedGlbRig | null = null;
-  private explorerRig: PreparedGlbRig | null = null;
+  private characterModelMode: CharacterModelMode = 'glb';
+  private glbRig: PreparedGlbRig | null = null;
 
   private glbWeightIdle = 1;
   private glbWeightWalk = 0;
@@ -637,9 +630,8 @@ export class SurvivorMesh {
     );
   }
 
-  public attachGlbCharacters(
-    civilianAsset: LoadedGlbAsset | null,
-    explorerAsset: LoadedGlbAsset | null,
+  public attachGlbModel(
+    asset: LoadedGlbAsset,
     options: GlbAttachOptions = {},
   ): void {
     if (this.torchMount.parent !== this.rightElbowPivot) {
@@ -649,10 +641,8 @@ export class SurvivorMesh {
       this.torchMount.rotation.set(Math.PI / 2, 0, 0);
     }
 
-    this.disposePreparedRig(this.civilianRig);
-    this.civilianRig = null;
-    this.disposePreparedRig(this.explorerRig);
-    this.explorerRig = null;
+    this.disposePreparedRig(this.glbRig);
+    this.glbRig = null;
 
     while (this.glbRootGroup.children.length > 0) {
       this.glbRootGroup.remove(this.glbRootGroup.children[0]);
@@ -661,48 +651,8 @@ export class SurvivorMesh {
     this.glbRootGroup.position.set(0, 0, 0);
     this.glbRootGroup.rotation.set(0, 0, 0);
 
-    // Prepare Explorer (Soldier.glb) first so its native Idle/Walk/Run clips can be
-    // retargeted onto Civilian (Michelle.glb) using shared Mixamo world rest poses.
-    if (explorerAsset) {
-      this.explorerRig = this.prepareGlbRig(
-        explorerAsset,
-        1.75,
-        options.yawOffset ?? Math.PI,
-        options.scale ?? 1.0,
-        options.yOffset ?? 0.0,
-        'explorer',
-        null,
-      );
-    }
-
-    if (civilianAsset) {
-      this.civilianRig = this.prepareGlbRig(
-        civilianAsset,
-        1.7,
-        0,
-        options.scale ?? 1.0,
-        options.yOffset ?? 0.0,
-        'civilian',
-        this.explorerRig,
-      );
-    }
-
-    this.glbWeightIdle = 1;
-    this.glbWeightWalk = 0;
-    this.glbWeightRun = 0;
-    this.glbSeatedBlend = 0;
-    this.glbBoatSeatedBlend = 0;
-    this.glbSwimIdleBlend = 0;
-    this.glbSwimStrokeBlend = 0;
-    this.glbJumpBlend = 0;
-    this.glbFishingBlend = 0;
-    this.glbCookingBlend = 0;
-
-    this.applyActiveCharacterRig();
-  }
-
-  private polishCivilianMaterials(root: THREE.Object3D): void {
-    root.traverse((child) => {
+    // Preserve Soldier.glb's native PBR materials with balanced indoor/outdoor lighting & shadows
+    asset.scene.traverse((child) => {
       if (child instanceof THREE.Mesh) {
         child.castShadow = true;
         child.receiveShadow = true;
@@ -717,237 +667,18 @@ export class SurvivorMesh {
             mat instanceof THREE.MeshPhysicalMaterial
           ) {
             mat.envMapIntensity = 0.2;
-            mat.metalness = Math.min(mat.metalness, 0.12);
-            mat.roughness = Math.max(mat.roughness, 0.72);
-            mat.needsUpdate = true;
           }
         }
       }
     });
-  }
-
-  private restyleExplorerAsCasual(
-    root: THREE.Object3D,
-    extraTextures: THREE.Texture[],
-  ): void {
-    const bootCol = new THREE.Color(0x523929);
-    const denimCol = new THREE.Color(0x344d6e);
-    const jacketCol = new THREE.Color(0xb88658);
-    const hoodCol = new THREE.Color(0x585450);
-    const tmpCol = new THREE.Color();
-    const desatCache = new Map<THREE.Texture, THREE.Texture>();
-
-    const neutralizeTexture = (orig: THREE.Texture): THREE.Texture => {
-      const cached = desatCache.get(orig);
-      if (cached) {
-        return cached;
-      }
-      const img = orig.image as
-        | HTMLImageElement
-        | HTMLCanvasElement
-        | ImageBitmap
-        | undefined;
-      if (typeof document === 'undefined' || !img) {
-        return orig;
-      }
-      const rawW = 'naturalWidth' in img ? img.naturalWidth : img.width;
-      const rawH = 'naturalHeight' in img ? img.naturalHeight : img.height;
-      if (!rawW || !rawH) {
-        return orig;
-      }
-      const scaleDown = Math.min(1, 512 / Math.max(rawW, rawH));
-      const w = Math.max(1, Math.round(rawW * scaleDown));
-      const h = Math.max(1, Math.round(rawH * scaleDown));
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        return orig;
-      }
-      ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
-      const imageData = ctx.getImageData(0, 0, w, h);
-      const px = imageData.data;
-      for (let i = 0; i < px.length; i += 4) {
-        const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
-        const lifted = Math.min(255, Math.round(lum * 1.15 + 32));
-        px[i] = lifted;
-        px[i + 1] = lifted;
-        px[i + 2] = lifted;
-      }
-      ctx.putImageData(imageData, 0, 0);
-
-      const grayTex = new THREE.CanvasTexture(canvas);
-      grayTex.colorSpace = THREE.SRGBColorSpace;
-      grayTex.flipY = orig.flipY;
-      grayTex.wrapS = orig.wrapS;
-      grayTex.wrapT = orig.wrapT;
-      grayTex.needsUpdate = true;
-
-      desatCache.set(orig, grayTex);
-      extraTextures.push(grayTex);
-      orig.dispose();
-      return grayTex;
-    };
-
-    root.traverse((child) => {
-      if (!(child instanceof THREE.Mesh)) {
-        return;
-      }
-      if (/visor/i.test(child.name)) {
-        child.visible = false;
-        child.castShadow = false;
-        child.receiveShadow = false;
-        return;
-      }
-
-      child.castShadow = true;
-      child.receiveShadow = true;
-      if (child instanceof THREE.SkinnedMesh) {
-        child.frustumCulled = false;
-      }
-
-      const posAttr = child.geometry?.getAttribute('position');
-      if (posAttr && posAttr.count > 0) {
-        const colors = new Float32Array(posAttr.count * 3);
-        for (let i = 0; i < posAttr.count; i += 1) {
-          const z = posAttr.getZ(i);
-          if (z < 19) {
-            tmpCol.copy(bootCol);
-          } else if (z < 25) {
-            tmpCol.copy(bootCol).lerp(denimCol, THREE.MathUtils.smoothstep(z, 19, 25));
-          } else if (z < 93) {
-            tmpCol.copy(denimCol);
-          } else if (z < 99) {
-            tmpCol.copy(denimCol).lerp(jacketCol, THREE.MathUtils.smoothstep(z, 93, 99));
-          } else if (z < 148) {
-            tmpCol.copy(jacketCol);
-          } else if (z < 154) {
-            tmpCol.copy(jacketCol).lerp(hoodCol, THREE.MathUtils.smoothstep(z, 148, 154));
-          } else {
-            tmpCol.copy(hoodCol);
-          }
-          colors[i * 3] = tmpCol.r;
-          colors[i * 3 + 1] = tmpCol.g;
-          colors[i * 3 + 2] = tmpCol.b;
-        }
-        child.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      }
-
-      const mats = Array.isArray(child.material) ? child.material : [child.material];
-      for (let m = 0; m < mats.length; m += 1) {
-        const mat = mats[m];
-        if (
-          mat instanceof THREE.MeshStandardMaterial ||
-          mat instanceof THREE.MeshPhysicalMaterial
-        ) {
-          if (mat.map) {
-            mat.map = neutralizeTexture(mat.map);
-          }
-          mat.vertexColors = true;
-          mat.color.setHex(0xffffff);
-          mat.roughness = 0.84;
-          mat.metalness = 0.06;
-          mat.envMapIntensity = 0.2;
-          mat.needsUpdate = true;
-        }
-      }
-    });
-  }
-
-  private retargetClipFromSource(
-    srcClip: THREE.AnimationClip,
-    sourceRig: PreparedGlbRig,
-    targetAllBones: Map<string, THREE.Object3D>,
-    targetRestWorldQuats: Map<THREE.Object3D, THREE.Quaternion>,
-    targetParentRestWorldQuats: Map<THREE.Object3D, THREE.Quaternion>,
-  ): THREE.AnimationClip {
-    const tracks: THREE.KeyframeTrack[] = [];
-    const preQ = new THREE.Quaternion();
-    const postQ = new THREE.Quaternion();
-    const srcQ = new THREE.Quaternion();
-    const outQ = new THREE.Quaternion();
-    const prevQ = new THREE.Quaternion();
-
-    for (let t = 0; t < srcClip.tracks.length; t += 1) {
-      const track = srcClip.tracks[t];
-      const dot = track.name.lastIndexOf('.');
-      if (dot <= 0) {
-        continue;
-      }
-      const prop = track.name.slice(dot + 1);
-      if (prop !== 'quaternion') {
-        continue;
-      }
-
-      const rawNode = track.name.slice(0, dot);
-      const clean = rawNode.toLowerCase().replace(/^mixamorig[:_]?/, '');
-      const srcBone = sourceRig.allBonesByCleanName.get(clean);
-      const dstBone = targetAllBones.get(clean);
-      if (!srcBone || !dstBone) {
-        continue;
-      }
-
-      const srcW = sourceRig.restWorldQuats.get(srcBone);
-      const srcPW = sourceRig.parentRestWorldQuats.get(srcBone);
-      const dstW = targetRestWorldQuats.get(dstBone);
-      const dstPW = targetParentRestWorldQuats.get(dstBone);
-      if (!srcW || !srcPW || !dstW || !dstPW) {
-        continue;
-      }
-
-      preQ.copy(dstPW).invert().multiply(srcPW);
-      postQ.copy(srcW).invert().multiply(dstW);
-
-      const srcVals = track.values;
-      const dstVals = new Float32Array(srcVals.length);
-      for (let i = 0; i < srcVals.length; i += 4) {
-        srcQ.set(srcVals[i], srcVals[i + 1], srcVals[i + 2], srcVals[i + 3]);
-        outQ.copy(preQ).multiply(srcQ).multiply(postQ).normalize();
-        if (i > 0 && outQ.dot(prevQ) < 0) {
-          outQ.set(-outQ.x, -outQ.y, -outQ.z, -outQ.w);
-        }
-        prevQ.copy(outQ);
-        dstVals[i] = outQ.x;
-        dstVals[i + 1] = outQ.y;
-        dstVals[i + 2] = outQ.z;
-        dstVals[i + 3] = outQ.w;
-      }
-
-      tracks.push(
-        new THREE.QuaternionKeyframeTrack(
-          `${dstBone.name}.quaternion`,
-          track.times.slice(),
-          dstVals,
-        ),
-      );
-    }
-
-    return new THREE.AnimationClip(srcClip.name, srcClip.duration, tracks);
-  }
-
-  private prepareGlbRig(
-    asset: LoadedGlbAsset,
-    targetHeight: number,
-    yawOffset: number,
-    scaleMultiplier: number,
-    yOffset: number,
-    styleKind: 'civilian' | 'explorer',
-    sourceClipsRig: PreparedGlbRig | null,
-  ): PreparedGlbRig {
-    const extraTextures: THREE.Texture[] = [];
-    if (styleKind === 'civilian') {
-      this.polishCivilianMaterials(asset.scene);
-    } else {
-      this.restyleExplorerAsCasual(asset.scene, extraTextures);
-    }
 
     // Detached normalization BEFORE parenting to glbRootGroup/this.root so player pier height
     // never shifts Box3.min.y, using precise=true so SkinnedMesh bone transforms apply cleanly.
+    const targetHeight = 1.75;
     asset.scene.removeFromParent();
     asset.scene.position.set(0, 0, 0);
     asset.scene.scale.setScalar(1);
-    asset.scene.rotation.set(0, yawOffset, 0);
+    asset.scene.rotation.set(0, options.yawOffset ?? Math.PI, 0);
     asset.scene.updateMatrixWorld(true);
     asset.scene.traverse((child) => {
       if (child instanceof THREE.SkinnedMesh && child.skeleton) {
@@ -974,7 +705,7 @@ export class SurvivorMesh {
     if (hasCmAncestor && autoScale < 0.05) {
       autoScale *= 100;
     }
-    const finalScale = autoScale * scaleMultiplier;
+    const finalScale = autoScale * (options.scale ?? 1.0);
     asset.scene.scale.setScalar(finalScale);
     asset.scene.updateMatrixWorld(true);
     asset.scene.traverse((child) => {
@@ -985,13 +716,11 @@ export class SurvivorMesh {
 
     this.tmpBox3.setFromObject(asset.scene, true);
     const groundOffsetY = Number.isFinite(this.tmpBox3.min.y) ? -this.tmpBox3.min.y : 0;
-    asset.scene.position.set(0, groundOffsetY + yOffset, 0);
+    asset.scene.position.set(0, groundOffsetY + (options.yOffset ?? 0), 0);
     asset.scene.updateMatrixWorld(true);
 
     // Discover skeleton bones & snapshot detached canonical REST transforms (+Z forward)
     const bones = discoverGlbBones(asset.scene);
-    const allBonesByCleanName = new Map<string, THREE.Object3D>();
-    const restLocalQuats = new Map<THREE.Object3D, THREE.Quaternion>();
     const restLocalPositions = new Map<THREE.Object3D, THREE.Vector3>();
     const restWorldQuats = new Map<THREE.Object3D, THREE.Quaternion>();
     const parentRestWorldQuats = new Map<THREE.Object3D, THREE.Quaternion>();
@@ -1000,11 +729,6 @@ export class SurvivorMesh {
       if (!obj.name) {
         return;
       }
-      const clean = obj.name.toLowerCase().replace(/^mixamorig[:_]?/, '');
-      if (!allBonesByCleanName.has(clean)) {
-        allBonesByCleanName.set(clean, obj);
-      }
-      restLocalQuats.set(obj, obj.quaternion.clone());
       restLocalPositions.set(obj, obj.position.clone());
       const worldQ = new THREE.Quaternion();
       const parentQ = new THREE.Quaternion();
@@ -1031,95 +755,17 @@ export class SurvivorMesh {
     const mixer = asset.mixer ?? new THREE.AnimationMixer(asset.scene);
     mixer.stopAllAction();
 
-    let idleAction: THREE.AnimationAction | null = null;
-    let walkAction: THREE.AnimationAction | null = null;
-    let runAction: THREE.AnimationAction | null = null;
-    let idleGroundY = 0;
-    let walkGroundY = 0;
-    let runGroundY = 0;
-
-    if (sourceClipsRig) {
-      const findSourceClip = (keywords: readonly string[]): THREE.AnimationClip | null => {
-        const clips = sourceClipsRig.asset.animations;
-        for (let k = 0; k < keywords.length; k += 1) {
-          const kw = keywords[k];
-          for (let i = 0; i < clips.length; i += 1) {
-            const lower = clips[i].name.toLowerCase();
-            if (!/t[-_]?pose/.test(lower) && lower.includes(kw)) {
-              return clips[i];
-            }
-          }
-        }
-        return null;
-      };
-
-      const bindRetargeted = (keywords: readonly string[]): THREE.AnimationAction | null => {
-        const srcClip = findSourceClip(keywords);
-        if (!srcClip) {
-          return null;
-        }
-        const retargeted = this.retargetClipFromSource(
-          srcClip,
-          sourceClipsRig,
-          allBonesByCleanName,
-          restWorldQuats,
-          parentRestWorldQuats,
-        );
-        return mixer.clipAction(retargeted);
-      };
-
-      idleAction = bindRetargeted(['idle', 'stand', 'breath']);
-      walkAction = bindRetargeted(['walk']);
-      runAction = bindRetargeted(['run', 'sprint']);
-
-      const measureClipGroundY = (action: THREE.AnimationAction | null): number => {
-        if (!action) {
-          return 0;
-        }
-        const dur = Math.max(0.05, action.getClip().duration);
-        action.reset();
-        action.enabled = true;
-        action.setEffectiveTimeScale(1);
-        action.setEffectiveWeight(1);
-        action.play();
-
-        let lowestMinY = Infinity;
-        for (let k = 0; k < 5; k += 1) {
-          mixer.setTime((k / 5) * dur);
-          asset.scene.updateMatrixWorld(true);
-          asset.scene.traverse((child) => {
-            if (child instanceof THREE.SkinnedMesh && child.skeleton) {
-              child.skeleton.update();
-            }
-          });
-          this.tmpBox3.setFromObject(asset.scene, true);
-          if (Number.isFinite(this.tmpBox3.min.y)) {
-            lowestMinY = Math.min(lowestMinY, this.tmpBox3.min.y);
-          }
-        }
-        action.stop();
-        return Number.isFinite(lowestMinY) && lowestMinY > 0.002 && lowestMinY < 0.25
-          ? -lowestMinY
-          : 0;
-      };
-
-      idleGroundY = measureClipGroundY(idleAction);
-      walkGroundY = measureClipGroundY(walkAction);
-      runGroundY = measureClipGroundY(runAction);
-    } else {
-      let nativeIdle = findGlbAction(asset.actions, ['idle', 'stand', 'breath']) ?? null;
-      if (!nativeIdle) {
-        for (const action of asset.actions.values()) {
-          if (!/t[-_]?pose/i.test(action.getClip().name)) {
-            nativeIdle = action;
-            break;
-          }
+    let idleAction = findGlbAction(asset.actions, ['idle', 'stand', 'breath']) ?? null;
+    if (!idleAction) {
+      for (const action of asset.actions.values()) {
+        if (!/t[-_]?pose/i.test(action.getClip().name)) {
+          idleAction = action;
+          break;
         }
       }
-      idleAction = nativeIdle;
-      walkAction = findGlbAction(asset.actions, ['walk']) ?? null;
-      runAction = findGlbAction(asset.actions, ['run', 'sprint']) ?? null;
     }
+    const walkAction = findGlbAction(asset.actions, ['walk']) ?? null;
+    const runAction = findGlbAction(asset.actions, ['run', 'sprint']) ?? null;
 
     const initAction = (action: THREE.AnimationAction | null, initialWeight: number): void => {
       if (!action) {
@@ -1137,16 +783,14 @@ export class SurvivorMesh {
     initAction(runAction, 0);
     mixer.update(0);
 
-    asset.scene.visible = false;
+    asset.scene.visible = true;
     this.glbRootGroup.add(asset.scene);
     this.glbRootGroup.updateMatrixWorld(true);
 
-    return {
+    this.glbRig = {
       asset,
       mixer,
       bones,
-      allBonesByCleanName,
-      restLocalQuats,
       restLocalPositions,
       restWorldQuats,
       parentRestWorldQuats,
@@ -1155,21 +799,24 @@ export class SurvivorMesh {
       idleAction,
       walkAction,
       runAction,
-      idleGroundY,
-      walkGroundY,
-      runGroundY,
-      extraTextures,
     };
+
+    this.glbWeightIdle = 1;
+    this.glbWeightWalk = 0;
+    this.glbWeightRun = 0;
+    this.glbSeatedBlend = 0;
+    this.glbBoatSeatedBlend = 0;
+    this.glbSwimIdleBlend = 0;
+    this.glbSwimStrokeBlend = 0;
+    this.glbJumpBlend = 0;
+    this.glbFishingBlend = 0;
+    this.glbCookingBlend = 0;
+
+    this.applyActiveCharacterRig();
   }
 
   private getActiveGlbRig(): PreparedGlbRig | null {
-    if (this.characterModelMode === 'stylized') {
-      return null;
-    }
-    if (this.characterModelMode === 'explorer') {
-      return this.explorerRig ?? this.civilianRig;
-    }
-    return this.civilianRig ?? this.explorerRig;
+    return this.characterModelMode === 'glb' ? this.glbRig : null;
   }
 
   public isUsingGlbModel(): boolean {
@@ -1197,11 +844,8 @@ export class SurvivorMesh {
 
   private applyActiveCharacterRig(): void {
     const activeRig = this.getActiveGlbRig();
-    if (this.civilianRig) {
-      this.civilianRig.asset.scene.visible = activeRig === this.civilianRig;
-    }
-    if (this.explorerRig) {
-      this.explorerRig.asset.scene.visible = activeRig === this.explorerRig;
+    if (this.glbRig) {
+      this.glbRig.asset.scene.visible = true;
     }
 
     const useGlb = activeRig !== null;
@@ -1749,10 +1393,8 @@ export class SurvivorMesh {
       this.rightElbowPivot.add(this.torchMount);
     }
 
-    this.disposePreparedRig(this.civilianRig);
-    this.civilianRig = null;
-    this.disposePreparedRig(this.explorerRig);
-    this.explorerRig = null;
+    this.disposePreparedRig(this.glbRig);
+    this.glbRig = null;
 
     this.root.removeFromParent();
     for (let i = 0; i < this.geometries.length; i += 1) {
@@ -1769,15 +1411,9 @@ export class SurvivorMesh {
     if (!rig) {
       return;
     }
-    rig.restLocalQuats.clear();
     rig.restLocalPositions.clear();
     rig.restWorldQuats.clear();
     rig.parentRestWorldQuats.clear();
-    rig.allBonesByCleanName.clear();
-    for (let i = 0; i < rig.extraTextures.length; i += 1) {
-      rig.extraTextures[i].dispose();
-    }
-    rig.extraTextures.length = 0;
     rig.mixer.stopAllAction();
     rig.mixer.uncacheRoot(rig.asset.scene);
     rig.asset.dispose();
@@ -2032,19 +1668,7 @@ export class SurvivorMesh {
       deltaSeconds,
     );
 
-    const locoGroundY =
-      rig.idleGroundY * this.glbWeightIdle +
-      rig.walkGroundY * this.glbWeightWalk +
-      rig.runGroundY * this.glbWeightRun;
-    const fullBodyWeight = Math.min(
-      1,
-      this.glbSeatedBlend +
-        this.glbBoatSeatedBlend +
-        this.glbSwimIdleBlend +
-        this.glbSwimStrokeBlend +
-        this.glbJumpBlend,
-    );
-    let glbRootY = locoGroundY * (1 - fullBodyWeight);
+    let glbRootY = 0;
     this.glbRootGroup.rotation.set(0, 0, 0);
 
     // 3. Full-body post-mixer poses (Seated, Boat/Rover Seated, Swimming, Jump, Land squash)
