@@ -20,6 +20,12 @@ const MIN_CAMERA_DISTANCE = 0.72;
 const SPRING_PULL_IN_SPEED = 26.0;
 const SPRING_EASE_OUT_SPEED = 6.5;
 
+export interface BoatFollowOptions {
+  active: boolean;
+  boatYaw: number;
+  forwardSpeed: number;
+}
+
 export class ThirdPersonCamera {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly pivot = new THREE.Vector3();
@@ -31,8 +37,11 @@ export class ThirdPersonCamera {
 
   private baseDistance = 5.4;
   private zoomOffset = 0;
+  private modeDistanceOffset = 0;
+  private modePivotYOffset = 0;
   private springDistance = 5.4;
   private lookSensitivity = 1.0;
+  private timeSinceLookInput = 10.0;
 
   constructor(camera: THREE.PerspectiveCamera, initialPlayerPos: THREE.Vector3) {
     this.camera = camera;
@@ -85,8 +94,12 @@ export class ThirdPersonCamera {
     this.currentYaw = camYaw;
     this.currentPitch = 0.25;
 
-    this.pivot.set(playerPos.x, playerPos.y + SHOULDER_HEIGHT, playerPos.z);
-    this.springDistance = this.baseDistance + this.zoomOffset;
+    this.pivot.set(
+      playerPos.x,
+      playerPos.y + SHOULDER_HEIGHT + this.modePivotYOffset,
+      playerPos.z,
+    );
+    this.springDistance = this.baseDistance + this.zoomOffset + this.modeDistanceOffset;
 
     this.computeOrbitPosition(
       this.pivot,
@@ -104,12 +117,13 @@ export class ThirdPersonCamera {
     outPos: THREE.Vector3,
     outLook: THREE.Vector3,
   ): void {
-    outLook.set(playerPos.x, playerPos.y + SHOULDER_HEIGHT, playerPos.z);
+    outLook.set(playerPos.x, playerPos.y + SHOULDER_HEIGHT + this.modePivotYOffset, playerPos.z);
     this.computeOrbitPosition(outLook, this.springDistance, outPos, collisionWorld);
   }
 
   public applyLookInput(input: InputState): void {
     if (input.lookDeltaX !== 0 || input.lookDeltaY !== 0) {
+      this.timeSinceLookInput = 0;
       this.currentYaw -= input.lookDeltaX * LOOK_SENSITIVITY_X * this.lookSensitivity;
       this.currentPitch = THREE.MathUtils.clamp(
         this.currentPitch + input.lookDeltaY * LOOK_SENSITIVITY_Y * this.lookSensitivity,
@@ -132,15 +146,49 @@ export class ThirdPersonCamera {
     playerPos: THREE.Vector3,
     input: InputState | null,
     collisionWorld?: CollisionWorld,
+    boatFollow?: BoatFollowOptions,
   ): void {
     if (input !== null) {
       this.applyLookInput(input);
     }
 
     const dt = Math.min(deltaSeconds, 0.05);
-    this.pivot.set(playerPos.x, playerPos.y + SHOULDER_HEIGHT, playerPos.z);
+    this.timeSinceLookInput = Math.min(10, this.timeSinceLookInput + dt);
 
-    const desiredDist = this.baseDistance + this.zoomOffset;
+    const isBoating = boatFollow?.active === true;
+    this.modeDistanceOffset = THREE.MathUtils.damp(
+      this.modeDistanceOffset,
+      isBoating ? 1.9 : 0,
+      6.0,
+      dt,
+    );
+    this.modePivotYOffset = THREE.MathUtils.damp(
+      this.modePivotYOffset,
+      isBoating ? 0.12 : 0,
+      6.0,
+      dt,
+    );
+
+    if (
+      isBoating &&
+      boatFollow &&
+      boatFollow.forwardSpeed > 1.5 &&
+      this.timeSinceLookInput > 1.8
+    ) {
+      const targetCamYaw = boatFollow.boatYaw - Math.PI;
+      let diff = targetCamYaw - this.currentYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.currentYaw += diff * (1 - Math.exp(-1.4 * dt));
+    }
+
+    this.pivot.set(
+      playerPos.x,
+      playerPos.y + SHOULDER_HEIGHT + this.modePivotYOffset,
+      playerPos.z,
+    );
+
+    const desiredDist = this.baseDistance + this.zoomOffset + this.modeDistanceOffset;
     this.computeOrbitPosition(
       this.pivot,
       desiredDist,

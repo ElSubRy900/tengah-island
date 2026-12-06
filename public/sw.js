@@ -1,5 +1,11 @@
-const CACHE_NAME = 'tengah-island-runtime-v1.0.0';
-const SHELL_ASSETS = ['./manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CACHE_NAME = 'tengah-v1.1';
+const SHELL_ASSETS = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/icon-192.png',
+  '/icon-512.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -27,6 +33,9 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') {
     return;
   }
+  if (request.cache === 'only-if-cached' && request.mode !== 'same-origin') {
+    return;
+  }
 
   let url;
   try {
@@ -39,9 +48,16 @@ self.addEventListener('fetch', (event) => {
   }
 
   const isNavigation = request.mode === 'navigate';
+  const dest = request.destination;
+  const isCodeAsset =
+    isNavigation ||
+    dest === 'document' ||
+    dest === 'script' ||
+    dest === 'style' ||
+    /\.(?:html|js|mjs|css)$/i.test(url.pathname);
 
   event.respondWith(
-    (isNavigation ? fetch(request, { cache: 'no-cache' }) : fetch(request))
+    (isCodeAsset ? fetch(request, { cache: 'no-store' }) : fetch(request))
       .then((response) => {
         if (response && response.ok && response.type === 'basic') {
           const copy = response.clone();
@@ -58,7 +74,7 @@ self.addEventListener('fetch', (event) => {
           return cached;
         }
         if (isNavigation) {
-          return (await caches.match('./')) || (await caches.match('/index.html'));
+          return (await caches.match('/')) || (await caches.match('/index.html'));
         }
         return new Response('', { status: 503, statusText: 'Offline' });
       }),

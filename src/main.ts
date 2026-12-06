@@ -26,7 +26,10 @@ import {
 import { InputManager } from './input/InputManager';
 import type { InputState } from './input/InputState';
 import { PlayerController } from './player/PlayerController';
-import { ThirdPersonCamera } from './player/ThirdPersonCamera';
+import {
+  type BoatFollowOptions,
+  ThirdPersonCamera,
+} from './player/ThirdPersonCamera';
 import { CompassOverlay } from './ui/CompassOverlay';
 import { HudOverlay } from './ui/HudOverlay';
 import { RescueModal } from './ui/RescueModal';
@@ -34,6 +37,11 @@ import { SurvivalModalOverlay } from './ui/SurvivalModalOverlay';
 import { type SettingsSnapshot, TitleScreen } from './ui/TitleScreen';
 import { TouchControlsOverlay } from './ui/TouchControlsOverlay';
 import { type WorldMapData, WorldMapModal } from './ui/WorldMapModal';
+import {
+  type BoatMapPose,
+  type BoatUpdateResult,
+  CoastalBoat,
+} from './vehicles/CoastalBoat';
 import type { TimePreset } from './world/AtmosphereSystem';
 import { IslandWorld } from './world/IslandWorld';
 import type { FerryMapPose } from './world/RescueFerry';
@@ -49,16 +57,27 @@ type AppMode = 'title' | 'transition' | 'playing';
 
 const TRANSITION_DURATION_SEC = 0.75;
 const WAYPOINT_ARRIVAL_DIST_SQ = 25.0; // 5m radius
+const SW_UPDATE_THROTTLE_MS = 15000;
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    try {
-      void navigator.serviceWorker.register('/sw.js').catch(() => {});
-    } catch {
-      // Ignore service worker registration errors
-    }
-  });
-}
+let swRegistration: ServiceWorkerRegistration | null = null;
+let lastSwUpdateCheckMs = 0;
+let swReloading = false;
+
+const checkServiceWorkerUpdate = (): void => {
+  if (!swRegistration) {
+    return;
+  }
+  const now = Date.now();
+  if (now - lastSwUpdateCheckMs < SW_UPDATE_THROTTLE_MS) {
+    return;
+  }
+  lastSwUpdateCheckMs = now;
+  try {
+    void swRegistration.update().catch(() => {});
+  } catch {
+    // Ignore update check failures while offline
+  }
+};
 
 const canvasMount = document.getElementById('canvas-mount');
 const hudRoot = document.getElementById('hud-root');
@@ -88,6 +107,7 @@ soundSystem.setOnContextReady((ctx, masterGain) => {
 
 let activeCamera: THREE.PerspectiveCamera | null = null;
 let thirdPersonCamera: ThirdPersonCamera | null = null;
+let coastalBoat: CoastalBoat | null = null;
 let engine: Engine | null = null;
 let inputManager: InputManager | null = null;
 let hud: HudOverlay | null = null;
@@ -97,6 +117,7 @@ const compass = new CompassOverlay(hudRoot);
 
 let appMode: AppMode = 'title';
 let photoModeActive = false;
+let isPilotingBoat = false;
 let aerialAngle = 0.52;
 let transitionElapsed = 0;
 
@@ -104,13 +125,15 @@ let wasStarryNight = false;
 let lastTorchVisualState = false;
 let lastZoneCheckSeconds = -1;
 let lastElapsedSeconds = 0;
+let offshoreToastCooldown = 0;
 let nearestInteractable: PickupPlacement | null = null;
 let nearestMissionInteract: MissionInteractCandidate | null = null;
+let nearestBoatBoardReady = false;
 let lastPromptIdSent: string | null = null;
 let lastPromptTextSent: string | null = null;
 let wasFerryDocked = false;
 
-// Pre-allocated scratch vectors (zero per-frame allocations)
+// Pre-allocated scratch vectors & structs (zero per-frame allocations)
 const titleFocusPos = new THREE.Vector3(0, 4, 0);
 const aerialLookTarget = new THREE.Vector3(0, 7.5, -4);
 const aerialCamPos = new THREE.Vector3();
@@ -120,6 +143,10 @@ const transitionEndPos = new THREE.Vector3();
 const transitionEndLook = new THREE.Vector3();
 const transitionCurPos = new THREE.Vector3();
 const transitionCurLook = new THREE.Vector3();
+const boatSeatScratch = new THREE.Vector3();
+const boatBowOriginScratch = new THREE.Vector3();
+const boatBowForwardScratch = new THREE.Vector3();
+const disembarkScratch = new THREE.Vector3();
 
 const ferryMapPoseScratch: FerryMapPose = {
   x: 0,
@@ -128,20 +155,53 @@ const ferryMapPoseScratch: FerryMapPose = {
   docked: false,
 };
 
+const boatFerryPoseScratch: FerryMapPose = {
+  x: 0,
+  z: 0,
+  yaw: 0,
+  docked: false,
+};
+
+const boatMapPoseScratch: BoatMapPose = {
+  x: 0,
+  z: 0,
+  yaw: 0,
+  piloted: false,
+};
+
+const boatUpdateScratch: BoatUpdateResult = {
+  speed: 0,
+  speedNorm: 0,
+  boosting: false,
+  hullBumpIntensity: 0,
+  offshoreCurrent: false,
+};
+
+const boatFollowScratch: BoatFollowOptions = {
+  active: false,
+  boatYaw: 0,
+  forwardSpeed: 0,
+};
+
 const interactPromptScratch = {
   id: '',
   text: '',
   isNote: false,
   isMission: false,
+  isBoat: false,
 };
 
 const survivalUpdateScratch: SurvivalUpdateOptions = {
   isSprinting: false,
   isMoving: false,
+  isSwimming: false,
   torchOn: false,
   playerX: 0,
   playerZ: 0,
   playerYaw: 0,
+  boatX: undefined,
+  boatZ: undefined,
+  boatYaw: undefined,
   timePreset: 'sunset',
   timeOfDay: 0.5,
 };
@@ -156,6 +216,7 @@ const worldMapDataScratch: WorldMapData = {
   questMarkers: missionSystem.getActiveMarkers(),
   objectiveText: missionSystem.getObjectiveText(false),
   ferryPos: null,
+  boatPos: null,
 };
 
 const populateWorldMapScratch = (): WorldMapData => {
@@ -170,6 +231,9 @@ const populateWorldMapScratch = (): WorldMapData => {
   worldMapDataScratch.objectiveText = missionSystem.getObjectiveText(ferryDocked);
   worldMapDataScratch.ferryPos = islandWorld.copyRescueFerryMapPose(ferryMapPoseScratch)
     ? ferryMapPoseScratch
+    : null;
+  worldMapDataScratch.boatPos = coastalBoat
+    ? coastalBoat.copyMapPose(boatMapPoseScratch, isPilotingBoat)
     : null;
   return worldMapDataScratch;
 };
@@ -234,6 +298,11 @@ const flushSaveNow = (): void => {
   survivalState.playerX = player.position.x;
   survivalState.playerZ = player.position.z;
   survivalState.playerYaw = player.getYaw();
+  if (coastalBoat) {
+    survivalState.boatX = coastalBoat.position.x;
+    survivalState.boatZ = coastalBoat.position.z;
+    survivalState.boatYaw = coastalBoat.yaw;
+  }
   survivalState.torchOn = player.isTorchEnabled();
   survivalState.timePreset = islandWorld.getTimePreset();
   survivalState.weatherMode = islandWorld.getWeatherMode();
@@ -243,6 +312,36 @@ const flushSaveNow = (): void => {
   }
   survivalState.saveNow();
 };
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);
+
+  window.addEventListener('load', () => {
+    try {
+      void navigator.serviceWorker
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .then((reg) => {
+          swRegistration = reg;
+          lastSwUpdateCheckMs = Date.now();
+          void reg.update().catch(() => {});
+        })
+        .catch(() => {});
+    } catch {
+      // Ignore service worker registration errors
+    }
+  });
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadControllerAtBoot || swReloading) {
+      return;
+    }
+    swReloading = true;
+    if (appMode !== 'title') {
+      flushSaveNow();
+    }
+    window.location.reload();
+  });
+}
 
 const persistSettings = (): void => {
   writeGameSettings(gameSettings);
@@ -272,7 +371,57 @@ const syncGameplayPaused = (): void => {
   inputManager?.setGameplayPaused(paused);
 };
 
+const boardBoat = (): void => {
+  if (!coastalBoat || isPilotingBoat) {
+    return;
+  }
+  isPilotingBoat = true;
+  nearestBoatBoardReady = false;
+  nearestInteractable = null;
+  nearestMissionInteract = null;
+  lastPromptIdSent = null;
+  lastPromptTextSent = null;
+  player.setPilotingBoat(true);
+  touchControls.setPilotingBoat(true);
+  touchControls.setSprintToggled(false);
+  soundSystem.playBoatBoard();
+};
+
+const disembarkBoat = (): void => {
+  if (!coastalBoat || !isPilotingBoat) {
+    return;
+  }
+  const spot = coastalBoat.computeSafeDisembarkSpot(
+    islandWorld.collisionWorld,
+    disembarkScratch,
+  );
+  isPilotingBoat = false;
+  player.setPilotingBoat(false);
+  touchControls.setPilotingBoat(false);
+  touchControls.setSprintToggled(false);
+  soundSystem.updateBoatEngine(false, 0, false);
+  coastalBoat.setBowLampGlow(0);
+  player.teleportTo(spot.x, spot.z, coastalBoat.yaw, islandWorld.collisionWorld);
+  if (!spot.onLandOrPier) {
+    soundSystem.playWaterEntrySplash();
+  }
+  lastPromptIdSent = null;
+  lastPromptTextSent = null;
+  touchControls.setInteractPrompt(null);
+  flushSaveNow();
+};
+
 const resetRunState = (): void => {
+  if (isPilotingBoat) {
+    isPilotingBoat = false;
+    player.setPilotingBoat(false);
+    touchControls.setPilotingBoat(false);
+    touchControls.setSprintToggled(false);
+    soundSystem.updateBoatEngine(false, 0, false);
+  }
+  coastalBoat?.resetToHome();
+  coastalBoat?.setBowLampGlow(0);
+
   survivalState.resetProgress();
   islandWorld.setTimePreset('sunset', true);
   islandWorld.setWeatherMode('clear', true);
@@ -299,6 +448,7 @@ const resetRunState = (): void => {
 
   nearestInteractable = null;
   nearestMissionInteract = null;
+  nearestBoatBoardReady = false;
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   touchControls.setInteractPrompt(null);
@@ -336,9 +486,14 @@ const enterGameplay = (isNewVoyage: boolean): void => {
     transitionStartLook.copy(player.position);
   }
 
+  const snapPos =
+    isPilotingBoat && coastalBoat ? coastalBoat.position : player.position;
+  const snapYaw =
+    isPilotingBoat && coastalBoat ? coastalBoat.yaw : player.getYaw();
+
   thirdPersonCamera?.snapToTarget(
-    player.position,
-    player.getYaw(),
+    snapPos,
+    snapYaw,
     islandWorld.collisionWorld,
   );
   // Restore exact transition start pose until transition interpolates into thirdPersonCamera
@@ -354,6 +509,7 @@ const enterGameplay = (isNewVoyage: boolean): void => {
   hud?.setVisible(true);
   compass.setVisible(true);
   touchControls.setVisible(true);
+  touchControls.setPilotingBoat(isPilotingBoat);
   hud?.startControlsHint();
   syncWaypointUi();
   syncMissionUi();
@@ -395,6 +551,7 @@ const exitPhotoMode = (): void => {
 };
 
 const returnToTitleScreen = (): void => {
+  soundSystem.updateBoatEngine(false, 0, false);
   flushSaveNow();
   exitPhotoMode();
   survivalModal.closeAll();
@@ -403,6 +560,7 @@ const returnToTitleScreen = (): void => {
   titleScreen.closeSettings();
   nearestInteractable = null;
   nearestMissionInteract = null;
+  nearestBoatBoardReady = false;
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   touchControls.setInteractPrompt(null);
@@ -728,7 +886,19 @@ const gameWorld: WorldScene = {
     const textures = islandWorld.getTextures();
     if (textures) {
       missionSystem.init(scene, islandWorld.collisionWorld, textures);
+      coastalBoat = new CoastalBoat(textures);
+      scene.add(coastalBoat.root);
+      if (survivalState.hasSavedBoatPose) {
+        coastalBoat.setPose(
+          survivalState.boatX,
+          survivalState.boatZ,
+          survivalState.boatYaw,
+        );
+      } else {
+        coastalBoat.resetToHome();
+      }
     }
+
     const savedStage = survivalState.missionStage;
     missionSystem.syncFromState(
       savedStage,
@@ -774,6 +944,13 @@ const gameWorld: WorldScene = {
 
   update(deltaSeconds: number, elapsedSeconds: number): void {
     lastElapsedSeconds = elapsedSeconds;
+    if (offshoreToastCooldown > 0) {
+      offshoreToastCooldown = Math.max(0, offshoreToastCooldown - deltaSeconds);
+    }
+
+    const ferryPoseRef = islandWorld.copyRescueFerryMapPose(boatFerryPoseScratch)
+      ? boatFerryPoseScratch
+      : null;
 
     if (appMode === 'title') {
       aerialAngle += deltaSeconds * 0.052;
@@ -789,6 +966,15 @@ const gameWorld: WorldScene = {
         activeCamera.position.copy(aerialCamPos);
         activeCamera.lookAt(aerialLookTarget);
       }
+      coastalBoat?.update(
+        deltaSeconds,
+        elapsedSeconds,
+        null,
+        false,
+        islandWorld.collisionWorld,
+        ferryPoseRef,
+        boatUpdateScratch,
+      );
       islandWorld.update(deltaSeconds, elapsedSeconds, titleFocusPos);
       const atmTitle = islandWorld.getAtmosphereState();
       const weatherTitle = islandWorld.getWeatherState();
@@ -828,6 +1014,15 @@ const gameWorld: WorldScene = {
           activeCamera.lookAt(transitionCurLook);
         }
 
+        coastalBoat?.update(
+          deltaSeconds,
+          elapsedSeconds,
+          null,
+          false,
+          islandWorld.collisionWorld,
+          ferryPoseRef,
+          boatUpdateScratch,
+        );
         islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
         scavengeSystem.update(elapsedSeconds, player.position);
         missionSystem.update(
@@ -863,7 +1058,9 @@ const gameWorld: WorldScene = {
       rescueModal.isOpen;
 
     if (frameInput.interactQueued && !anyModalOpen && !photoModeActive) {
-      if (nearestMissionInteract !== null) {
+      if (isPilotingBoat) {
+        disembarkBoat();
+      } else if (nearestMissionInteract !== null) {
         const missionTarget = nearestMissionInteract;
         switch (missionTarget.action) {
           case 'collect_fuse': {
@@ -1009,6 +1206,8 @@ const gameWorld: WorldScene = {
         lastPromptIdSent = null;
         lastPromptTextSent = null;
         touchControls.setInteractPrompt(null);
+      } else if (nearestBoatBoardReady && coastalBoat) {
+        boardBoat();
       }
     }
 
@@ -1017,17 +1216,119 @@ const gameWorld: WorldScene = {
     const camPitch = thirdPersonCamera ? thirdPersonCamera.pitch : 0.25;
     const nightFactor = atmBefore ? atmBefore.nightFactor : 0.08;
 
-    player.update(
+    coastalBoat?.update(
       deltaSeconds,
       elapsedSeconds,
-      frameInput,
-      camYaw,
-      camPitch,
-      nightFactor,
+      anyModalOpen || photoModeActive ? null : frameInput,
+      isPilotingBoat,
       islandWorld.collisionWorld,
-      survivalState.canSprint(),
-      survivalState.torchBattery / 100,
+      ferryPoseRef,
+      boatUpdateScratch,
     );
+
+    if (isPilotingBoat && coastalBoat) {
+      coastalBoat.getSeatWorldPosition(boatSeatScratch);
+      player.updateSeatedInBoat(
+        deltaSeconds,
+        elapsedSeconds,
+        boatSeatScratch,
+        coastalBoat.yaw,
+        coastalBoat.pitch,
+        coastalBoat.roll,
+        coastalBoat.steerVisual,
+        frameInput.torchToggleQueued,
+      );
+
+      coastalBoat.getBowLampWorldPose(boatBowOriginScratch, boatBowForwardScratch);
+      const bowPower = player.torch.updateFromExternalMount(
+        deltaSeconds,
+        boatBowOriginScratch,
+        boatBowForwardScratch,
+        nightFactor,
+        1.0,
+      );
+      coastalBoat.setBowLampGlow(bowPower);
+
+      soundSystem.updateBoatEngine(
+        !anyModalOpen && !photoModeActive,
+        boatUpdateScratch.speedNorm,
+        boatUpdateScratch.boosting,
+      );
+      if (boatUpdateScratch.hullBumpIntensity > 0) {
+        soundSystem.playBoatHullBump(boatUpdateScratch.hullBumpIntensity);
+      }
+
+      if (!anyModalOpen && !photoModeActive) {
+        survivalUpdateScratch.isSprinting = false;
+        survivalUpdateScratch.isMoving = Math.abs(boatUpdateScratch.speed) > 0.35;
+        survivalUpdateScratch.isSwimming = false;
+        survivalUpdateScratch.torchOn = false;
+        survivalUpdateScratch.playerX = player.position.x;
+        survivalUpdateScratch.playerZ = player.position.z;
+        survivalUpdateScratch.playerYaw = coastalBoat.yaw;
+        survivalUpdateScratch.boatX = coastalBoat.position.x;
+        survivalUpdateScratch.boatZ = coastalBoat.position.z;
+        survivalUpdateScratch.boatYaw = coastalBoat.yaw;
+        survivalUpdateScratch.timePreset = islandWorld.getTimePreset();
+        survivalUpdateScratch.timeOfDay = atmBefore ? atmBefore.timeOfDay : 0.5;
+        survivalState.update(deltaSeconds, survivalUpdateScratch);
+      }
+
+      boatFollowScratch.active = true;
+      boatFollowScratch.boatYaw = coastalBoat.yaw;
+      boatFollowScratch.forwardSpeed = boatUpdateScratch.speed;
+      thirdPersonCamera?.update(
+        deltaSeconds,
+        coastalBoat.position,
+        null,
+        islandWorld.collisionWorld,
+        boatFollowScratch,
+      );
+      islandWorld.update(deltaSeconds, elapsedSeconds, coastalBoat.position);
+    } else {
+      coastalBoat?.setBowLampGlow(0);
+      soundSystem.updateBoatEngine(false, 0, false);
+
+      player.update(
+        deltaSeconds,
+        elapsedSeconds,
+        frameInput,
+        camYaw,
+        camPitch,
+        nightFactor,
+        islandWorld.collisionWorld,
+        survivalState.canSprint(),
+        survivalState.torchBattery / 100,
+      );
+
+      if (!anyModalOpen && !photoModeActive) {
+        survivalUpdateScratch.isSprinting = player.isActuallySprinting;
+        survivalUpdateScratch.isMoving = player.horizontalSpeed > 0.35;
+        survivalUpdateScratch.isSwimming = player.isSwimming;
+        survivalUpdateScratch.torchOn = player.isTorchEnabled();
+        survivalUpdateScratch.playerX = player.position.x;
+        survivalUpdateScratch.playerZ = player.position.z;
+        survivalUpdateScratch.playerYaw = player.getYaw();
+        if (coastalBoat) {
+          survivalUpdateScratch.boatX = coastalBoat.position.x;
+          survivalUpdateScratch.boatZ = coastalBoat.position.z;
+          survivalUpdateScratch.boatYaw = coastalBoat.yaw;
+        }
+        survivalUpdateScratch.timePreset = islandWorld.getTimePreset();
+        survivalUpdateScratch.timeOfDay = atmBefore ? atmBefore.timeOfDay : 0.5;
+        survivalState.update(deltaSeconds, survivalUpdateScratch);
+      }
+
+      boatFollowScratch.active = false;
+      thirdPersonCamera?.update(
+        deltaSeconds,
+        player.position,
+        null,
+        islandWorld.collisionWorld,
+        boatFollowScratch,
+      );
+      islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
+    }
 
     if (frameInput.torchToggleQueued) {
       const torchEnabled = player.isTorchEnabled();
@@ -1035,25 +1336,13 @@ const gameWorld: WorldScene = {
       survivalState.setTorchOn(torchEnabled);
     }
 
-    if (!anyModalOpen && !photoModeActive) {
-      survivalUpdateScratch.isSprinting = player.isActuallySprinting;
-      survivalUpdateScratch.isMoving = player.horizontalSpeed > 0.35;
-      survivalUpdateScratch.torchOn = player.isTorchEnabled();
-      survivalUpdateScratch.playerX = player.position.x;
-      survivalUpdateScratch.playerZ = player.position.z;
-      survivalUpdateScratch.playerYaw = player.getYaw();
-      survivalUpdateScratch.timePreset = islandWorld.getTimePreset();
-      survivalUpdateScratch.timeOfDay = atmBefore ? atmBefore.timeOfDay : 0.5;
-      survivalState.update(deltaSeconds, survivalUpdateScratch);
+    const hitOffshoreCurrent = isPilotingBoat
+      ? boatUpdateScratch.offshoreCurrent
+      : player.consumeOffshoreCurrentWarning();
+    if (hitOffshoreCurrent && offshoreToastCooldown <= 0 && !anyModalOpen && !photoModeActive) {
+      offshoreToastCooldown = 4.5;
+      survivalModal.showToast('🌊 Strong offshore current', { durationMs: 2200 });
     }
-
-    thirdPersonCamera?.update(
-      deltaSeconds,
-      player.position,
-      null,
-      islandWorld.collisionWorld,
-    );
-    islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
 
     const ferryDocked = islandWorld.isRescueFerryDocked();
     if (ferryDocked && !wasFerryDocked) {
@@ -1075,61 +1364,107 @@ const gameWorld: WorldScene = {
       player.position,
       ferryDocked,
     );
+    const inBoatBoardRange =
+      !isPilotingBoat &&
+      coastalBoat !== null &&
+      coastalBoat.isPlayerInBoardRange(player.position);
 
-    if (anyModalOpen || photoModeActive) {
+    if (anyModalOpen || photoModeActive || isPilotingBoat) {
       nearestMissionInteract = null;
       nearestInteractable = null;
+      nearestBoatBoardReady = false;
     } else if (nearbyMission !== null) {
       if (nearbyMission.action === 'inspect_locked' && nearbyScavenge !== null) {
         nearestMissionInteract = null;
         nearestInteractable = nearbyScavenge;
+        nearestBoatBoardReady = false;
+      } else if (nearbyMission.action === 'inspect_locked' && inBoatBoardRange) {
+        nearestMissionInteract = null;
+        nearestInteractable = null;
+        nearestBoatBoardReady = true;
       } else {
         nearestMissionInteract = nearbyMission;
         nearestInteractable = null;
+        nearestBoatBoardReady = false;
       }
-    } else {
+    } else if (nearbyScavenge !== null) {
       nearestMissionInteract = null;
       nearestInteractable = nearbyScavenge;
+      nearestBoatBoardReady = false;
+    } else {
+      nearestMissionInteract = null;
+      nearestInteractable = null;
+      nearestBoatBoardReady = inBoatBoardRange;
     }
 
-    const nextPromptId = nearestMissionInteract
-      ? nearestMissionInteract.id
-      : nearestInteractable
-        ? nearestInteractable.id
-        : null;
-    const nextPromptText = nearestMissionInteract
-      ? nearestMissionInteract.promptText
-      : nearestInteractable
-        ? nearestInteractable.kind === 'lore'
-          ? 'Read Note'
-          : nearestInteractable.label
-        : null;
+    const nextPromptId =
+      anyModalOpen || photoModeActive
+        ? null
+        : isPilotingBoat
+          ? 'boat_disembark'
+          : nearestMissionInteract
+            ? nearestMissionInteract.id
+            : nearestInteractable
+              ? nearestInteractable.id
+              : nearestBoatBoardReady
+                ? 'boat_board'
+                : null;
+    const nextPromptText =
+      anyModalOpen || photoModeActive
+        ? null
+        : isPilotingBoat
+          ? 'Disembark'
+          : nearestMissionInteract
+            ? nearestMissionInteract.promptText
+            : nearestInteractable
+              ? nearestInteractable.kind === 'lore'
+                ? 'Read Note'
+                : nearestInteractable.label
+              : nearestBoatBoardReady
+                ? 'Board Skiff'
+                : null;
 
     if (nextPromptId !== lastPromptIdSent || nextPromptText !== lastPromptTextSent) {
       lastPromptIdSent = nextPromptId;
       lastPromptTextSent = nextPromptText;
-      if (nearestMissionInteract) {
+      if (nextPromptId === 'boat_disembark' && nextPromptText !== null) {
+        interactPromptScratch.id = 'boat_disembark';
+        interactPromptScratch.isNote = false;
+        interactPromptScratch.isMission = false;
+        interactPromptScratch.isBoat = true;
+        interactPromptScratch.text = nextPromptText;
+        touchControls.setInteractPrompt(interactPromptScratch);
+      } else if (nearestMissionInteract) {
         interactPromptScratch.id = nearestMissionInteract.id;
         interactPromptScratch.isNote = false;
         interactPromptScratch.isMission =
           nearestMissionInteract.isObjective ||
           nearestMissionInteract.action === 'board_ferry';
+        interactPromptScratch.isBoat = false;
         interactPromptScratch.text = nearestMissionInteract.promptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestInteractable) {
         interactPromptScratch.id = nearestInteractable.id;
         interactPromptScratch.isNote = nearestInteractable.kind === 'lore';
         interactPromptScratch.isMission = false;
+        interactPromptScratch.isBoat = false;
         interactPromptScratch.text = interactPromptScratch.isNote
           ? 'Read Note'
           : nearestInteractable.label;
+        touchControls.setInteractPrompt(interactPromptScratch);
+      } else if (nearestBoatBoardReady) {
+        interactPromptScratch.id = 'boat_board';
+        interactPromptScratch.isNote = false;
+        interactPromptScratch.isMission = false;
+        interactPromptScratch.isBoat = true;
+        interactPromptScratch.text = 'Board Skiff';
         touchControls.setInteractPrompt(interactPromptScratch);
       } else {
         touchControls.setInteractPrompt(null);
       }
     }
 
-    touchControls.setSprintExhausted(survivalState.isSprintExhausted);
+    touchControls.setSprintExhausted(!isPilotingBoat && survivalState.isSprintExhausted);
 
     const atmAfter = islandWorld.getAtmosphereState();
     const isStarryNight = atmAfter ? atmAfter.isStarryNight : false;
@@ -1143,8 +1478,10 @@ const gameWorld: WorldScene = {
     // Custom Waypoint Auto-Clear within 5m
     const wp = survivalState.waypoint;
     if (wp !== null) {
-      const wdx = wp.x - player.position.x;
-      const wdz = wp.z - player.position.z;
+      const refX = isPilotingBoat && coastalBoat ? coastalBoat.position.x : player.position.x;
+      const refZ = isPilotingBoat && coastalBoat ? coastalBoat.position.z : player.position.z;
+      const wdx = wp.x - refX;
+      const wdz = wp.z - refZ;
       if (wdx * wdx + wdz * wdz <= WAYPOINT_ARRIVAL_DIST_SQ) {
         survivalState.clearWaypoint();
         syncWaypointUi();
@@ -1156,12 +1493,18 @@ const gameWorld: WorldScene = {
       }
     }
 
+    const activePos = isPilotingBoat && coastalBoat ? coastalBoat.position : player.position;
     if (lastZoneCheckSeconds < 0 || elapsedSeconds - lastZoneCheckSeconds >= 0.1) {
       lastZoneCheckSeconds = elapsedSeconds;
-      hud?.setZone(getZoneName(player.position.x, player.position.z));
+      hud?.setZone(getZoneName(activePos.x, activePos.z));
     }
 
-    compass.update(camYaw, player.position.x, player.position.z, elapsedSeconds);
+    compass.setBoatPose(
+      coastalBoat ? coastalBoat.position.x : 0,
+      coastalBoat ? coastalBoat.position.z : 0,
+      coastalBoat !== null && !isPilotingBoat,
+    );
+    compass.update(camYaw, activePos.x, activePos.z, elapsedSeconds);
     syncHudSurvivalBars(false);
 
     const weatherState = islandWorld.getWeatherState();
@@ -1177,9 +1520,9 @@ const gameWorld: WorldScene = {
     soundSystem.update(
       deltaSeconds,
       elapsedSeconds,
-      player.position,
+      activePos,
       activeNightFactor,
-      player.consumeFootstep(),
+      isPilotingBoat ? null : player.consumeFootstep(),
       weatherState ?? undefined,
     );
     musicSystem.update(
@@ -1190,6 +1533,8 @@ const gameWorld: WorldScene = {
   },
 
   dispose(): void {
+    coastalBoat?.dispose();
+    coastalBoat = null;
     player.dispose();
     scavengeSystem.dispose();
     missionSystem.dispose();
@@ -1199,9 +1544,13 @@ const gameWorld: WorldScene = {
   },
 };
 
-const handleVisibilitySave = (): void => {
-  if (document.hidden && appMode !== 'title') {
-    flushSaveNow();
+const handleVisibilityChange = (): void => {
+  if (document.hidden) {
+    if (appMode !== 'title') {
+      flushSaveNow();
+    }
+  } else {
+    checkServiceWorkerUpdate();
   }
 };
 
@@ -1211,7 +1560,7 @@ const handlePageHideSave = (): void => {
   }
 };
 
-document.addEventListener('visibilitychange', handleVisibilitySave);
+document.addEventListener('visibilitychange', handleVisibilityChange);
 window.addEventListener('pagehide', handlePageHideSave);
 
 engine = new Engine({
@@ -1228,7 +1577,7 @@ engine.start();
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
-    document.removeEventListener('visibilitychange', handleVisibilitySave);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
     window.removeEventListener('pagehide', handlePageHideSave);
     if (appMode !== 'title') {
       flushSaveNow();

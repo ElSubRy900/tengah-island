@@ -115,6 +115,7 @@ export class SurvivorTorch {
     cameraPitch: number,
     nightFactor: number,
     batteryLevel = 1,
+    steadyOriginOverride?: THREE.Vector3,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     const targetPower = this.enabledValue ? 1 : 0;
@@ -130,10 +131,13 @@ export class SurvivorTorch {
     const aimYaw = playerYaw + clampedYawDiff;
     const aimPitch = THREE.MathUtils.clamp(-cameraPitch * 0.55 - 0.04, -0.45, 0.32);
 
-    this.mountGroup.rotation.set(0, 0, 0);
-    this.mountGroup.updateWorldMatrix(true, false);
-
-    this.originWorld.set(0, 0, 0.145).applyMatrix4(this.mountGroup.matrixWorld);
+    if (steadyOriginOverride) {
+      this.originWorld.copy(steadyOriginOverride);
+    } else {
+      this.mountGroup.rotation.set(0, 0, 0);
+      this.mountGroup.updateWorldMatrix(true, false);
+      this.originWorld.set(0, 0, 0.145).applyMatrix4(this.mountGroup.matrixWorld);
+    }
 
     const cosPitch = Math.cos(aimPitch);
     this.aimDir.set(
@@ -141,6 +145,9 @@ export class SurvivorTorch {
       Math.sin(aimPitch),
       Math.cos(aimYaw) * cosPitch,
     ).normalize();
+
+    this.spotLight.distance = 38;
+    this.spotLight.angle = Math.PI / 4.8;
 
     // Offset SpotLight slightly forward along aimDir so the beam illuminates cleanly ahead of the hand
     this.spotLight.position.copy(this.originWorld).addScaledVector(this.aimDir, 0.34);
@@ -160,6 +167,36 @@ export class SurvivorTorch {
       THREE.MathUtils.lerp(1.25, 3.2, lowBlend),
       this.powerLevel,
     );
+  }
+
+  public updateFromExternalMount(
+    deltaSeconds: number,
+    originWorld: THREE.Vector3,
+    forwardDirWorld: THREE.Vector3,
+    nightFactor: number,
+    batteryLevel = 1,
+  ): number {
+    const dt = Math.min(deltaSeconds, 0.05);
+    const targetPower = this.enabledValue ? 1 : 0;
+    this.powerLevel = THREE.MathUtils.damp(this.powerLevel, targetPower, 16, dt);
+
+    this.aimDir.copy(forwardDirWorld).normalize();
+    this.spotLight.distance = 68;
+    this.spotLight.angle = Math.PI / 4.2;
+    this.spotLight.position.copy(originWorld).addScaledVector(this.aimDir, 0.28);
+    this.targetWorld.copy(this.spotLight.position).addScaledVector(this.aimDir, 24.0);
+    this.spotLight.target.position.copy(this.targetWorld);
+    this.spotLight.target.updateMatrixWorld();
+
+    const bat = THREE.MathUtils.clamp(batteryLevel, 0, 1);
+    const lowBlend = bat > 0.15 ? 1.0 : THREE.MathUtils.clamp(bat / 0.15, 0, 1);
+    const beamScale = THREE.MathUtils.lerp(0.45, 1.0, lowBlend);
+
+    this.spotLight.color.copy(TORCH_COLOR_LOW).lerp(TORCH_COLOR_FULL, lowBlend);
+    this.spotLight.intensity =
+      this.powerLevel > 0.005 ? this.powerLevel * beamScale * (28.0 + 24.0 * nightFactor) : 0;
+    this.lensMat.emissiveIntensity = 0.05;
+    return this.powerLevel;
   }
 
   public dispose(): void {

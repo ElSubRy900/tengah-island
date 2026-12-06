@@ -30,6 +30,8 @@ export interface IslandPoi {
 export const ISLAND_WORLD_SIZE = 600;
 export const WATER_LEVEL = 0;
 export const MAX_WADING_DEPTH = -0.45;
+export const OFFSHORE_CURRENT_RADIUS = 330;
+export const OFFSHORE_HARD_RADIUS = 344;
 export const TOWN_ELEVATION = 2.0;
 
 export const PIER_BOUNDS = {
@@ -85,6 +87,12 @@ export const PLAYER_SPAWN = {
   x: 0,
   z: 85,
   yaw: Math.PI,
+} as const;
+
+export const BOAT_HOME_POSE = {
+  x: 4.15,
+  z: 100.2,
+  yaw: 0.0,
 } as const;
 
 export const ISLAND_POIS: readonly IslandPoi[] = [

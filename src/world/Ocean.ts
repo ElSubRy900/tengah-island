@@ -2,13 +2,91 @@ import * as THREE from 'three';
 import type { AtmosphereState } from './AtmosphereSystem';
 import {
   ISLAND_WORLD_SIZE,
+  WATER_LEVEL,
   createTerrainHeightTexture,
+  getTerrainHeight,
 } from './Terrain';
 
 export interface OceanOptions {
   sunDir: THREE.Vector3;
   fogColor: number | THREE.Color;
   fogDensity: number;
+}
+
+export interface OceanWaveSample {
+  height: number;
+  slopeX: number;
+  slopeZ: number;
+}
+
+interface GerstnerWaveSpec {
+  dirX: number;
+  dirZ: number;
+  k: number;
+  amplitude: number;
+  speed: number;
+}
+
+const GERSTNER_WAVES: readonly GerstnerWaveSpec[] = [
+  [0.21, 29.0, 0.16, 1.05],
+  [1.38, 19.3, 0.115, 1.32],
+  [2.29, 12.7, 0.075, 1.62],
+  [3.67, 8.9, 0.05, 1.98],
+  [4.53, 5.7, 0.032, 2.38],
+  [5.71, 3.8, 0.02, 2.85],
+].map(([angle, wavelength, amplitude, speed]) => ({
+  dirX: Math.cos(angle),
+  dirZ: Math.sin(angle),
+  k: (Math.PI * 2) / wavelength,
+  amplitude,
+  speed,
+}));
+
+function smoothstepOcean(edge0: number, edge1: number, x: number): number {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export function getOceanWaveHeight(x: number, z: number, elapsedSeconds: number): number {
+  const terrainY = getTerrainHeight(x, z);
+  const depthAtten = THREE.MathUtils.lerp(0.18, 1.0, smoothstepOcean(-0.25, 2.2, -terrainY));
+  let y = WATER_LEVEL;
+  for (let i = 0; i < GERSTNER_WAVES.length; i += 1) {
+    const w = GERSTNER_WAVES[i];
+    const phase = w.k * (w.dirX * x + w.dirZ * z) + w.speed * elapsedSeconds;
+    y += w.amplitude * depthAtten * Math.sin(phase);
+  }
+  return y;
+}
+
+export function sampleOceanWaveSurface(
+  x: number,
+  z: number,
+  elapsedSeconds: number,
+  out: OceanWaveSample,
+): OceanWaveSample {
+  const terrainY = getTerrainHeight(x, z);
+  const depthAtten = THREE.MathUtils.lerp(0.18, 1.0, smoothstepOcean(-0.25, 2.2, -terrainY));
+  let y = WATER_LEVEL;
+  let slopeX = 0;
+  let slopeZ = 0;
+
+  for (let i = 0; i < GERSTNER_WAVES.length; i += 1) {
+    const w = GERSTNER_WAVES[i];
+    const amp = w.amplitude * depthAtten;
+    const phase = w.k * (w.dirX * x + w.dirZ * z) + w.speed * elapsedSeconds;
+    const s = Math.sin(phase);
+    const c = Math.cos(phase);
+    y += amp * s;
+    const wa = w.k * amp * c;
+    slopeX += w.dirX * wa;
+    slopeZ += w.dirZ * wa;
+  }
+
+  out.height = y;
+  out.slopeX = slopeX;
+  out.slopeZ = slopeZ;
+  return out;
 }
 
 const OCEAN_VERTEX_SHADER = /* glsl */ `
