@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SeatAnchor } from '../gameplay/SeatSystem';
 import { AmbientParticles } from './AmbientParticles';
 import {
   type AtmosphereState,
@@ -213,6 +214,10 @@ export class IslandWorld {
     return this.textures;
   }
 
+  public getWorldSeats(): readonly SeatAnchor[] {
+    return this.townProps ? this.townProps.seatAnchors : [];
+  }
+
   public setPowerRestored(restored: boolean, instant = false): void {
     this.townProps?.setPowerRestored(restored, instant);
   }
@@ -328,6 +333,10 @@ export class IslandWorld {
 
   public getWeatherState(): WeatherState | null {
     return this.weather ? this.weather.state : null;
+  }
+
+  public isPointSheltered(x: number, y: number, z: number): boolean {
+    return this.weather ? this.weather.isPointSheltered(x, y, z) : false;
   }
 
   public consumeThunderEvent(): number | null {

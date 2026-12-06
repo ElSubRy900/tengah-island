@@ -1,5 +1,9 @@
 import type { QuestMarker } from '../gameplay/MissionSystem';
-import type { WaypointCoords } from '../gameplay/SaveSystem';
+import {
+  MAX_PLACED_CAMPFIRES,
+  type SavedCampfireCoords,
+  type WaypointCoords,
+} from '../gameplay/SaveSystem';
 import {
   ISLAND_POIS,
   type IslandPoi,
@@ -12,6 +16,18 @@ const POI_MIN_SPACING_PX = 52;
 const WAYPOINT_SPACING_PX = 60;
 const QUEST_SPACING_PX = 56;
 const MAX_QUEST_MARKERS = 3;
+const MAX_COMPASS_CAMPFIRES = 1 + MAX_PLACED_CAMPFIRES;
+
+interface CampfireMarkerSlot {
+  active: boolean;
+  x: number;
+  z: number;
+  el: HTMLDivElement;
+  textEl: HTMLSpanElement;
+  lastX: number;
+  lastText: string;
+  visible: boolean;
+}
 
 interface CardinalMarker {
   angleRad: number;
@@ -106,6 +122,7 @@ export class CompassOverlay {
   private lastBoatPx = Number.NaN;
   private lastBoatText = '';
 
+  private readonly campfireSlots: CampfireMarkerSlot[] = [];
   private readonly questSlots: QuestMarkerSlot[] = [];
 
   private readonly cardinals: CardinalMarker[] = [];
@@ -241,6 +258,30 @@ export class CompassOverlay {
     this.boatEl.append(this.boatTextEl);
     this.poiRow.append(this.boatEl);
 
+    // Active Campfire markers (🔥)
+    for (let i = 0; i < MAX_COMPASS_CAMPFIRES; i += 1) {
+      const cEl = document.createElement('div');
+      cEl.className = 'hud-compass-campfire';
+      cEl.style.display = 'none';
+
+      const cText = document.createElement('span');
+      cText.className = 'hud-compass-campfire-text';
+      cText.textContent = '🔥 --m';
+      cEl.append(cText);
+      this.poiRow.append(cEl);
+
+      this.campfireSlots.push({
+        active: false,
+        x: 0,
+        z: 0,
+        el: cEl,
+        textEl: cText,
+        lastX: Number.NaN,
+        lastText: '',
+        visible: false,
+      });
+    }
+
     // Fixed 3-slot pool of active mission quest markers (⚡ / 🎯)
     for (let i = 0; i < MAX_QUEST_MARKERS; i += 1) {
       const qEl = document.createElement('div');
@@ -330,6 +371,30 @@ export class CompassOverlay {
     if (moved) {
       this.lastYawApplied = Number.NaN;
     }
+  }
+
+  public setCampfires(campfires: readonly SavedCampfireCoords[]): void {
+    const count = Math.min(MAX_COMPASS_CAMPFIRES, campfires.length);
+    for (let i = 0; i < MAX_COMPASS_CAMPFIRES; i += 1) {
+      const slot = this.campfireSlots[i];
+      if (i < count) {
+        const cf = campfires[i];
+        slot.active = true;
+        slot.x = cf.x;
+        slot.z = cf.z;
+        slot.lastX = Number.NaN;
+        slot.lastText = '';
+        slot.visible = false;
+        slot.el.style.display = 'none';
+      } else {
+        slot.active = false;
+        slot.visible = false;
+        slot.lastX = Number.NaN;
+        slot.lastText = '';
+        slot.el.style.display = 'none';
+      }
+    }
+    this.lastYawApplied = Number.NaN;
   }
 
   public setQuestMarkers(markers: readonly QuestMarker[]): void {
@@ -623,6 +688,56 @@ export class CompassOverlay {
       this.boatDomVisible = false;
     }
 
+    // Pass 0.8: Active Campfire markers (🔥)
+    for (let i = 0; i < this.campfireSlots.length; i += 1) {
+      const cf = this.campfireSlots[i];
+      if (!cf.active) {
+        continue;
+      }
+      const cdx = cf.x - playerX;
+      const cdz = cf.z - playerZ;
+      const cDist = Math.hypot(cdx, cdz);
+      const cBearing = Math.atan2(cdx, -cdz);
+      const cDelta = wrapAngleRad(cBearing - cameraBearing);
+      const cNorm = cDelta / COMPASS_HALF_FOV_RAD;
+      const cPx = Math.round(cNorm * halfW * 2) * 0.5;
+
+      let showFire = cDist >= 4.5 && Math.abs(cNorm) <= 1.0;
+      if (showFire) {
+        for (let j = 0; j < this.acceptedPxScratch.length; j += 1) {
+          if (Math.abs(cPx - this.acceptedPxScratch[j]) < POI_MIN_SPACING_PX) {
+            showFire = false;
+            break;
+          }
+        }
+      }
+
+      if (!showFire) {
+        if (cf.visible) {
+          cf.el.style.display = 'none';
+          cf.visible = false;
+        }
+        continue;
+      }
+
+      if (!cf.visible) {
+        cf.el.style.display = 'inline-flex';
+        cf.visible = true;
+      }
+      if (cPx !== cf.lastX) {
+        cf.lastX = cPx;
+        cf.el.style.transform = `translate3d(calc(-50% + ${cPx.toFixed(1)}px), 0, 0)`;
+      }
+      if (updateDistText || cf.lastText.length === 0) {
+        const label = `🔥 ${Math.round(cDist)}m`;
+        if (label !== cf.lastText) {
+          cf.lastText = label;
+          cf.textEl.textContent = label;
+        }
+      }
+      this.acceptedPxScratch.push(cPx);
+    }
+
     // Pass 1: Collect in-FOV Zone POIs (zero allocations)
     for (let i = 0; i < this.pois.length; i += 1) {
       const p = this.pois[i];
@@ -722,6 +837,7 @@ export class CompassOverlay {
     this.cardinals.length = 0;
     this.ticks.length = 0;
     this.pois.length = 0;
+    this.campfireSlots.length = 0;
     this.questSlots.length = 0;
     this.visiblePoiScratch.length = 0;
     this.acceptedPxScratch.length = 0;

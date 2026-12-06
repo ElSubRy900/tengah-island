@@ -103,6 +103,7 @@ export interface WeatherAudioState {
 export class SoundSystem {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
   private sfxMasterGain: GainNode | null = null;
   private ambientBus: GainNode | null = null;
   private sfxBus: GainNode | null = null;
@@ -122,6 +123,7 @@ export class SoundSystem {
   private boatEngineGain: GainNode | null = null;
   private boatWakeFilter: BiquadFilterNode | null = null;
   private boatWakeGain: GainNode | null = null;
+  private fireRumbleGain: GainNode | null = null;
 
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
@@ -134,6 +136,7 @@ export class SoundSystem {
   private ambientTimer = 0;
   private cricketCooldown = 2.0;
   private dripCooldown = 0.25;
+  private campfireProximity = 0;
 
   private readonly boundUnlock = (): void => {
     this.unlock();
@@ -213,6 +216,7 @@ export class SoundSystem {
     nightFactor: number,
     footstep: FootstepEvent | null,
     weather?: WeatherAudioState,
+    nearestCampfireDist = Infinity,
   ): void {
     if (this.isDisposed || !this.ctx || this.ctx.state !== 'running') {
       return;
@@ -237,6 +241,11 @@ export class SoundSystem {
     const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
     const rainIntensity = weather ? Math.max(0, Math.min(1, weather.rainIntensity)) : 0;
     const isSheltered = weather ? weather.isSheltered : isInsideBuilding(playerPos.x, playerPos.z);
+
+    this.campfireProximity =
+      Number.isFinite(nearestCampfireDist) && nearestCampfireDist < 18
+        ? Math.pow(Math.max(0, 1 - nearestCampfireDist / 18), 1.65)
+        : 0;
 
     this.ambientTimer += dt;
     if (this.ambientTimer >= AMBIENT_UPDATE_INTERVAL) {
@@ -792,6 +801,50 @@ export class SoundSystem {
     }
   }
 
+  public playCampfireIgnite(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    // Crisp flint spark strike
+    if (this.whiteNoiseBuffer) {
+      this.playNoiseBurst(this.whiteNoiseBuffer, 'highpass', 2600, 1.4, 0.12, 0.045);
+    }
+    this.playTone(1860, now, 0.04, 0.06, 'triangle');
+    // Warm flame catch whoosh
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'bandpass', 480, 0.8, 0.13, 0.32);
+    }
+    this.playTone(329.63, now + 0.08, 0.28, 0.075, 'sine');
+    this.playTone(493.88, now + 0.15, 0.34, 0.08, 'triangle');
+  }
+
+  public playCookSizzleChime(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    // Warm skillet sizzle burst + savory amber chime
+    if (this.whiteNoiseBuffer) {
+      this.playNoiseBurst(this.whiteNoiseBuffer, 'bandpass', 3600, 0.9, 0.085, 0.28);
+      this.playNoiseBurst(this.whiteNoiseBuffer, 'highpass', 4800, 0.8, 0.05, 0.36);
+    }
+    this.playTone(523.25, now + 0.06, 0.22, 0.07, 'sine');
+    this.playTone(659.25, now + 0.15, 0.26, 0.08, 'sine');
+    this.playTone(783.99, now + 0.24, 0.38, 0.085, 'triangle');
+  }
+
+  public playMorningWakeChime(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    this.playTone(440.0, now, 0.36, 0.065, 'sine');
+    this.playTone(554.37, now + 0.12, 0.38, 0.07, 'sine');
+    this.playTone(659.25, now + 0.24, 0.45, 0.075, 'triangle');
+    this.playTone(880.0, now + 0.38, 0.62, 0.07, 'sine');
+  }
+
   private playShipHornBlast(
     startOffsetSec: number,
     gainScale: number,
@@ -885,6 +938,7 @@ export class SoundSystem {
       this.ctx = null;
     }
     this.masterGain = null;
+    this.masterCompressor = null;
     this.sfxMasterGain = null;
     this.ambientBus = null;
     this.sfxBus = null;
@@ -902,6 +956,8 @@ export class SoundSystem {
     this.boatEngineGain = null;
     this.boatWakeFilter = null;
     this.boatWakeGain = null;
+    this.fireRumbleGain = null;
+    this.campfireProximity = 0;
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
     this.onContextReadyCb = null;
@@ -930,9 +986,17 @@ export class SoundSystem {
     this.whiteNoiseBuffer = this.createNoiseBuffer(ctx, false);
     this.pinkNoiseBuffer = this.createNoiseBuffer(ctx, true);
 
+    this.masterCompressor = ctx.createDynamicsCompressor();
+    this.masterCompressor.threshold.value = -2;
+    this.masterCompressor.knee.value = 8;
+    this.masterCompressor.ratio.value = 3;
+    this.masterCompressor.attack.value = 0.005;
+    this.masterCompressor.release.value = 0.2;
+
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this.mutedValue ? 0 : 1.0;
-    this.masterGain.connect(ctx.destination);
+    this.masterGain.connect(this.masterCompressor);
+    this.masterCompressor.connect(ctx.destination);
 
     this.sfxMasterGain = ctx.createGain();
     this.sfxMasterGain.gain.value = 0.72 * this.sfxVolumeValue;
@@ -948,28 +1012,34 @@ export class SoundSystem {
 
     this.onContextReadyCb?.(ctx, this.masterGain);
 
-    // 1. Ocean surf bed (pink noise -> gentle wave-modulated lowpass)
+    // 1. Ocean surf wash (high-passed > 250 Hz -> gentle wave-modulated lowpass)
     const oceanSrc = ctx.createBufferSource();
     oceanSrc.buffer = this.pinkNoiseBuffer;
     oceanSrc.loop = true;
 
+    const oceanHp = ctx.createBiquadFilter();
+    oceanHp.type = 'highpass';
+    oceanHp.frequency.value = 280;
+    oceanHp.Q.value = 0.7;
+
     this.oceanFilter = ctx.createBiquadFilter();
     this.oceanFilter.type = 'lowpass';
-    this.oceanFilter.frequency.value = 260;
+    this.oceanFilter.frequency.value = 960;
     this.oceanFilter.Q.value = 0.65;
 
     const oceanLfo = ctx.createOscillator();
     oceanLfo.type = 'sine';
     oceanLfo.frequency.value = 0.13;
     const oceanLfoGain = ctx.createGain();
-    oceanLfoGain.gain.value = 110;
+    oceanLfoGain.gain.value = 220;
     oceanLfo.connect(oceanLfoGain);
     oceanLfoGain.connect(this.oceanFilter.frequency);
 
     this.oceanGain = ctx.createGain();
     this.oceanGain.gain.value = 0.0;
 
-    oceanSrc.connect(this.oceanFilter);
+    oceanSrc.connect(oceanHp);
+    oceanHp.connect(this.oceanFilter);
     this.oceanFilter.connect(this.oceanGain);
     this.oceanGain.connect(this.ambientBus);
 
@@ -977,10 +1047,15 @@ export class SoundSystem {
     oceanLfo.start();
     this.loopingNodes.push(oceanSrc, oceanLfo);
 
-    // 2. Rainforest stream babble bed (dual bandpass filters)
+    // 2. Rainforest stream babble bed (high-passed > 250 Hz -> dual bandpass filters)
     const streamSrc = ctx.createBufferSource();
     streamSrc.buffer = this.pinkNoiseBuffer;
     streamSrc.loop = true;
+
+    const streamHp = ctx.createBiquadFilter();
+    streamHp.type = 'highpass';
+    streamHp.frequency.value = 320;
+    streamHp.Q.value = 0.7;
 
     const streamBandLow = ctx.createBiquadFilter();
     streamBandLow.type = 'bandpass';
@@ -1003,8 +1078,9 @@ export class SoundSystem {
     this.streamGain = ctx.createGain();
     this.streamGain.gain.value = 0.0;
 
-    streamSrc.connect(streamBandLow);
-    streamSrc.connect(streamBandHigh);
+    streamSrc.connect(streamHp);
+    streamHp.connect(streamBandLow);
+    streamHp.connect(streamBandHigh);
     streamBandLow.connect(this.streamGain);
     streamBandHigh.connect(this.streamGain);
     this.streamGain.connect(this.ambientBus);
@@ -1020,19 +1096,19 @@ export class SoundSystem {
 
     const breezeFilter = ctx.createBiquadFilter();
     breezeFilter.type = 'bandpass';
-    breezeFilter.frequency.value = 420;
-    breezeFilter.Q.value = 0.85;
+    breezeFilter.frequency.value = 680;
+    breezeFilter.Q.value = 0.9;
 
     const breezeLfo = ctx.createOscillator();
     breezeLfo.type = 'sine';
     breezeLfo.frequency.value = 0.09;
     const breezeLfoGain = ctx.createGain();
-    breezeLfoGain.gain.value = 130;
+    breezeLfoGain.gain.value = 160;
     breezeLfo.connect(breezeLfoGain);
     breezeLfoGain.connect(breezeFilter.frequency);
 
     this.breezeGain = ctx.createGain();
-    this.breezeGain.gain.value = 0.018;
+    this.breezeGain.gain.value = 0.012;
 
     breezeSrc.connect(breezeFilter);
     breezeFilter.connect(this.breezeGain);
@@ -1042,7 +1118,7 @@ export class SoundSystem {
     breezeLfo.start();
     this.loopingNodes.push(breezeSrc, breezeLfo);
 
-    // 4. Tropical rain & storm sub-chain routed through shelter lowpass filter
+    // 4. Tropical rain & storm sub-chain routed through crisp shelter lowpass filter
     this.rainShelterFilter = ctx.createBiquadFilter();
     this.rainShelterFilter.type = 'lowpass';
     this.rainShelterFilter.frequency.value = 5500;
@@ -1053,14 +1129,14 @@ export class SoundSystem {
     this.rainShelterFilter.connect(this.rainMasterGain);
     this.rainMasterGain.connect(this.ambientBus);
 
-    // 4a. Crisp rainfall body (filtered white noise)
+    // 4a. Crisp rainfall body (650 Hz high-passed white noise — zero cabin rumble)
     const rainBodySrc = ctx.createBufferSource();
     rainBodySrc.buffer = this.whiteNoiseBuffer;
     rainBodySrc.loop = true;
 
     const rainBodyHp = ctx.createBiquadFilter();
     rainBodyHp.type = 'highpass';
-    rainBodyHp.frequency.value = 320;
+    rainBodyHp.frequency.value = 650;
     rainBodyHp.Q.value = 0.7;
 
     this.rainBodyGain = ctx.createGain();
@@ -1072,15 +1148,20 @@ export class SoundSystem {
     rainBodySrc.start();
     this.loopingNodes.push(rainBodySrc);
 
-    // 4b. Rain sheet & storm wind wash (modulated pink noise)
+    // 4b. Rain sheet & storm wind wash (650 Hz high-passed modulated pink noise)
     const rainSheetSrc = ctx.createBufferSource();
     rainSheetSrc.buffer = this.pinkNoiseBuffer;
     rainSheetSrc.loop = true;
 
+    const rainSheetHp = ctx.createBiquadFilter();
+    rainSheetHp.type = 'highpass';
+    rainSheetHp.frequency.value = 650;
+    rainSheetHp.Q.value = 0.7;
+
     const rainSheetBand = ctx.createBiquadFilter();
     rainSheetBand.type = 'bandpass';
-    rainSheetBand.frequency.value = 1250;
-    rainSheetBand.Q.value = 0.55;
+    rainSheetBand.frequency.value = 1550;
+    rainSheetBand.Q.value = 0.75;
 
     const rainLfo = ctx.createOscillator();
     rainLfo.type = 'sine';
@@ -1093,7 +1174,8 @@ export class SoundSystem {
     this.rainSheetGain = ctx.createGain();
     this.rainSheetGain.gain.value = 0.0;
 
-    rainSheetSrc.connect(rainSheetBand);
+    rainSheetSrc.connect(rainSheetHp);
+    rainSheetHp.connect(rainSheetBand);
     rainSheetBand.connect(this.rainSheetGain);
     this.rainSheetGain.connect(this.rainShelterFilter);
     rainSheetSrc.start();
@@ -1147,6 +1229,40 @@ export class SoundSystem {
     this.boatWakeGain.connect(this.ambientBus);
     boatWakeSrc.start();
     this.loopingNodes.push(boatWakeSrc);
+
+    // 6. Airy high-passed (> 1100 Hz) whisper-quiet campfire warmth shimmer (zero low hum)
+    const fireWarmthSrc = ctx.createBufferSource();
+    fireWarmthSrc.buffer = this.pinkNoiseBuffer;
+    fireWarmthSrc.loop = true;
+
+    const fireHpFilter = ctx.createBiquadFilter();
+    fireHpFilter.type = 'highpass';
+    fireHpFilter.frequency.value = 1400;
+    fireHpFilter.Q.value = 0.7;
+
+    const fireSmoothFilter = ctx.createBiquadFilter();
+    fireSmoothFilter.type = 'lowpass';
+    fireSmoothFilter.frequency.value = 3200;
+    fireSmoothFilter.Q.value = 0.6;
+
+    const fireWarmthLfo = ctx.createOscillator();
+    fireWarmthLfo.type = 'sine';
+    fireWarmthLfo.frequency.value = 0.25;
+    const fireWarmthLfoGain = ctx.createGain();
+    fireWarmthLfoGain.gain.value = 260;
+    fireWarmthLfo.connect(fireWarmthLfoGain);
+    fireWarmthLfoGain.connect(fireSmoothFilter.frequency);
+
+    this.fireRumbleGain = ctx.createGain();
+    this.fireRumbleGain.gain.value = 0.0;
+
+    fireWarmthSrc.connect(fireHpFilter);
+    fireHpFilter.connect(fireSmoothFilter);
+    fireSmoothFilter.connect(this.fireRumbleGain);
+    this.fireRumbleGain.connect(this.ambientBus);
+    fireWarmthSrc.start();
+    fireWarmthLfo.start();
+    this.loopingNodes.push(fireWarmthSrc, fireWarmthLfo);
   }
 
   private createNoiseBuffer(ctx: AudioContext, pink: boolean): AudioBuffer {
@@ -1159,30 +1275,29 @@ export class SoundSystem {
       for (let i = 0; i < length; i += 1) {
         data[i] = Math.random() * 2 - 1;
       }
-      return buffer;
+    } else {
+      // Paul Kellet pink noise filter
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      let b3 = 0;
+      let b4 = 0;
+      let b5 = 0;
+      let b6 = 0;
+      for (let i = 0; i < length; i += 1) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.969 * b2 + white * 0.153852;
+        b3 = 0.8665 * b3 + white * 0.3104856;
+        b4 = 0.55 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.016898;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+        b6 = white * 0.115926;
+      }
     }
 
-    // Paul Kellet pink noise filter
-    let b0 = 0;
-    let b1 = 0;
-    let b2 = 0;
-    let b3 = 0;
-    let b4 = 0;
-    let b5 = 0;
-    let b6 = 0;
-    for (let i = 0; i < length; i += 1) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.969 * b2 + white * 0.153852;
-      b3 = 0.8665 * b3 + white * 0.3104856;
-      b4 = 0.55 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.016898;
-      data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
-      b6 = white * 0.115926;
-    }
-
-    // Smooth crossfade loop seam
+    // Smooth crossfade loop seam on all noise buffers so looping ambient beds never click
     const seamSamples = Math.min(512, Math.floor(length * 0.05));
     for (let i = 0; i < seamSamples; i += 1) {
       const alpha = i / seamSamples;
@@ -1236,7 +1351,7 @@ export class SoundSystem {
     }
 
     const waveSwell = 0.72 + 0.28 * Math.sin(elapsedSeconds * 0.46);
-    const targetOcean = oceanWeight * 0.125 * waveSwell * indoorDamp;
+    const targetOcean = oceanWeight * 0.042 * waveSwell * indoorDamp;
     this.oceanGain.gain.setTargetAtTime(targetOcean, now, 0.22);
 
     // 2. Rainforest stream proximity
@@ -1246,7 +1361,7 @@ export class SoundSystem {
       streamWeight = Math.max(0, 1 - streamQuery.dist / 38);
       streamWeight = streamWeight * streamWeight;
     }
-    const targetStream = streamWeight * 0.14 * (indoors ? 0.25 : 1.0);
+    const targetStream = streamWeight * 0.044 * (indoors ? 0.25 : 1.0);
     this.streamGain.gain.setTargetAtTime(targetStream, now, 0.18);
 
     // 3. Tropical breeze (boosted softly on ridges & during storms)
@@ -1254,26 +1369,31 @@ export class SoundSystem {
     const breezeSwell = 0.78 + 0.22 * Math.sin(elapsedSeconds * 0.28 + 1.3);
     const weatherWindBoost = 1 + rain * 0.35 + storm * 0.85;
     const targetBreeze =
-      0.024 * ridgeBoost * breezeSwell * weatherWindBoost * (indoors ? 0.35 : 1.0);
+      0.014 * ridgeBoost * breezeSwell * weatherWindBoost * (indoors ? 0.35 : 1.0);
     this.breezeGain.gain.setTargetAtTime(targetBreeze, now, 0.25);
 
-    // 4. Rain & storm low-pass shelter muffling (~650 Hz sheltered <-> ~5500 Hz outdoor)
+    // 4. Rain & storm high-clarity shelter filtering (~2200 Hz sheltered <-> ~5500 Hz outdoor, ~65% softer indoors)
     if (
       this.rainShelterFilter &&
       this.rainMasterGain &&
       this.rainBodyGain &&
       this.rainSheetGain
     ) {
-      const targetCutoff = indoors ? 650 : 5500;
+      const targetCutoff = indoors ? 2200 : 5500;
       this.rainShelterFilter.frequency.setTargetAtTime(targetCutoff, now, 0.14);
 
-      const rainBodyTarget = rain * (0.048 + 0.04 * storm);
-      const rainSheetTarget = rain * (0.065 + 0.055 * storm);
-      const rainMasterTarget = rain > 0.01 ? (indoors ? 0.72 : 1.0) : 0.0;
+      const rainBodyTarget = rain * (0.042 + 0.032 * storm);
+      const rainSheetTarget = rain * (0.045 + 0.035 * storm);
+      const rainMasterTarget = rain > 0.01 ? (indoors ? 0.35 : 1.0) : 0.0;
 
       this.rainBodyGain.gain.setTargetAtTime(rainBodyTarget, now, 0.22);
       this.rainSheetGain.gain.setTargetAtTime(rainSheetTarget, now, 0.22);
       this.rainMasterGain.gain.setTargetAtTime(rainMasterTarget, now, 0.18);
+    }
+
+    // 5. Proximity-modulated whisper-quiet airy campfire warmth (> 1100 Hz, gain <= 0.018)
+    if (this.fireRumbleGain) {
+      this.fireRumbleGain.gain.setTargetAtTime(this.campfireProximity * 0.016, now, 0.22);
     }
   }
 

@@ -901,7 +901,7 @@ export class AtmosphereSystem {
     }
 
     if (instant) {
-      if (preset === 'auto' && overrideTime !== undefined && Number.isFinite(overrideTime)) {
+      if (overrideTime !== undefined && Number.isFinite(overrideTime)) {
         this.currentTime = ((overrideTime % 1) + 1) % 1;
       } else if (preset !== 'auto') {
         this.currentTime = this.targetTime;

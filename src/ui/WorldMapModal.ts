@@ -1,5 +1,6 @@
+import type { MapResourceDot } from '../gameplay/CampfireSystem';
 import type { QuestMarker } from '../gameplay/MissionSystem';
-import type { WaypointCoords } from '../gameplay/SaveSystem';
+import type { SavedCampfireCoords, WaypointCoords } from '../gameplay/SaveSystem';
 import { LORE_NOTES } from '../gameplay/SurvivalTypes';
 import type { BoatMapPose } from '../vehicles/CoastalBoat';
 import type { FerryMapPose } from '../world/RescueFerry';
@@ -30,6 +31,8 @@ export interface WorldMapData {
   objectiveText: string;
   ferryPos: FerryMapPose | null;
   boatPos: BoatMapPose | null;
+  campfires: readonly SavedCampfireCoords[];
+  materials?: readonly MapResourceDot[];
 }
 
 export interface WorldMapCallbacks {
@@ -177,6 +180,10 @@ export class WorldMapModal {
       objectiveText: data.objectiveText,
       ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
       boatPos: data.boatPos ? { ...data.boatPos } : null,
+      campfires: data.campfires.map((cf) => ({ x: cf.x, z: cf.z })),
+      materials: data.materials
+        ? data.materials.map((m) => ({ x: m.x, z: m.z, kind: m.kind }))
+        : undefined,
     };
 
     this.isOpenState = true;
@@ -226,6 +233,10 @@ export class WorldMapModal {
       objectiveText: data.objectiveText,
       ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
       boatPos: data.boatPos ? { ...data.boatPos } : null,
+      campfires: data.campfires.map((cf) => ({ x: cf.x, z: cf.z })),
+      materials: data.materials
+        ? data.materials.map((m) => ({ x: m.x, z: m.z, kind: m.kind }))
+        : undefined,
     };
     this.syncHeaderAndFooter();
     this.redraw();
@@ -622,6 +633,24 @@ export class WorldMapModal {
     ctx.fillText('100m', barX + 3, barY - 6);
     ctx.restore();
 
+    // 2.5 Uncollected Crafting Material Dots (Driftwood & Flint)
+    if (data.materials && data.materials.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(12, 10, 16, 0.72)';
+      ctx.lineWidth = 0.9;
+      for (let i = 0; i < data.materials.length; i += 1) {
+        const mat = data.materials[i];
+        const mx = clamp(toX(mat.x), 8, cssSize - 8);
+        const my = clamp(toY(mat.z), 8, cssSize - 8);
+        ctx.fillStyle = mat.kind === 'driftwood' ? '#ffbe5c' : '#8ceaff';
+        ctx.beginPath();
+        ctx.arc(mx, my, 2.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // 3. Zone POIs (discovered vs fogged + per-zone Lore Note indicator 📄 ✓ / 📄 ?)
     for (let i = 0; i < ISLAND_POIS.length; i += 1) {
       const poi = ISLAND_POIS[i];
@@ -872,6 +901,36 @@ export class WorldMapModal {
         ctx.fillStyle = '#d4fff9';
         ctx.fillText(boatTag, tagX, tagY + 0.5);
       }
+      ctx.restore();
+    }
+
+    // 5.75 Active Campfires (🔥)
+    for (let i = 0; i < data.campfires.length; i += 1) {
+      const cf = data.campfires[i];
+      const cx = clamp(toX(cf.x), 12, cssSize - 12);
+      const cy = clamp(toY(cf.z), 12, cssSize - 12);
+
+      ctx.save();
+      const cHalo = ctx.createRadialGradient(cx, cy, 2, cx, cy, 14);
+      cHalo.addColorStop(0, 'rgba(255, 152, 58, 0.78)');
+      cHalo.addColorStop(1, 'rgba(255, 112, 32, 0)');
+      ctx.fillStyle = cHalo;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(38, 18, 10, 0.92)';
+      ctx.strokeStyle = 'rgba(255, 186, 94, 0.92)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '10.5px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🔥', cx, cy + 0.5);
       ctx.restore();
     }
 

@@ -1,12 +1,25 @@
 import type { FxMode } from '../core/Engine';
 import type { TimePreset } from '../world/AtmosphereSystem';
 import type { WeatherMode } from '../world/WeatherSystem';
-import type { ConsumableType } from './SurvivalTypes';
+import type { ConsumableType, CraftingMaterialType } from './SurvivalTypes';
 
 export const SAVE_KEY = 'tengah_save_v06';
 export const SETTINGS_KEY = 'tengah_settings_v08';
+export const MAX_PLACED_CAMPFIRES = 10;
+export const MAX_PLACED_TORCHES = 24;
 
 export interface WaypointCoords {
+  x: number;
+  z: number;
+}
+
+export interface SavedCampfireCoords {
+  x: number;
+  z: number;
+  yaw?: number;
+}
+
+export interface SavedTorchCoords {
   x: number;
   z: number;
 }
@@ -51,6 +64,11 @@ export interface SavedGameData {
   weatherMode?: WeatherMode;
   waypoint?: WaypointCoords | null;
   mission?: SavedMissionData;
+  materials?: Record<CraftingMaterialType, number>;
+  gatheredMaterialIds?: string[];
+  campfires?: SavedCampfireCoords[];
+  shipwreckPitLit?: boolean;
+  torches?: SavedTorchCoords[];
 }
 
 const VALID_TIME_PRESETS: ReadonlySet<string> = new Set<TimePreset>([
@@ -241,6 +259,74 @@ export function loadSavedGame(): SavedGameData | null {
         collectedFuseIds: uniqueFuses,
         rescueCompleted,
       };
+    }
+
+    if (typeof record.materials === 'object' && record.materials !== null) {
+      const rawMat = record.materials as Record<string, unknown>;
+      data.materials = {
+        driftwood: clampCount(rawMat.driftwood),
+        flint: clampCount(rawMat.flint),
+      };
+    }
+
+    if (Array.isArray(record.gatheredMaterialIds)) {
+      data.gatheredMaterialIds = sanitizeStringArray(record.gatheredMaterialIds);
+    }
+
+    if (Array.isArray(record.campfires)) {
+      const campfires: SavedCampfireCoords[] = [];
+      for (let i = 0; i < record.campfires.length; i += 1) {
+        if (campfires.length >= MAX_PLACED_CAMPFIRES) {
+          break;
+        }
+        const entry = record.campfires[i];
+        if (typeof entry !== 'object' || entry === null) {
+          continue;
+        }
+        const cf = entry as Record<string, unknown>;
+        if (
+          typeof cf.x === 'number' &&
+          Number.isFinite(cf.x) &&
+          typeof cf.z === 'number' &&
+          Number.isFinite(cf.z) &&
+          Math.abs(cf.x) <= 245 &&
+          Math.abs(cf.z) <= 245
+        ) {
+          const item: SavedCampfireCoords = { x: cf.x, z: cf.z };
+          if (typeof cf.yaw === 'number' && Number.isFinite(cf.yaw)) {
+            item.yaw = cf.yaw;
+          }
+          campfires.push(item);
+        }
+      }
+      data.campfires = campfires;
+    }
+
+    data.shipwreckPitLit = record.shipwreckPitLit === true;
+
+    if (Array.isArray(record.torches)) {
+      const torches: SavedTorchCoords[] = [];
+      for (let i = 0; i < record.torches.length; i += 1) {
+        if (torches.length >= MAX_PLACED_TORCHES) {
+          break;
+        }
+        const entry = record.torches[i];
+        if (typeof entry !== 'object' || entry === null) {
+          continue;
+        }
+        const tr = entry as Record<string, unknown>;
+        if (
+          typeof tr.x === 'number' &&
+          Number.isFinite(tr.x) &&
+          typeof tr.z === 'number' &&
+          Number.isFinite(tr.z) &&
+          Math.abs(tr.x) <= 245 &&
+          Math.abs(tr.z) <= 245
+        ) {
+          torches.push({ x: tr.x, z: tr.z });
+        }
+      }
+      data.torches = torches;
     }
 
     return data;

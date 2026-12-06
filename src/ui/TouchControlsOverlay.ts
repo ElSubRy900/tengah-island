@@ -6,6 +6,7 @@ export interface InteractPromptInfo {
   isNote: boolean;
   isMission?: boolean;
   isBoat?: boolean;
+  isCampfire?: boolean;
 }
 
 export class TouchControlsOverlay {
@@ -48,6 +49,16 @@ export class TouchControlsOverlay {
   private jumpPointerId: number | null = null;
   private jumpHeldValue = false;
   private jumpQueuedValue = false;
+
+  private readonly placementBar: HTMLDivElement;
+  private readonly placementStatusPill: HTMLSpanElement;
+  private readonly placementConfirmBtn: HTMLButtonElement;
+  private readonly placementCancelBtn: HTMLButtonElement;
+  private onPlacementConfirm: (() => void) | null = null;
+  private onPlacementCancel: (() => void) | null = null;
+  private lastPlacementActive = false;
+  private lastPlacementValid = false;
+  private lastPlacementText = '';
 
   constructor(root: HTMLElement) {
     this.container = document.createElement('div');
@@ -115,7 +126,41 @@ export class TouchControlsOverlay {
       '<svg class="touch-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0l-6 6m6-6l6 6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     actionArc.append(this.torchButton, this.sprintButton, this.interactButton, this.jumpButton);
-    this.container.append(this.joystickZone, this.interactCaption, actionArc);
+
+    // Compact bottom-center 3D Ghost Placement Bar
+    this.placementBar = document.createElement('div');
+    this.placementBar.id = 'placement-preview-bar';
+    this.placementBar.className = 'placement-preview-bar touch-control-interactive';
+    this.placementBar.hidden = true;
+    this.placementBar.setAttribute('aria-hidden', 'true');
+
+    this.placementStatusPill = document.createElement('span');
+    this.placementStatusPill.className = 'placement-status-pill';
+
+    const placementBtnsRow = document.createElement('div');
+    placementBtnsRow.className = 'placement-actions-row';
+
+    this.placementConfirmBtn = document.createElement('button');
+    this.placementConfirmBtn.id = 'placement-confirm-btn';
+    this.placementConfirmBtn.type = 'button';
+    this.placementConfirmBtn.className = 'placement-btn is-confirm touch-control-interactive';
+    this.placementConfirmBtn.textContent = '✓ PLACE HERE';
+
+    this.placementCancelBtn = document.createElement('button');
+    this.placementCancelBtn.id = 'placement-cancel-btn';
+    this.placementCancelBtn.type = 'button';
+    this.placementCancelBtn.className = 'placement-btn is-cancel touch-control-interactive';
+    this.placementCancelBtn.textContent = '✕ CANCEL';
+
+    placementBtnsRow.append(this.placementConfirmBtn, this.placementCancelBtn);
+    this.placementBar.append(this.placementStatusPill, placementBtnsRow);
+
+    this.container.append(
+      this.joystickZone,
+      this.placementBar,
+      this.interactCaption,
+      actionArc,
+    );
     root.append(this.container);
 
     this.bindEvents();
@@ -231,9 +276,16 @@ export class TouchControlsOverlay {
         'is-note',
         'is-mission',
         'is-boat',
+        'is-campfire',
         'is-pressed',
       );
-      this.interactCaption.classList.remove('is-visible', 'is-note', 'is-mission', 'is-boat');
+      this.interactCaption.classList.remove(
+        'is-visible',
+        'is-note',
+        'is-mission',
+        'is-boat',
+        'is-campfire',
+      );
       this.interactCaption.setAttribute('aria-hidden', 'true');
       return;
     }
@@ -245,11 +297,13 @@ export class TouchControlsOverlay {
     this.interactButton.classList.toggle('is-note', prompt.isNote);
     this.interactButton.classList.toggle('is-mission', prompt.isMission === true);
     this.interactButton.classList.toggle('is-boat', prompt.isBoat === true);
+    this.interactButton.classList.toggle('is-campfire', prompt.isCampfire === true);
 
     this.interactCaption.textContent = prompt.text;
     this.interactCaption.classList.toggle('is-note', prompt.isNote);
     this.interactCaption.classList.toggle('is-mission', prompt.isMission === true);
     this.interactCaption.classList.toggle('is-boat', prompt.isBoat === true);
+    this.interactCaption.classList.toggle('is-campfire', prompt.isCampfire === true);
     this.interactCaption.classList.add('is-visible');
     this.interactCaption.setAttribute('aria-hidden', 'false');
   }
@@ -290,6 +344,43 @@ export class TouchControlsOverlay {
     this.torchActiveVisual = enabled;
     this.torchButton.classList.toggle('is-toggled', enabled);
     this.torchButton.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+  }
+
+  public setPlacementCallbacks(onConfirm: () => void, onCancel: () => void): void {
+    this.onPlacementConfirm = onConfirm;
+    this.onPlacementCancel = onCancel;
+  }
+
+  public setPlacementBarState(
+    active: boolean,
+    label = '',
+    canPlace = false,
+    reason = '',
+  ): void {
+    const statusText =
+      label.length > 0 && reason.length > 0 ? `${label} — ${reason}` : reason || label;
+    if (
+      active === this.lastPlacementActive &&
+      canPlace === this.lastPlacementValid &&
+      statusText === this.lastPlacementText
+    ) {
+      return;
+    }
+    this.lastPlacementActive = active;
+    this.lastPlacementValid = canPlace;
+    this.lastPlacementText = statusText;
+
+    this.placementBar.hidden = !active;
+    this.placementBar.classList.toggle('is-open', active);
+    this.placementBar.setAttribute('aria-hidden', active ? 'false' : 'true');
+    if (!active) {
+      return;
+    }
+
+    this.placementStatusPill.textContent = statusText;
+    this.placementStatusPill.classList.toggle('is-valid', canPlace);
+    this.placementStatusPill.classList.toggle('is-blocked', !canPlace);
+    this.placementConfirmBtn.disabled = !canPlace;
   }
 
   public setVisible(visible: boolean): void {
@@ -343,6 +434,10 @@ export class TouchControlsOverlay {
     this.jumpButton.removeEventListener('pointercancel', this.onJumpUp);
     this.jumpButton.removeEventListener('lostpointercapture', this.onJumpUp);
 
+    this.placementBar.removeEventListener('pointerdown', this.stopPlacementPointer);
+    this.placementConfirmBtn.removeEventListener('click', this.onPlacementConfirmClick);
+    this.placementCancelBtn.removeEventListener('click', this.onPlacementCancelClick);
+
     this.container.remove();
   }
 
@@ -366,7 +461,27 @@ export class TouchControlsOverlay {
     this.jumpButton.addEventListener('pointerup', this.onJumpUp);
     this.jumpButton.addEventListener('pointercancel', this.onJumpUp);
     this.jumpButton.addEventListener('lostpointercapture', this.onJumpUp);
+
+    this.placementBar.addEventListener('pointerdown', this.stopPlacementPointer);
+    this.placementConfirmBtn.addEventListener('click', this.onPlacementConfirmClick);
+    this.placementCancelBtn.addEventListener('click', this.onPlacementCancelClick);
   }
+
+  private readonly stopPlacementPointer = (e: PointerEvent): void => {
+    e.stopPropagation();
+  };
+
+  private readonly onPlacementConfirmClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    if (!this.placementConfirmBtn.disabled) {
+      this.onPlacementConfirm?.();
+    }
+  };
+
+  private readonly onPlacementCancelClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.onPlacementCancel?.();
+  };
 
   private readonly onInteractDown = (e: PointerEvent): void => {
     if (

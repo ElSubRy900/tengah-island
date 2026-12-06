@@ -552,6 +552,30 @@ canvas,
   will-change: transform;
 }
 
+.hud-compass-campfire {
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(38, 18, 10, 0.90);
+  border: 1px solid rgba(255, 168, 76, 0.88);
+  box-shadow:
+    0 2px 10px rgba(8, 6, 10, 0.54),
+    0 0 12px rgba(255, 132, 48, 0.36);
+  color: #ffe3b8;
+  font-family: 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+  z-index: 2;
+  will-change: transform;
+}
+
 /* First-Visit Zone Discovery Banner */
 .hud-zone-banner {
   position: absolute;
@@ -931,6 +955,12 @@ canvas,
   color: #ebfffe;
 }
 
+.touch-btn-interact.is-ready.is-campfire {
+  background: linear-gradient(135deg, rgba(255, 152, 64, 0.48), rgba(204, 84, 28, 0.38));
+  border-color: rgba(255, 192, 104, 0.96);
+  color: #fff2de;
+}
+
 .touch-btn-jump.is-boat-disabled {
   opacity: 0.24;
   pointer-events: none;
@@ -986,6 +1016,11 @@ canvas,
 .touch-interact-caption.is-boat {
   border-color: rgba(126, 246, 228, 0.78);
   color: #defffb;
+}
+
+.touch-interact-caption.is-campfire {
+  border-color: rgba(255, 174, 88, 0.84);
+  color: #ffe8c8;
 }
 
 /* Non-blocking Survival / Pickup Toast */
@@ -1069,6 +1104,10 @@ canvas,
   z-index: 55;
 }
 
+.campfire-backdrop {
+  z-index: 52;
+}
+
 .settings-backdrop {
   z-index: 60;
 }
@@ -1077,7 +1116,8 @@ canvas,
 .lore-card,
 .settings-modal,
 .world-map-modal,
-.rescue-modal {
+.rescue-modal,
+.campfire-modal {
   width: min(470px, 100%);
   max-height: min(86dvh, 660px);
   display: flex;
@@ -1101,11 +1141,17 @@ canvas,
   border-color: rgba(126, 242, 212, 0.36);
 }
 
+.campfire-modal {
+  width: min(430px, 100%);
+  border-color: rgba(255, 174, 88, 0.42);
+}
+
 .backpack-modal[hidden],
 .lore-card[hidden],
 .settings-modal[hidden],
 .world-map-modal[hidden],
-.rescue-modal[hidden] {
+.rescue-modal[hidden],
+.campfire-modal[hidden] {
   display: none;
 }
 
@@ -1668,21 +1714,24 @@ canvas,
 
 .modal-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   padding: 10px 16px 6px;
 }
 
 .modal-tab-btn {
   appearance: none;
-  padding: 8px 10px;
+  padding: 8px 6px;
   border-radius: 10px;
   border: 1px solid rgba(255, 222, 184, 0.16);
   background: rgba(255, 255, 255, 0.04);
   color: rgba(248, 240, 228, 0.78);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -1695,6 +1744,70 @@ canvas,
 .modal-tab-btn.is-complete {
   border-color: rgba(255, 214, 112, 0.65);
   color: #ffd875;
+}
+
+/* Dedicated Crafting Tab */
+.craft-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.craft-materials-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 198, 122, 0.07);
+  border: 1px solid rgba(255, 214, 160, 0.2);
+}
+
+.craft-respawn-hint {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: rgba(235, 224, 210, 0.72);
+}
+
+.craft-recipe-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: rgba(255, 168, 76, 0.08);
+  border: 1px solid rgba(255, 186, 104, 0.26);
+}
+
+.craft-recipe-card.is-torch {
+  background: rgba(255, 208, 102, 0.06);
+  border-color: rgba(255, 214, 130, 0.24);
+}
+
+.craft-recipe-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.craft-recipe-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fff1da;
+}
+
+.craft-recipe-cost {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #ffd39b;
+}
+
+.craft-recipe-desc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.38;
+  color: rgba(242, 232, 220, 0.78);
 }
 
 .modal-body {
@@ -2320,3 +2433,311 @@ canvas,
     bottom: max(22px, env(safe-area-inset-bottom));
   }
 }
+
+/* v1.2.0 Field Crafting Inside Bag Modal */
+.crafting-section {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: rgba(255, 168, 76, 0.08);
+  border: 1px solid rgba(255, 186, 104, 0.26);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.crafting-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.crafting-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: #ffd39b;
+}
+
+.crafting-placed-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 184, 92, 0.16);
+  border: 1px solid rgba(255, 196, 120, 0.32);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #ffe4be;
+}
+
+.crafting-materials-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.crafting-mat-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 222, 184, 0.16);
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(244, 236, 224, 0.78);
+}
+
+.crafting-mat-pill.is-ready {
+  background: rgba(126, 242, 212, 0.14);
+  border-color: rgba(126, 242, 212, 0.42);
+  color: #d6fff4;
+}
+
+.craft-campfire-btn {
+  appearance: none;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 186, 98, 0.78);
+  background: linear-gradient(135deg, rgba(255, 146, 54, 0.34), rgba(196, 86, 28, 0.28));
+  color: #fff3de;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.craft-campfire-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.craft-campfire-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+  border-color: rgba(255, 210, 160, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.craft-status-hint {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: rgba(240, 228, 214, 0.74);
+}
+
+.craft-status-hint.is-ready {
+  color: #b8f7de;
+}
+
+/* v1.2.0 Campfire / Rest Modal */
+.campfire-modal-header {
+  align-items: flex-start;
+}
+
+.campfire-header-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.campfire-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  color: #ffb86c;
+}
+
+.campfire-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.campfire-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.campfire-action-btn {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 212, 160, 0.26);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff5e6;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.campfire-action-btn.is-cook {
+  border-color: rgba(255, 174, 86, 0.56);
+  background: linear-gradient(135deg, rgba(255, 146, 54, 0.24), rgba(188, 78, 24, 0.18));
+}
+
+.campfire-action-btn.is-sit {
+  border-color: rgba(132, 232, 212, 0.48);
+  background: linear-gradient(135deg, rgba(72, 168, 152, 0.24), rgba(38, 102, 98, 0.2));
+}
+
+.campfire-action-btn.is-sleep {
+  border-color: rgba(255, 218, 128, 0.54);
+  background: linear-gradient(135deg, rgba(84, 114, 198, 0.28), rgba(242, 164, 72, 0.22));
+}
+
+.campfire-action-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.campfire-action-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.campfire-btn-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.campfire-btn-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff7ea;
+}
+
+.campfire-btn-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(244, 234, 222, 0.78);
+}
+
+/* 1.4s Cinematic Sleep Transition Overlay */
+.sleep-fade-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #06050a;
+  opacity: 0;
+  pointer-events: auto;
+  touch-action: none;
+  transition: opacity 0.52s ease-in-out;
+}
+
+.sleep-fade-overlay[hidden] {
+  display: none;
+}
+
+.sleep-fade-overlay.is-active {
+  opacity: 1;
+}
+
+.sleep-fade-caption {
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 218, 152, 0.28);
+  background: rgba(18, 15, 24, 0.72);
+  color: #ffe8c2;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.campfire-action-btn.is-packup {
+  border-color: rgba(255, 134, 114, 0.44);
+  background: linear-gradient(135deg, rgba(168, 56, 48, 0.22), rgba(102, 34, 32, 0.2));
+}
+
+/* 3D Ghost Placement Preview Bar */
+.placement-preview-bar {
+  position: absolute;
+  left: 50%;
+  bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 9px 11px;
+  border-radius: 15px;
+  background: rgba(18, 15, 24, 0.84);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgba(255, 222, 184, 0.28);
+  box-shadow: 0 12px 28px rgba(6, 5, 10, 0.5);
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.placement-preview-bar[hidden] {
+  display: none;
+}
+
+.placement-status-pill {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  color: #ffe8c2;
+}
+
+.placement-status-pill.is-valid {
+  color: #8cf5c8;
+}
+
+.placement-status-pill.is-blocked {
+  color: #ff9c9e;
+}
+
+.placement-actions-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  width: 100%;
+}
+
+.placement-btn {
+  appearance: none;
+  padding: 9px 14px;
+  border-radius: 11px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: transform 0.1s ease, opacity 0.15s ease;
+}
+
+.placement-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.placement-btn.is-confirm {
+  border: 1px solid rgba(94, 242, 184, 0.78);
+  background: linear-gradient(135deg, rgba(46, 184, 128, 0.36), rgba(24, 122, 86, 0.3));
+  color: #e6fff4;
+}
+
+.placement-btn.is-confirm:disabled {
+  opacity: 0.42;
+  cursor: default;
+  border-color: rgba(255, 210, 160, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.placement-btn.is-cancel {
+  border: 1px solid rgba(255, 178, 172, 0.38);
+  background: rgba(255, 96, 92, 0.16);
+  color: #ffdedc;
+}
+
