@@ -466,9 +466,11 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
       record.cameraMode === 'first' ? 'first' : defaults.cameraMode;
 
     const characterModel: CharacterModelMode =
-      record.characterModel === 'stylized' ? 'stylized' : defaults.characterModel;
+      record.characterModel === 'stylized' || record.characterModel === 'classic'
+        ? 'stylized'
+        : 'glb';
 
-    return {
+    const resolved: GameSettingsData = {
       lookSensitivity,
       audioMuted,
       musicVolume,
@@ -478,6 +480,15 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
       cameraMode,
       characterModel,
     };
+
+    if (
+      typeof record.characterModel === 'string' &&
+      record.characterModel !== characterModel
+    ) {
+      writeGameSettings(resolved);
+    }
+
+    return resolved;
   } catch {
     return defaults;
   }
