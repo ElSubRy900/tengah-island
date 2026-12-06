@@ -4,6 +4,7 @@ import {
   LIGHTHOUSE_POS,
   RADIO_TOWER_POS,
   SHIPWRECK_POS,
+  SIGNAL_BUNKER_POS,
   STREAM_SAMPLES,
   STREET_BOUNDS,
   getDirtPathFactor,
@@ -406,6 +407,13 @@ export class FoliageSystem {
         continue;
       }
       if (Math.hypot(x - RADIO_TOWER_POS.x, z - RADIO_TOWER_POS.z) < 13.0) {
+        continue;
+      }
+      if (
+        Math.abs(x - SIGNAL_BUNKER_POS.x) < 10.5 &&
+        z >= SIGNAL_BUNKER_POS.z - 10.5 &&
+        z <= SIGNAL_BUNKER_POS.z + 11.5
+      ) {
         continue;
       }
       if (Math.hypot(x - SHIPWRECK_POS.x, z - SHIPWRECK_POS.z) < 11.5) {

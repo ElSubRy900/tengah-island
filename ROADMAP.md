@@ -235,8 +235,8 @@
 
 ---
 
-### 🚧 Current — `v1.4.0`: True 1st-Person View Mode, Scenic Binoculars Zoom & Sea Turtles / Forest Deer
-*In progress on branch `feat/v1.4-first-person-wildlife`*
+### ✅ Completed — `v1.4.0`: True 1st-Person View Mode, Scenic Binoculars Zoom & Sea Turtles / Forest Deer
+*Merged via [PR #14](https://github.com/ElSubRy900/tengah-island/pull/14)*
 - **Seamless `1st-Person` ↔ `3rd-Person` Camera System (`src/player/ThirdPersonCamera.ts`, `src/player/PlayerController.ts`, `src/player/SurvivorMesh.ts`, `src/player/SurvivorTorch.ts`, `src/vehicles/`)**:
   - Sleek `👁️` top-right camera toggle beside `⚙️`, `Camera Perspective` toggle inside `⚙️ Quick Settings`, `V` keyboard shortcut, and persistent `cameraMode` setting in `SaveSystem`.
   - Prevents self-clipping in 1st-person by hiding the survivor's 3D body/head/pack meshes while rendering a gentle lower-right **1st-person handheld flashlight mesh** whenever `🔦 Torch` is ON on foot, and aiming the single `SurvivorTorch` `SpotLight` directly along camera gaze (`yaw + pitch`).
@@ -249,7 +249,22 @@
 
 ---
 
+### 🚧 Current — `v1.5.0`: 2-Storey Personal Guesthouse Safehouse & Secret Hillside Signal Bunker
+*In progress on branch `feat/v1.5-safehouse-secret-bunker`*
+- **Enterable 2-Storey `WEST GUESTHOUSE` Personal Safehouse (`src/world/WestGuesthouseSafehouse.ts`, `src/world/TownProps.ts`, `src/world/WeatherSystem.ts`)**:
+  - Converted the closed `WEST GUESTHOUSE` at `Town Crossroads` into a full 2-storey enterable survivor safehouse with clean segmented wall/railing `Box3` colliders, `ThirdPersonCamera` occluders, multi-floor `getSupportHeight(x, z, currentY)`, `🏠 Sheltered` roof coverage, and a separate `THREE.FrontSide` matte 1st-floor ceiling (`envMapIntensity = 0.03`) so 2nd-floor glow never bleeds downstairs.
+  - **1st Floor**: Open front doorway, reception counter holding a collectible **`🔑 Bunker Keycard`**, cozy lounge chair (`✋ Sit`), starter supply shelf (`Mineral Water` + `Canned Ration`), and walkable interior wooden stairs leading upstairs.
+  - **2nd Floor & Street-View Balcony**: Cozy **Survivor Bed** (`✋ Sleep Until Morning`), wall-mounted **`💡 Safehouse Light Switch`** (`✋ Toggle Lights`—toggles warm interior ceiling/lamp emissive fixtures + soft floor glow decals with zero new `PointLight`s, persisted in `SaveSystem`), and an open doorway onto a **2nd-Floor Street-View Balcony** with safety railings and a balcony chair (`✋ Sit`).
+- **Fortified Earth-Bermed Hillside `Signal Bunker` & Keycard Access (`src/world/SignalBunker.ts`, `src/gameplay/SafehouseBunkerSystem.ts`, `src/audio/SoundSystem.ts`)**:
+  - Heavy earth-bermed reinforced concrete **Civil-Defense Signal Bunker** recessed into the lower slope of `Radio Watchtower Ridge`, with terrain cleanly graded beneath its concrete floor slab inside thick enclosed walls & roof so terrain grass never clips indoors.
+  - **Sliding Steel Blast Door**: Displays `🔒 Locked — Requires Bunker Keycard` until the player collects the `🔑 Bunker Keycard` from `WEST GUESTHOUSE`; pressing `✋ Unlock Blast Door` triggers a synthesized hydraulic unseal sound in `SoundSystem`, slides the heavy steel door open (persisted in `SaveSystem`), and grants `🏠 Sheltered` indoors.
+  - **Bunker Interior**: Atmospheric dark concrete chamber lit by glowing cyan/amber server racks & oscilloscope terminals (zero new `PointLight`s), emergency supplies (`Emergency Ration` + `Emergency Battery Cell`), a metal bench (`✋ Sit`), and a **Classified Archive Terminal (`✋ Read Classified Report`)** presenting a special bonus lore dossier.
+- **Map & Compass Waypoint Integration (`src/ui/WorldMapModal.ts`, `src/ui/CompassOverlay.ts`)**:
+  - Added `🏠 Safehouse` and `🔐 Signal Bunker` (shown once discovered or hinted) markers across both `WorldMapModal` and `CompassOverlay`.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.5.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
+#### `v1.6.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.

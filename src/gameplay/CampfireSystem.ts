@@ -4,6 +4,7 @@ import { mergeAndDisposeParts, pushTransformedPart } from '../world/GeometryUtil
 import type { ProceduralTextureLibrary } from '../world/ProceduralTextures';
 import {
   LIGHTHOUSE_POS,
+  SIGNAL_BUNKER_POS,
   WATER_LEVEL,
   getTerrainHeight,
   isInStreamChannel,
@@ -282,6 +283,15 @@ function isInsideIndoorRoom(x: number, z: number): boolean {
   }
   // 4. Watchtower bunker concrete room interior
   if (x >= -8.6 && x <= -2.2 && z >= -151.4 && z <= -146.5) {
+    return true;
+  }
+  // 4b. Secret Hillside Signal Bunker interior & blast-door portal
+  if (
+    x >= SIGNAL_BUNKER_POS.x - 5.6 &&
+    x <= SIGNAL_BUNKER_POS.x + 5.6 &&
+    z >= SIGNAL_BUNKER_POS.z - 5.6 &&
+    z <= SIGNAL_BUNKER_POS.z + 5.8
+  ) {
     return true;
   }
   // 5. Lighthouse stone base tower

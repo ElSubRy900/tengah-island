@@ -600,6 +600,54 @@ canvas,
   will-change: transform;
 }
 
+.hud-compass-safehouse {
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(34, 24, 14, 0.90);
+  border: 1px solid rgba(246, 206, 118, 0.88);
+  box-shadow:
+    0 2px 10px rgba(8, 6, 10, 0.52),
+    0 0 12px rgba(246, 194, 96, 0.34);
+  color: #fff2cf;
+  font-family: 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+  z-index: 2;
+  will-change: transform;
+}
+
+.hud-compass-bunker {
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(14, 24, 34, 0.90);
+  border: 1px solid rgba(98, 228, 255, 0.88);
+  box-shadow:
+    0 2px 10px rgba(6, 10, 14, 0.54),
+    0 0 12px rgba(82, 222, 255, 0.34);
+  color: #d8fbff;
+  font-family: 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+  z-index: 2;
+  will-change: transform;
+}
+
 /* First-Visit Zone Discovery Banner */
 .hud-zone-banner {
   position: absolute;

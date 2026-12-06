@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tengah-v1.4';
+const CACHE_NAME = 'tengah-v1.5';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

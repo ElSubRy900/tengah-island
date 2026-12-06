@@ -34,6 +34,8 @@ interface BoxCollider {
   sinRot: number;
   minY: number;
   maxY: number;
+  enabled?: boolean;
+  dynamicId?: number;
 }
 
 interface CameraCylinder {
@@ -245,9 +247,12 @@ export class CollisionWorld {
   private readonly circles: CircleCollider[] = [];
   private readonly boxes: BoxCollider[] = [];
   private readonly cameraBoxes: THREE.Box3[] = [];
+  private readonly cameraBoxEnabled: boolean[] = [];
+  private readonly cameraBoxDynamicId: number[] = [];
   private readonly cameraCylinders: CameraCylinder[] = [];
   private readonly fadeables: FadeableOccluder[] = [];
   private readonly walkableSurfaces: WalkableSurface[] = [];
+  private nextDynamicId = 1;
 
   public addWalkableSurface(
     minX: number,
@@ -358,6 +363,61 @@ export class CollisionWorld {
     }
   }
 
+  public addDynamicBox3(
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    addCameraOccluder = true,
+    useVerticalBounds = true,
+  ): number {
+    const id = this.nextDynamicId;
+    this.nextDynamicId += 1;
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const width = Math.max(0.02, maxX - minX);
+    const depth = Math.max(0.02, maxZ - minZ);
+    this.boxes.push({
+      cx,
+      cz,
+      halfW: width * 0.5,
+      halfD: depth * 0.5,
+      cosRot: 1,
+      sinRot: 0,
+      minY: useVerticalBounds ? minY : -Infinity,
+      maxY: useVerticalBounds ? maxY : Infinity,
+      enabled: true,
+      dynamicId: id,
+    });
+    if (addCameraOccluder) {
+      this.cameraBoxes.push(
+        new THREE.Box3(
+          new THREE.Vector3(minX, minY, minZ),
+          new THREE.Vector3(maxX, maxY, maxZ),
+        ),
+      );
+      this.cameraBoxEnabled.push(true);
+      this.cameraBoxDynamicId.push(id);
+    }
+    return id;
+  }
+
+  public setDynamicBoxEnabled(dynamicId: number, enabled: boolean): void {
+    for (let i = 0; i < this.boxes.length; i += 1) {
+      const b = this.boxes[i];
+      if (b.dynamicId === dynamicId) {
+        b.enabled = enabled;
+      }
+    }
+    for (let i = 0; i < this.cameraBoxDynamicId.length; i += 1) {
+      if (this.cameraBoxDynamicId[i] === dynamicId) {
+        this.cameraBoxEnabled[i] = enabled;
+      }
+    }
+  }
+
   public addCameraBox(
     minX: number,
     minY: number,
@@ -372,6 +432,8 @@ export class CollisionWorld {
         new THREE.Vector3(maxX, maxY, maxZ),
       ),
     );
+    this.cameraBoxEnabled.push(true);
+    this.cameraBoxDynamicId.push(-1);
   }
 
   public addCameraCylinder(
@@ -493,6 +555,9 @@ export class CollisionWorld {
     let bestT = 1;
 
     for (let i = 0; i < this.cameraBoxes.length; i += 1) {
+      if (!this.cameraBoxEnabled[i]) {
+        continue;
+      }
       const box = this.cameraBoxes[i];
       const hitT = intersectSegmentExpandedBox(
         ox,
@@ -674,9 +739,12 @@ export class CollisionWorld {
     this.circles.length = 0;
     this.boxes.length = 0;
     this.cameraBoxes.length = 0;
+    this.cameraBoxEnabled.length = 0;
+    this.cameraBoxDynamicId.length = 0;
     this.cameraCylinders.length = 0;
     this.fadeables.length = 0;
     this.walkableSurfaces.length = 0;
+    this.nextDynamicId = 1;
   }
 
   public resolvePlayerPosition(
@@ -809,6 +877,9 @@ export class CollisionWorld {
     const clearanceSq = clearance * clearance;
     for (let i = 0; i < this.boxes.length; i += 1) {
       const b = this.boxes[i];
+      if (b.enabled === false) {
+        continue;
+      }
       if (refY !== undefined && (refY + 1.65 <= b.minY || refY >= b.maxY)) {
         continue;
       }
@@ -914,6 +985,9 @@ export class CollisionWorld {
 
     for (let i = 0; i < this.boxes.length; i += 1) {
       const b = this.boxes[i];
+      if (b.enabled === false) {
+        continue;
+      }
       if (target.y + 1.65 <= b.minY || target.y >= b.maxY) {
         continue;
       }

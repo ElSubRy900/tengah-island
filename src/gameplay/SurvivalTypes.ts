@@ -1,4 +1,9 @@
-import { getBridgeDeckY, getTerrainHeight, type ZoneName } from '../world/Terrain';
+import {
+  SIGNAL_BUNKER_POS,
+  getBridgeDeckY,
+  getTerrainHeight,
+  type ZoneName,
+} from '../world/Terrain';
 
 export type ConsumableType = 'water' | 'ration' | 'battery' | 'medkit';
 
@@ -194,7 +199,22 @@ const LORE_BY_ID = new Map<string, LoreNoteDef>(
   LORE_NOTES.map((note) => [note.id, note]),
 );
 
-export const TOTAL_SUPPLY_PICKUPS = 20;
+export const TOTAL_SUPPLY_PICKUPS = 24;
+
+export const CLASSIFIED_BUNKER_DOSSIER: LoreNoteDef = {
+  id: 'dossier_signal_bunker',
+  index: 7,
+  title: 'CLASSIFIED: Signal Archive 04',
+  zoneLabel: 'Radio Watchtower Ridge',
+  timestamp: '14 OCT • 04:42 — EYES ONLY',
+  source: 'Civil-Defense Signal Bunker — Terminal 04',
+  paragraphs: [
+    'MERIDIAN DEEP-ARRAY TELEMETRY: Automated hydrophone station South-West 04 transmitted an unscheduled 18.4 Hz calibration sweep at 04:40 local time, inducing harmonic feedback across the Lighthouse Headland subsea feeder cable and tripping coastal evacuation sirens.',
+    'Caretaker Lim isolated the bunker capacitor banks at 04:42, sealed Blast Door 04 against storm surge, and secured the spare RFID access keycard behind the reception counter at West Guesthouse in Town before boarding MV Merlion.',
+    'All Watchtower ridge relays and coastal beacons are verified clean and non-hazardous. Signal Bunker 04 stands ready as a hardened emergency shelter for returning island personnel.',
+  ],
+  hintLocation: 'Hillside Signal Bunker Terminal 04',
+};
 
 export function isLorePickupId(id: string): boolean {
   return LORE_BY_ID.has(id);
@@ -466,6 +486,46 @@ export function createWorldPickups(): readonly PickupPlacement[] {
       y: getTerrainHeight(-4.2, -146.35),
       z: -146.35,
       yaw: -0.25,
+    },
+
+    // 25–26. West Guesthouse Safehouse Starter Shelf (1st Floor)
+    {
+      id: 'water_safehouse',
+      kind: 'water',
+      label: 'Mineral Water',
+      x: -35.15,
+      y: 3.12,
+      z: 15.02,
+      yaw: 0.2,
+    },
+    {
+      id: 'ration_safehouse',
+      kind: 'ration',
+      label: 'Canned Ration',
+      x: -34.25,
+      y: 3.12,
+      z: 15.02,
+      yaw: -0.3,
+    },
+
+    // 27–28. Hillside Signal Bunker Emergency Rack
+    {
+      id: 'ration_bunker',
+      kind: 'ration',
+      label: 'Emergency Ration',
+      x: SIGNAL_BUNKER_POS.x + 3.55,
+      y: SIGNAL_BUNKER_POS.floorY + 0.96,
+      z: SIGNAL_BUNKER_POS.z - 1.55,
+      yaw: -Math.PI / 2,
+    },
+    {
+      id: 'battery_bunker',
+      kind: 'battery',
+      label: 'Emergency Battery Cell',
+      x: SIGNAL_BUNKER_POS.x + 3.55,
+      y: SIGNAL_BUNKER_POS.floorY + 0.96,
+      z: SIGNAL_BUNKER_POS.z - 0.25,
+      yaw: -Math.PI / 2,
     },
   ];
 }
