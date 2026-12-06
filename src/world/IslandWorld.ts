@@ -10,7 +10,10 @@ import { CoastalBirds } from './CoastalBirds';
 import { CollisionWorld } from './CollisionWorld';
 import { EnvironmentHdri } from './EnvironmentHdri';
 import { FoliageSystem } from './FoliageSystem';
-import { createSculptedMossyBoulderGeometry } from './GeometryUtils';
+import {
+  applyBoulderTriplanarShader,
+  createSculptedMossyBoulderGeometry,
+} from './GeometryUtils';
 import { OceanSurface } from './Ocean';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
 import { type FerryMapPose, RescueFerry } from './RescueFerry';
@@ -193,7 +196,7 @@ export class IslandWorld {
     this.landmarks.update(0, atmState);
     this.rootGroup.add(this.landmarks.group);
 
-    this.foliage = new FoliageSystem(this.floraWindUniforms);
+    this.foliage = new FoliageSystem(this.textures, this.floraWindUniforms);
     this.rootGroup.add(this.foliage.group);
 
     this.tropicalFlora = new TropicalFlora(
@@ -422,7 +425,7 @@ export class IslandWorld {
     const wetness = weatherState ? weatherState.wetness : 0;
     const rainIntensity = weatherState ? weatherState.rainIntensity : 0;
     const windStrength = weatherState ? weatherState.windStrength : 0.35;
-    const windSpeed = 0.85 + windStrength * 0.85;
+    const windSpeed = 0.95 + windStrength * 0.95;
     this.windPhase += dt * windSpeed;
     this.floraWindUniforms.uTime.value = this.windPhase;
     this.floraWindUniforms.uWindStrength.value = windStrength;
@@ -893,6 +896,8 @@ export class IslandWorld {
         color: 0xffffff,
         map: textures.graniteRock.map,
         roughnessMap: textures.graniteRock.roughnessMap,
+        normalMap: textures.graniteRock.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
         roughness: 0.94,
         metalness: 0.03,
         envMapIntensity: 0.28,
@@ -900,6 +905,7 @@ export class IslandWorld {
         flatShading: false,
       }),
     );
+    applyBoulderTriplanarShader(boulderMat);
     this.weather?.registerWetSurfaces([
       {
         material: boulderMat,

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
   BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
@@ -27,15 +28,22 @@ interface FoliageInstance {
   colorHex: number;
 }
 
+interface CompiledWindShader {
+  uniforms: {
+    uTime: { value: number };
+    uWindStrength: { value: number };
+  };
+}
+
 function createGrassTuftGeometry(): THREE.BufferGeometry {
   const blades = 9;
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
 
-  const cRoot = new THREE.Color(0x243d1d);
-  const cMid = new THREE.Color(0x46682e);
-  const cTip = new THREE.Color(0x657f3a);
+  const cRoot = new THREE.Color(0x284320);
+  const cMid = new THREE.Color(0x4c6e32);
+  const cTip = new THREE.Color(0x6d863f);
 
   const pushTri = (
     ax: number, ay: number, az: number, ca: THREE.Color,
@@ -102,58 +110,65 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
 
 function createTropicalFernGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
   const colors: number[] = [];
 
-  const cRoot = new THREE.Color(0x1b361b);
-  const cMid = new THREE.Color(0x325b27);
-  const cTip = new THREE.Color(0x4b7432);
+  const cRoot = new THREE.Color(0x4e6b48);
+  const cMid = new THREE.Color(0x94ad84);
+  const cTip = new THREE.Color(0xbed2aa);
   const colA = new THREE.Color();
   const colB = new THREE.Color();
+  const nTemp = new THREE.Vector3();
 
-  const pushTri = (
-    ax: number, ay: number, az: number, ca: THREE.Color,
-    bx: number, by: number, bz: number, cb: THREE.Color,
-    cx: number, cy: number, cz: number, cc: THREE.Color,
+  const pushVert = (
+    x: number,
+    y: number,
+    z: number,
+    u: number,
+    v: number,
+    c: THREE.Color,
   ): void => {
-    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-    colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+    positions.push(x, y, z);
+    uvs.push(u, v);
+    colors.push(c.r, c.g, c.b);
+    nTemp.set(x * 0.95, y * 1.4 + 0.35, z * 0.95).normalize();
+    normals.push(nTemp.x, nTemp.y, nTemp.z);
   };
 
-  // 2-tier rosette: 6 outer long arching fronds + 3 inner upright fronds (no sharp flat triangles!)
-  const fronds = 9;
+  // 8 gracefully arched alpha-cutout fern frond cards (5 outer sweeping + 3 inner rising)
+  const fronds = 8;
+  const steps = 5;
+
   for (let f = 0; f < fronds; f += 1) {
-    const isInner = f >= 6;
-    const tierIdx = isInner ? f - 6 : f;
-    const tierTotal = isInner ? 3 : 6;
-    const angle = (tierIdx / tierTotal) * Math.PI * 2 + (isInner ? 0.52 : (f % 2) * 0.14);
+    const isInner = f >= 5;
+    const tierIdx = isInner ? f - 5 : f;
+    const tierTotal = isInner ? 3 : 5;
+    const angle = (tierIdx / tierTotal) * Math.PI * 2 + (isInner ? 0.62 : (f % 2) * 0.16);
 
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     const perpX = -sin;
     const perpZ = cos;
 
-    const length = isInner ? 0.39 + (tierIdx % 2) * 0.06 : 0.6 + (f % 3) * 0.08;
-    const archH = isInner ? 0.32 + (tierIdx % 2) * 0.04 : 0.25 + (f % 2) * 0.05;
-    const droop = isInner ? 0.07 : 0.22 + (f % 2) * 0.05;
-    const maxWidth = isInner ? 0.088 : 0.125;
-
-    const steps = 4;
-    const evalFrond = (t: number): [number, number, number, number] => {
-      const r = 0.025 + t * length;
-      const y = Math.sin(t * Math.PI * 0.72) * archH - Math.pow(t, 2.05) * droop;
-      // Scalloped pinnate silhouette taper along frond length
-      const scalloping = 0.88 + 0.12 * Math.sin(t * Math.PI * 5.0);
-      const w = (Math.sin(Math.pow(t, 0.62) * Math.PI) * maxWidth + (1 - t) * 0.022) * scalloping;
-      return [cos * r, Math.max(0, y), sin * r, w];
-    };
+    const length = isInner ? 0.44 + (tierIdx % 2) * 0.06 : 0.68 + (f % 3) * 0.06;
+    const archH = isInner ? 0.38 + (tierIdx % 2) * 0.04 : 0.3 + (f % 2) * 0.05;
+    const droop = isInner ? 0.09 : 0.25 + (f % 2) * 0.05;
+    const halfWidth = isInner ? 0.13 : 0.175;
 
     for (let s = 0; s < steps; s += 1) {
       const t0 = s / steps;
       const t1 = (s + 1) / steps;
-      const [x0, y0, z0, w0] = evalFrond(t0);
-      const [x1, y1, z1, w1] = evalFrond(t1);
-      const drop0 = w0 * 0.26;
-      const drop1 = w1 * 0.26;
+
+      const r0 = 0.02 + t0 * length;
+      const r1 = 0.02 + t1 * length;
+      const y0 = Math.max(0.01, Math.sin(t0 * Math.PI * 0.72) * archH - Math.pow(t0, 2.0) * droop);
+      const y1 = Math.max(0.01, Math.sin(t1 * Math.PI * 0.72) * archH - Math.pow(t1, 2.0) * droop);
+
+      const cx0 = cos * r0;
+      const cz0 = sin * r0;
+      const cx1 = cos * r1;
+      const cz1 = sin * r1;
 
       if (t0 < 0.5) {
         colA.copy(cRoot).lerp(cMid, t0 * 2);
@@ -166,26 +181,42 @@ function createTropicalFernGeometry(): THREE.BufferGeometry {
         colB.copy(cMid).lerp(cTip, (t1 - 0.5) * 2);
       }
 
-      const l0x = x0 - perpX * w0;
-      const l0z = z0 - perpZ * w0;
-      const r0x = x0 + perpX * w0;
-      const r0z = z0 + perpZ * w0;
-      const l1x = x1 - perpX * w1;
-      const l1z = z1 - perpZ * w1;
-      const r1x = x1 + perpX * w1;
-      const r1z = z1 + perpZ * w1;
+      const fold = 0.025;
+      const l0x = cx0 - perpX * halfWidth;
+      const l0z = cz0 - perpZ * halfWidth;
+      const r0x = cx0 + perpX * halfWidth;
+      const r0z = cz0 + perpZ * halfWidth;
 
-      pushTri(x0, y0, z0, colA, l0x, y0 - drop0, l0z, colA, l1x, y1 - drop1, l1z, colB);
-      pushTri(x0, y0, z0, colA, l1x, y1 - drop1, l1z, colB, x1, y1, z1, colB);
-      pushTri(x0, y0, z0, colA, r1x, y1 - drop1, r1z, colB, r0x, y0 - drop0, r0z, colA);
-      pushTri(x0, y0, z0, colA, x1, y1, z1, colB, r1x, y1 - drop1, r1z, colB);
+      const l1x = cx1 - perpX * halfWidth;
+      const l1z = cz1 - perpZ * halfWidth;
+      const r1x = cx1 + perpX * halfWidth;
+      const r1z = cz1 + perpZ * halfWidth;
+
+      // Left blade wing (UV u: 0..0.5, v: t0..t1)
+      pushVert(cx0, y0, cz0, 0.5, t0, colA);
+      pushVert(l0x, Math.max(0, y0 - fold), l0z, 0.0, t0, colA);
+      pushVert(l1x, Math.max(0, y1 - fold), l1z, 0.0, t1, colB);
+
+      pushVert(cx0, y0, cz0, 0.5, t0, colA);
+      pushVert(l1x, Math.max(0, y1 - fold), l1z, 0.0, t1, colB);
+      pushVert(cx1, y1, cz1, 0.5, t1, colB);
+
+      // Right blade wing (UV u: 0.5..1.0, v: t0..t1)
+      pushVert(cx0, y0, cz0, 0.5, t0, colA);
+      pushVert(r1x, Math.max(0, y1 - fold), r1z, 1.0, t1, colB);
+      pushVert(r0x, Math.max(0, y0 - fold), r0z, 1.0, t0, colA);
+
+      pushVert(cx0, y0, cz0, 0.5, t0, colA);
+      pushVert(cx1, y1, cz1, 0.5, t1, colB);
+      pushVert(r1x, Math.max(0, y1 - fold), r1z, 1.0, t1, colB);
     }
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.computeVertexNormals();
   return geometry;
 }
 
@@ -220,9 +251,10 @@ export class FoliageSystem {
   private readonly windUniforms: FloraWindUniforms;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
+  private readonly windMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
 
-  constructor(windUniforms: FloraWindUniforms) {
+  constructor(textures: ProceduralTextureLibrary, windUniforms: FloraWindUniforms) {
     this.group.name = 'OvergrownTropicalFoliage';
     this.windUniforms = windUniforms;
 
@@ -230,17 +262,31 @@ export class FoliageSystem {
     const fernGeo = this.trackGeo(createTropicalFernGeometry());
 
     const grassMat = this.trackMat(
-      this.createWindSwayMaterial('tengah-foliage-grass-v2', 0.92, 0.36, 0.085, 0.032),
+      this.createWindSwayMaterial({
+        cacheKey: 'tengah-foliage-grass-v3',
+        roughness: 0.92,
+        windMaxHeight: 0.36,
+        windAmplitude: 0.14,
+        flutterAmplitude: 0.065,
+      }),
     );
     const fernMat = this.trackMat(
-      this.createWindSwayMaterial('tengah-foliage-fern-v2', 0.9, 0.42, 0.095, 0.042),
+      this.createWindSwayMaterial({
+        cacheKey: 'tengah-foliage-fern-v3',
+        map: textures.fernFrondCard,
+        alphaTest: 0.46,
+        roughness: 0.9,
+        windMaxHeight: 0.46,
+        windAmplitude: 0.15,
+        flutterAmplitude: 0.075,
+      }),
     );
 
     const grassInstances: FoliageInstance[] = [];
     const fernInstances: FoliageInstance[] = [];
 
     const grassPalette = [0xdfe5d2, 0xd4dec6, 0xe8ebd8, 0xcbd6be, 0xe2e4cc];
-    const fernPalette = [0xdfe8d6, 0xd4e2cb, 0xe6ecd8, 0xcadbc2];
+    const fernPalette = [0xe8eee2, 0xdbe6d5, 0xf0f2e6, 0xd4e0ce];
 
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
@@ -485,7 +531,18 @@ export class FoliageSystem {
   }
 
   public update(): void {
-    // Shared uTime & uWindStrength uniforms are updated centrally in IslandWorld.update
+    const uTimeVal = this.windUniforms.uTime.value;
+    const uWindVal = this.windUniforms.uWindStrength.value;
+    for (let i = 0; i < this.windMaterials.length; i += 1) {
+      const shaders = this.windMaterials[i].userData.windShaders as CompiledWindShader[] | undefined;
+      if (!shaders) {
+        continue;
+      }
+      for (let j = 0; j < shaders.length; j += 1) {
+        shaders[j].uniforms.uTime.value = uTimeVal;
+        shaders[j].uniforms.uWindStrength.value = uWindVal;
+      }
+    }
   }
 
   public dispose(): void {
@@ -502,32 +559,45 @@ export class FoliageSystem {
     this.instancedMeshes.length = 0;
     this.geometries.length = 0;
     this.materials.length = 0;
+    this.windMaterials.length = 0;
   }
 
-  private createWindSwayMaterial(
-    cacheKey: string,
-    roughness: number,
-    windMaxHeight: number,
-    windAmplitude: number,
-    flutterAmplitude: number,
-  ): THREE.MeshStandardMaterial {
+  private createWindSwayMaterial(options: {
+    cacheKey: string;
+    map?: THREE.Texture;
+    alphaTest?: number;
+    roughness: number;
+    windMaxHeight: number;
+    windAmplitude: number;
+    flutterAmplitude: number;
+  }): THREE.MeshStandardMaterial {
     const material = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness,
+      map: options.map,
+      alphaTest: options.alphaTest ?? 0,
+      roughness: options.roughness,
       metalness: 0.0,
-      envMapIntensity: 0.18,
+      envMapIntensity: 0.16,
       vertexColors: true,
       side: THREE.DoubleSide,
+      shadowSide: THREE.DoubleSide,
+      flatShading: false,
     });
 
-    const maxHStr = windMaxHeight.toFixed(2);
-    const ampStr = windAmplitude.toFixed(3);
-    const flutStr = flutterAmplitude.toFixed(3);
+    const maxHStr = options.windMaxHeight.toFixed(2);
+    const ampStr = options.windAmplitude.toFixed(3);
+    const flutStr = options.flutterAmplitude.toFixed(3);
 
-    material.customProgramCacheKey = (): string => cacheKey;
+    material.customProgramCacheKey = (): string => options.cacheKey;
     material.onBeforeCompile = (shader): void => {
-      shader.uniforms.uTime = this.windUniforms.uTime;
-      shader.uniforms.uWindStrength = this.windUniforms.uWindStrength;
+      shader.uniforms.uTime = { value: this.windUniforms.uTime.value };
+      shader.uniforms.uWindStrength = { value: this.windUniforms.uWindStrength.value };
+      const windShaders =
+        (material.userData.windShaders as CompiledWindShader[] | undefined) ?? [];
+      windShaders.push(shader as unknown as CompiledWindShader);
+      material.userData.windShaders = windShaders;
+      material.userData.windShader = shader;
+
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -542,16 +612,17 @@ export class FoliageSystem {
           [
             '#include <begin_vertex>',
             '#ifdef USE_INSTANCING',
-            `  float windH = clamp( max( position.y, 0.0 ) / ${maxHStr}, 0.0, 1.0 );`,
-            '  float swayMask = pow( windH, 1.55 );',
+            `  float heightMask = smoothstep( 0.02, ${maxHStr}, position.y );`,
+            '  float swayMask = heightMask * ( 0.42 + 0.58 * heightMask );',
+            '  vec3 instPos = instanceMatrix[3].xyz;',
             '  vec3 windWorldPos = ( modelMatrix * instanceMatrix * vec4( position, 1.0 ) ).xyz;',
             '  vec2 windDir = vec2( -0.866, -0.50 );',
             '  vec2 windPerp = vec2( 0.50, -0.866 );',
-            '  float windWave = sin( uTime * 1.55 + windWorldPos.x * 0.14 + windWorldPos.z * 0.11 );',
-            '  float windCross = cos( uTime * 1.15 + windWorldPos.x * 0.11 - windWorldPos.z * 0.14 );',
-            '  float leafFlutter = sin( uTime * 3.9 + windWorldPos.x * 0.85 - windWorldPos.z * 0.72 + position.x * 4.0 );',
-            '  float steadyLean = 0.28 * uWindStrength * uWindStrength;',
-            `  vec2 dispXZ = ( windDir * ( steadyLean + windWave * uWindStrength ) + windPerp * ( windCross * 0.38 * uWindStrength ) ) * ( ${ampStr} * swayMask )`,
+            '  float windWave = sin( uTime * 1.55 + instPos.x * 0.14 + instPos.z * 0.11 );',
+            '  float windCross = cos( uTime * 1.15 + instPos.x * 0.11 - instPos.z * 0.14 );',
+            '  float leafFlutter = sin( uTime * 4.2 + windWorldPos.x * 0.85 - windWorldPos.z * 0.72 + position.x * 4.0 );',
+            '  float steadyLean = 0.24 * uWindStrength * uWindStrength;',
+            `  vec2 dispXZ = ( windDir * ( steadyLean + windWave * uWindStrength ) + windPerp * ( windCross * 0.40 * uWindStrength ) ) * ( ${ampStr} * swayMask )`,
             `    + ( windDir * leafFlutter * 0.65 + windPerp * leafFlutter * 0.5 ) * ( ${flutStr} * uWindStrength * swayMask );`,
             '  float dispY = -length( dispXZ ) * 0.22 * swayMask;',
             '  vec3 worldSway = vec3( dispXZ.x, dispY, dispXZ.y );',
@@ -566,6 +637,7 @@ export class FoliageSystem {
         );
     };
 
+    this.windMaterials.push(material);
     return material;
   }
 
@@ -634,7 +706,7 @@ export class FoliageSystem {
       mesh.computeBoundingBox();
       mesh.computeBoundingSphere();
       if (mesh.boundingSphere) {
-        mesh.boundingSphere.radius += 0.55;
+        mesh.boundingSphere.radius += 0.7;
       }
 
       this.instancedMeshes.push(mesh);

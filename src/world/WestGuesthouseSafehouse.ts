@@ -353,6 +353,42 @@ export class WestGuesthouseSafehouse {
     addWallSegment(door2MaxX, MAX_X, MIN_Z, MIN_Z + WALL_T, FLOOR2_Y, CEILING2_Y, true, true, true);
     addWallSegment(door2MinX, door2MaxX, MIN_Z, MIN_Z + WALL_T, door2TopY, CEILING2_Y, false, true, true);
 
+    // Continuous inter-floor North spandrel sealing 1st-floor ceiling to 2nd-floor slab (including East stair bay)
+    addWallSegment(
+      MIN_X,
+      MAX_X,
+      MIN_Z,
+      MIN_Z + WALL_T,
+      CEILING1_Y - 0.18,
+      FLOOR2_Y,
+      false,
+      true,
+      true,
+    );
+    // Extra overlap on solid flanking North facade sections so zero sky/foliage ever shows through
+    addWallSegment(
+      MIN_X,
+      door2MinX,
+      MIN_Z,
+      MIN_Z + WALL_T,
+      CEILING1_Y - 0.18,
+      FLOOR2_Y + 0.18,
+      false,
+      true,
+      false,
+    );
+    addWallSegment(
+      door1MaxX,
+      MAX_X,
+      MIN_Z,
+      MIN_Z + WALL_T,
+      CEILING1_Y - 0.18,
+      FLOOR2_Y + 0.18,
+      false,
+      true,
+      false,
+    );
+
     // 3. Structural 2nd-Floor Slab (opaque between floors, leaving East stair bay x=-33.30..-31.34, z=7.74..14.15 OPEN!)
     const stairSplitX = -33.3;
     const landingMinZ = 14.15;
@@ -425,19 +461,32 @@ export class WestGuesthouseSafehouse {
     const balcMaxZ = MIN_Z;
     const balcSpanX = balcMaxX - balcMinX;
     const balcDepth = balcMaxZ - balcMinZ;
-    const balcDeckGeo = new THREE.BoxGeometry(balcSpanX, 0.24, balcDepth);
-    balcDeckGeo.translate((balcMinX + balcMaxX) * 0.5, FLOOR2_Y - 0.12, (balcMinZ + balcMaxZ) * 0.5);
+    const balcDeckGeo = new THREE.BoxGeometry(balcSpanX + 0.16, 0.34, balcDepth + 0.24);
+    balcDeckGeo.translate(CX, FLOOR2_Y - 0.17, (balcMinZ + balcMaxZ + 0.22) * 0.5);
     trimParts.push(balcDeckGeo);
+
+    // Exterior inter-floor cream belt-course fascia sealing West, East, and South walls across slab seam
+    const beltY = (CEILING1_Y - 0.06 + FLOOR2_Y + 0.1) * 0.5;
+    const beltH = FLOOR2_Y + 0.1 - (CEILING1_Y - 0.06);
+    const westBelt = new THREE.BoxGeometry(0.1, beltH, MAX_Z - MIN_Z + 0.18);
+    westBelt.translate(MIN_X - 0.02, beltY, CZ);
+    trimParts.push(westBelt);
+    const eastBelt = new THREE.BoxGeometry(0.1, beltH, MAX_Z - MIN_Z + 0.18);
+    eastBelt.translate(MAX_X + 0.02, beltY, CZ);
+    trimParts.push(eastBelt);
+    const southBelt = new THREE.BoxGeometry(MAX_X - MIN_X + 0.18, beltH, 0.1);
+    southBelt.translate(CX, beltY, MAX_Z + 0.02);
+    trimParts.push(southBelt);
 
     // Matte underside plane beneath balcony so porch looks crisp from ground
     const porchUnderGeo = this.trackGeo(new THREE.PlaneGeometry(balcSpanX - 0.1, balcDepth - 0.06));
     porchUnderGeo.rotateX(Math.PI / 2);
     const porchUnderMesh = new THREE.Mesh(porchUnderGeo, creamTrimMat);
-    porchUnderMesh.position.set(CX, FLOOR2_Y - 0.245, (balcMinZ + balcMaxZ) * 0.5);
+    porchUnderMesh.position.set(CX, FLOOR2_Y - 0.345, (balcMinZ + balcMaxZ) * 0.5);
     this.group.add(porchUnderMesh);
 
     collisionWorld.addWalkableSurface(balcMinX, balcMaxX, balcMinZ, balcMaxZ + 0.15, FLOOR2_Y, 0.75);
-    collisionWorld.addCameraBox(balcMinX - 0.1, FLOOR2_Y - 0.26, balcMinZ - 0.1, balcMaxX + 0.1, FLOOR2_Y + 0.02, balcMaxZ);
+    collisionWorld.addCameraBox(balcMinX - 0.1, FLOOR2_Y - 0.35, balcMinZ - 0.1, balcMaxX + 0.1, FLOOR2_Y + 0.02, balcMaxZ);
 
     // Ground-floor corner veranda columns supporting the balcony
     const col1Geo = new THREE.BoxGeometry(0.24, FLOOR2_Y - FLOOR1_Y - 0.2, 0.24);
@@ -511,9 +560,9 @@ export class WestGuesthouseSafehouse {
     collisionWorld.addBox3(-31.42, FLOOR2_Y, 5.46, -31.16, FLOOR2_Y + 1.45, MIN_Z + 0.1, false, true);
 
     // 6. Pitched Tropical Roof + Balcony Awning Overhang + Signboard + Shutters
-    const roofCapGeo = this.trackGeo(new THREE.BoxGeometry(MAX_X - MIN_X + 0.5, 0.22, MAX_Z - MIN_Z + 0.5));
+    const roofCapGeo = this.trackGeo(new THREE.BoxGeometry(MAX_X - MIN_X + 0.5, 0.3, MAX_Z - MIN_Z + 0.5));
     const roofCapMesh = new THREE.Mesh(roofCapGeo, darkWoodMat);
-    roofCapMesh.position.set(CX, CEILING2_Y + 0.11, CZ);
+    roofCapMesh.position.set(CX, CEILING2_Y + 0.07, CZ);
     roofCapMesh.castShadow = true;
     roofCapMesh.receiveShadow = true;
     this.group.add(roofCapMesh);

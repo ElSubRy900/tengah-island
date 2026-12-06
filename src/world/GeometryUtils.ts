@@ -273,7 +273,7 @@ export function createSculptedMossyBoulderGeometry(options?: {
   const uvs = new Float32Array(vCount * 2);
   const colors = new Float32Array(vCount * 3);
 
-  const uvScale = 0.78;
+  const uvScale = 0.62;
   for (let i = 0; i + 2 < vCount; i += 3) {
     const anx = Math.abs(
       (normAttr.getX(i) + normAttr.getX(i + 1) + normAttr.getX(i + 2)) / 3,
@@ -305,11 +305,11 @@ export function createSculptedMossyBoulderGeometry(options?: {
   }
 
   const invSpanY = 1 / Math.max(1e-4, maxY - minY);
-  const cWetBase = new THREE.Color(0x3c3f3c);
-  const cGraniteMid = new THREE.Color(0x827d75);
-  const cGraniteLight = new THREE.Color(0x9e978a);
-  const cMossDeep = new THREE.Color(0x355429);
-  const cMossLush = new THREE.Color(0x4d7335);
+  const cWetBase = new THREE.Color(0x626661);
+  const cGraniteMid = new THREE.Color(0xeae5dc);
+  const cGraniteLight = new THREE.Color(0xfaf7f0);
+  const cMossDeep = new THREE.Color(0x5c803d);
+  const cMossLush = new THREE.Color(0x7aa04c);
   const col = new THREE.Color();
   const mossCol = new THREE.Color();
 
@@ -322,12 +322,12 @@ export function createSculptedMossyBoulderGeometry(options?: {
     const rad = Math.hypot(x, y, z);
     const hNorm = THREE.MathUtils.clamp((y - minY) * invSpanY, 0, 1);
     const patch = fbm3D(x * 2.2 + 7.3 + seed, y * 2.2, z * 2.2 - 3.1, 2);
-    const ao = THREE.MathUtils.clamp(0.8 + (rad - 0.72) * 0.52, 0.78, 1.06);
+    const ao = THREE.MathUtils.clamp(0.84 + (rad - 0.72) * 0.45, 0.84, 1.05);
 
     col.copy(cWetBase).lerp(cGraniteMid, smoothstepScalar(0.06, 0.42, hNorm));
     col.lerp(
       cGraniteLight,
-      smoothstepScalar(0.45, 0.88, patch * 0.65 + hNorm * 0.35) * 0.48,
+      smoothstepScalar(0.45, 0.88, patch * 0.65 + hNorm * 0.35) * 0.45,
     );
     col.multiplyScalar(ao);
 
@@ -349,6 +349,73 @@ export function createSculptedMossyBoulderGeometry(options?: {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return geo;
+}
+
+/**
+ * Projects rock diffuse + roughness maps via seamless 3-axis object-space triplanar blending
+ * so sculpted boulders show zero UV seam lines or stretching across any rock face.
+ */
+export function applyBoulderTriplanarShader(
+  material: THREE.MeshStandardMaterial,
+): void {
+  material.customProgramCacheKey = (): string => 'tengah-boulder-triplanar-v1';
+  material.onBeforeCompile = (shader): void => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        [
+          '#include <common>',
+          'varying vec3 vTriPos;',
+          'varying vec3 vTriNorm;',
+        ].join('\n'),
+      )
+      .replace(
+        '#include <begin_vertex>',
+        [
+          '#include <begin_vertex>',
+          'vTriPos = position * 0.58;',
+          'vTriNorm = normalize( normal );',
+        ].join('\n'),
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        [
+          '#include <common>',
+          'varying vec3 vTriPos;',
+          'varying vec3 vTriNorm;',
+        ].join('\n'),
+      )
+      .replace(
+        '#include <map_fragment>',
+        [
+          '#ifdef USE_MAP',
+          '  vec3 triW = pow( abs( normalize( vTriNorm ) ), vec3( 4.0 ) );',
+          '  triW /= max( triW.x + triW.y + triW.z, 0.0001 );',
+          '  vec4 triX = texture2D( map, vTriPos.zy );',
+          '  vec4 triY = texture2D( map, vTriPos.xz );',
+          '  vec4 triZ = texture2D( map, vTriPos.xy );',
+          '  vec4 sampledDiffuseColor = triX * triW.x + triY * triW.y + triZ * triW.z;',
+          '  diffuseColor *= sampledDiffuseColor;',
+          '#endif',
+        ].join('\n'),
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        [
+          'float roughnessFactor = roughness;',
+          '#ifdef USE_ROUGHNESSMAP',
+          '  vec3 rTriW = pow( abs( normalize( vTriNorm ) ), vec3( 4.0 ) );',
+          '  rTriW /= max( rTriW.x + rTriW.y + rTriW.z, 0.0001 );',
+          '  float rX = texture2D( roughnessMap, vTriPos.zy ).g;',
+          '  float rY = texture2D( roughnessMap, vTriPos.xz ).g;',
+          '  float rZ = texture2D( roughnessMap, vTriPos.xy ).g;',
+          '  roughnessFactor *= ( rX * rTriW.x + rY * rTriW.y + rZ * rTriW.z );',
+          '#endif',
+        ].join('\n'),
+      );
+  };
 }
 
 /**

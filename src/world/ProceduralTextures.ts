@@ -3,6 +3,7 @@ import * as THREE from 'three';
 export interface PbrTextureSet {
   map: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  normalMap?: THREE.CanvasTexture;
 }
 
 interface TexturePairOptions {
@@ -11,6 +12,27 @@ interface TexturePairOptions {
   repeatX: number;
   repeatY: number;
   isColorMap: boolean;
+}
+
+function bleedTransparentLeafRgb(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fillR: number,
+  fillG: number,
+  fillB: number,
+): void {
+  const img = ctx.getImageData(0, 0, width, height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 10) {
+      d[i] = fillR;
+      d[i + 1] = fillG;
+      d[i + 2] = fillB;
+      d[i + 3] = 0;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
 }
 
 function createCanvas(width: number, height: number): {
@@ -110,6 +132,9 @@ export class ProceduralTextureLibrary {
   public readonly terrainGrass: PbrTextureSet;
   public readonly graniteRock: PbrTextureSet;
   public readonly treeBark: PbrTextureSet;
+  public readonly rainTreeLeafCard: THREE.CanvasTexture;
+  public readonly shrubLeafCard: THREE.CanvasTexture;
+  public readonly fernFrondCard: THREE.CanvasTexture;
   public readonly radialGlow: THREE.CanvasTexture;
   public readonly signTengahMart: THREE.CanvasTexture;
   public readonly signKopiCafe: THREE.CanvasTexture;
@@ -117,6 +142,7 @@ export class ProceduralTextureLibrary {
 
   private readonly anisotropy: number;
   private readonly textures: THREE.CanvasTexture[] = [];
+  private disposed = false;
 
   constructor(maxAnisotropy = 4) {
     this.anisotropy = Math.max(1, Math.min(4, Math.floor(maxAnisotropy)));
@@ -131,6 +157,9 @@ export class ProceduralTextureLibrary {
     this.terrainGrass = this.createTerrainGrassSet();
     this.graniteRock = this.createGraniteRockSet();
     this.treeBark = this.createTreeBarkSet();
+    this.rainTreeLeafCard = this.createRainTreeLeafCardTexture();
+    this.shrubLeafCard = this.createShrubLeafCardTexture();
+    this.fernFrondCard = this.createFernFrondCardTexture();
     this.radialGlow = this.createRadialGlowTexture();
     this.signTengahMart = this.createTengahMartSign();
     this.signKopiCafe = this.createKopiCafeSign();
@@ -145,10 +174,44 @@ export class ProceduralTextureLibrary {
   }
 
   public dispose(): void {
+    this.disposed = true;
     for (let i = 0; i < this.textures.length; i += 1) {
       this.textures[i].dispose();
     }
     this.textures.length = 0;
+  }
+
+  private loadExternalImageIntoTexture(tex: THREE.CanvasTexture, url: string): void {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    img.onload = (): void => {
+      if (this.disposed) {
+        return;
+      }
+      tex.image = img as unknown as HTMLCanvasElement;
+      tex.needsUpdate = true;
+    };
+    img.onerror = (): void => {
+      // Retain procedural fallback canvas cleanly offline
+    };
+    img.src = url;
+  }
+
+  private createFlatNormalFallbackTexture(
+    repeatX: number,
+    repeatY: number,
+  ): THREE.CanvasTexture {
+    const { canvas, ctx } = createCanvas(32, 32);
+    ctx.fillStyle = 'rgb(128, 128, 255)';
+    ctx.fillRect(0, 0, 32, 32);
+    return this.finalizeTexture(canvas, {
+      wrapS: THREE.RepeatWrapping,
+      wrapT: THREE.RepeatWrapping,
+      repeatX,
+      repeatY,
+      isColorMap: false,
+    });
   }
 
   private finalizeTexture(
@@ -812,10 +875,15 @@ export class ProceduralTextureLibrary {
       repeatY: 2,
     };
 
-    return {
-      map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
-      roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
-    };
+    const map = this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true });
+    const roughnessMap = this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false });
+    const normalMap = this.createFlatNormalFallbackTexture(2, 2);
+
+    this.loadExternalImageIntoTexture(map, './textures/rock_boulder_diff_1k.jpg');
+    this.loadExternalImageIntoTexture(roughnessMap, './textures/rock_boulder_rough_1k.jpg');
+    this.loadExternalImageIntoTexture(normalMap, './textures/rock_boulder_nor_1k.jpg');
+
+    return { map, roughnessMap, normalMap };
   }
 
   private createTreeBarkSet(): PbrTextureSet {
@@ -874,10 +942,348 @@ export class ProceduralTextureLibrary {
       repeatY: 2,
     };
 
-    return {
-      map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
-      roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
+    const map = this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true });
+    const roughnessMap = this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false });
+    const normalMap = this.createFlatNormalFallbackTexture(1, 2);
+
+    this.loadExternalImageIntoTexture(map, './textures/bark_brown_diff_1k.jpg');
+    this.loadExternalImageIntoTexture(roughnessMap, './textures/bark_brown_rough_1k.jpg');
+    this.loadExternalImageIntoTexture(normalMap, './textures/bark_brown_nor_1k.jpg');
+
+    return { map, roughnessMap, normalMap };
+  }
+
+  private createRainTreeLeafCardTexture(): THREE.CanvasTexture {
+    const size = 512;
+    const { canvas, ctx } = createCanvas(size, size);
+    ctx.clearRect(0, 0, size, size);
+
+    const drawLeaflet = (
+      cx: number,
+      cy: number,
+      rx: number,
+      ry: number,
+      angle: number,
+      fillHex: string,
+      highlightHex: string,
+    ): void => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = fillHex;
+      ctx.fill();
+
+      // Sunlit upper-half sheen & subtle midrib vein
+      ctx.beginPath();
+      ctx.ellipse(-rx * 0.14, -ry * 0.16, rx * 0.65, ry * 0.55, 0, 0, Math.PI * 2);
+      ctx.fillStyle = highlightHex;
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(196, 214, 146, 0.38)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(0, ry * 0.8);
+      ctx.lineTo(0, -ry * 0.8);
+      ctx.stroke();
+      ctx.restore();
     };
+
+    const drawPinnaSpray = (
+      sx: number,
+      sy: number,
+      ex: number,
+      ey: number,
+      pairs: number,
+      seed: number,
+    ): void => {
+      ctx.strokeStyle = '#5a4834';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(
+        (sx + ex) * 0.5 + (hash2D(seed, 1, 7.1) - 0.5) * 18,
+        (sy + ey) * 0.5,
+        ex,
+        ey,
+      );
+      ctx.stroke();
+
+      const dx = ex - sx;
+      const dy = ey - sy;
+      const baseAngle = Math.atan2(dy, dx);
+      const fills = ['#3f6530', '#4c7337', '#5a8340', '#668f48'];
+      const highs = [
+        'rgba(104, 146, 68, 0.55)',
+        'rgba(122, 162, 78, 0.55)',
+        'rgba(142, 178, 88, 0.52)',
+      ];
+
+      for (let i = 0; i < pairs; i += 1) {
+        const t = 0.16 + (i / Math.max(1, pairs - 1)) * 0.78;
+        const px = sx + dx * t;
+        const py = sy + dy * t;
+        const env = Math.sin(t * Math.PI * 0.92);
+        const rx = 7.5 + env * 5.2 + hash2D(i, seed, 3.3) * 2.2;
+        const ry = 13.5 + env * 8.5 + hash2D(i, seed, 5.1) * 3.0;
+        const offset = 9 + env * 5;
+
+        for (const side of [-1, 1] as const) {
+          const leafAngle = baseAngle + side * (Math.PI * 0.36) + (hash2D(i, side, seed) - 0.5) * 0.18;
+          const lx = px + Math.cos(leafAngle) * offset;
+          const ly = py + Math.sin(leafAngle) * offset;
+          const fIdx = Math.floor(hash2D(i * 2 + side, seed, 9.7) * fills.length);
+          const hIdx = Math.floor(hash2D(i * 3 + side, seed, 11.4) * highs.length);
+          drawLeaflet(lx, ly, rx, ry, leafAngle + Math.PI * 0.5, fills[fIdx], highs[hIdx]);
+        }
+      }
+
+      // Terminal leaflet at twig tip
+      drawLeaflet(
+        ex + Math.cos(baseAngle) * 7,
+        ey + Math.sin(baseAngle) * 7,
+        8.5,
+        14.5,
+        baseAngle + Math.PI * 0.5,
+        '#689149',
+        'rgba(156, 190, 96, 0.55)',
+      );
+    };
+
+    // Main woody branch base rising from bottom-center (256, 488) with open airy canopy clusters
+    ctx.strokeStyle = '#534130';
+    ctx.lineWidth = 6.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(256, 492);
+    ctx.quadraticCurveTo(252, 390, 256, 290);
+    ctx.stroke();
+
+    const twigs: ReadonlyArray<[number, number, number, number, number, number]> = [
+      [256, 430, 128, 330, 6, 1],
+      [256, 424, 384, 326, 6, 2],
+      [256, 365, 92, 232, 7, 3],
+      [256, 360, 418, 228, 7, 4],
+      [255, 325, 165, 146, 7, 5],
+      [257, 322, 348, 144, 7, 6],
+      [256, 300, 254, 76, 8, 7],
+      [188, 290, 74, 152, 5, 8],
+      [324, 288, 436, 148, 5, 9],
+      [220, 224, 140, 82, 5, 10],
+      [292, 222, 372, 82, 5, 11],
+    ];
+
+    for (let t = 0; t < twigs.length; t += 1) {
+      const [sx, sy, ex, ey, pairs, seed] = twigs[t];
+      drawPinnaSpray(sx, sy, ex, ey, pairs, seed);
+    }
+
+    bleedTransparentLeafRgb(ctx, size, size, 48, 76, 38);
+
+    return this.finalizeTexture(canvas, {
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      repeatX: 1,
+      repeatY: 1,
+      isColorMap: true,
+    });
+  }
+
+  private createShrubLeafCardTexture(): THREE.CanvasTexture {
+    const size = 512;
+    const { canvas, ctx } = createCanvas(size, size);
+    ctx.clearRect(0, 0, size, size);
+
+    const drawTropicalLeaf = (
+      bx: number,
+      by: number,
+      angle: number,
+      len: number,
+      width: number,
+      baseHex: string,
+      tipHex: string,
+    ): void => {
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(angle);
+
+      const grad = ctx.createLinearGradient(0, 0, 0, -len);
+      grad.addColorStop(0.0, baseHex);
+      grad.addColorStop(0.6, tipHex);
+      grad.addColorStop(1.0, '#789d4e');
+
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-width, -len * 0.34, -width * 0.72, -len * 0.78, 0, -len);
+      ctx.bezierCurveTo(width * 0.72, -len * 0.78, width, -len * 0.34, 0, 0);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Subtle darker left-half shadow fold + crisp central vein
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-width, -len * 0.34, -width * 0.72, -len * 0.78, 0, -len);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(20, 36, 16, 0.16)';
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(182, 206, 134, 0.48)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -3);
+      ctx.lineTo(0, -len * 0.88);
+      ctx.stroke();
+
+      ctx.restore();
+    };
+
+    // Woody-green branched stems radiating from bottom-center (256, 496)
+    const stems: ReadonlyArray<[number, number, number, number, number]> = [
+      [256, 496, 118, 250, 1],
+      [256, 496, 394, 248, 2],
+      [256, 488, 178, 128, 3],
+      [256, 488, 334, 126, 4],
+      [256, 492, 256, 78, 5],
+      [256, 496, 86, 368, 6],
+      [256, 496, 426, 366, 7],
+    ];
+
+    const darkPalette = ['#325427', '#3a5f2d', '#436933'];
+    const midPalette = ['#4b7537', '#58823f', '#648d46'];
+
+    for (let s = 0; s < stems.length; s += 1) {
+      const [sx, sy, ex, ey, seed] = stems[s];
+      ctx.strokeStyle = '#475632';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo((sx + ex) * 0.5, (sy + ey) * 0.52 + 16, ex, ey);
+      ctx.stroke();
+
+      const dx = ex - sx;
+      const dy = ey - sy;
+      const stemAng = Math.atan2(dy, dx) + Math.PI * 0.5;
+      const leafNodes = 5;
+      for (let k = 0; k < leafNodes; k += 1) {
+        const t = 0.28 + (k / (leafNodes - 1)) * 0.68;
+        const px = sx + dx * t;
+        const py = sy + dy * t;
+        const len = 56 + (1 - Math.abs(t - 0.6)) * 34 + hash2D(k, seed, 2.2) * 14;
+        const width = 20 + hash2D(k, seed, 5.7) * 9;
+
+        for (const side of [-1, 1] as const) {
+          const ang = stemAng + side * (0.58 + hash2D(k, side, seed) * 0.25);
+          const dHex = darkPalette[Math.floor(hash2D(k + side, seed, 8.1) * darkPalette.length)];
+          const mHex = midPalette[Math.floor(hash2D(k * 2 + side, seed, 4.4) * midPalette.length)];
+          drawTropicalLeaf(px, py, ang, len, width, dHex, mHex);
+        }
+      }
+
+      // Crown tip leaf
+      drawTropicalLeaf(ex, ey + 6, stemAng, 78, 26, '#487035', '#6b9449');
+    }
+
+    bleedTransparentLeafRgb(ctx, size, size, 46, 74, 36);
+
+    return this.finalizeTexture(canvas, {
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      repeatX: 1,
+      repeatY: 1,
+      isColorMap: true,
+    });
+  }
+
+  private createFernFrondCardTexture(): THREE.CanvasTexture {
+    const size = 512;
+    const { canvas, ctx } = createCanvas(size, size);
+    ctx.clearRect(0, 0, size, size);
+
+    // Tapered central fern rachis rising from (256, 504) to (256, 18)
+    ctx.strokeStyle = '#536231';
+    ctx.lineCap = 'round';
+    for (let seg = 0; seg < 16; seg += 1) {
+      const t0 = seg / 16;
+      const t1 = (seg + 1) / 16;
+      const y0 = THREE.MathUtils.lerp(504, 22, t0);
+      const y1 = THREE.MathUtils.lerp(504, 22, t1);
+      const x0 = 256 + Math.sin(t0 * Math.PI) * 5;
+      const x1 = 256 + Math.sin(t1 * Math.PI) * 5;
+      ctx.lineWidth = THREE.MathUtils.lerp(6.0, 1.4, t0);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+
+    const drawPinna = (
+      bx: number,
+      by: number,
+      side: -1 | 1,
+      len: number,
+      baseW: number,
+      tHeight: number,
+      seed: number,
+    ): void => {
+      const angle = side * (Math.PI * 0.43 - tHeight * 0.24) + (hash2D(seed, side, 3.1) - 0.5) * 0.06;
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(angle);
+
+      const grad = ctx.createLinearGradient(0, 0, 0, -len);
+      grad.addColorStop(0.0, '#365a2a');
+      grad.addColorStop(0.55, '#4f7a38');
+      grad.addColorStop(1.0, '#6c9546');
+
+      ctx.beginPath();
+      ctx.moveTo(-baseW * 0.45, 0);
+      ctx.quadraticCurveTo(-baseW * 0.9, -len * 0.35, -baseW * 0.35, -len * 0.78);
+      ctx.lineTo(0, -len);
+      ctx.lineTo(baseW * 0.35, -len * 0.78);
+      ctx.quadraticCurveTo(baseW * 0.9, -len * 0.35, baseW * 0.45, 0);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Subtle central leaflet rib
+      ctx.strokeStyle = 'rgba(176, 202, 128, 0.34)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(0, -2);
+      ctx.lineTo(0, -len * 0.85);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // 22 pairs of tapered fern pinnae with crisp open gaps between leaflets
+    const pairs = 22;
+    for (let i = 0; i < pairs; i += 1) {
+      const t = 0.08 + (i / (pairs - 1)) * 0.86;
+      const py = THREE.MathUtils.lerp(504, 22, t);
+      const px = 256 + Math.sin(t * Math.PI) * 5;
+      const env = Math.sin(Math.pow(t, 0.65) * Math.PI);
+      const pinnaLen = 30 + env * 145;
+      const pinnaW = 9.5 + env * 9.0;
+
+      drawPinna(px, py, -1, pinnaLen, pinnaW, t, i * 2 + 1);
+      drawPinna(px, py + 2.5, 1, pinnaLen * 0.98, pinnaW, t, i * 2 + 2);
+    }
+
+    // Delicate tip frond crown
+    drawPinna(256, 30, 1, 24, 7, 0.98, 99);
+
+    bleedTransparentLeafRgb(ctx, size, size, 46, 74, 36);
+
+    return this.finalizeTexture(canvas, {
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      repeatX: 1,
+      repeatY: 1,
+      isColorMap: true,
+    });
   }
 
   private createRadialGlowTexture(): THREE.CanvasTexture {

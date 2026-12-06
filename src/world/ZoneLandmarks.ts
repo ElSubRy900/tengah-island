@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { AtmosphereState } from './AtmosphereSystem';
 import type { CollisionWorld } from './CollisionWorld';
 import {
+  applyBoulderTriplanarShader,
   createFramedCrateGeometry,
   createSculptedMossyBoulderGeometry,
   createSteelDrumGeometry,
@@ -737,6 +738,8 @@ export class ZoneLandmarks {
         color: 0xffffff,
         map: textures.graniteRock.map,
         roughnessMap: textures.graniteRock.roughnessMap,
+        normalMap: textures.graniteRock.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
         roughness: 0.92,
         metalness: 0.03,
         envMapIntensity: 0.3,
@@ -744,6 +747,7 @@ export class ZoneLandmarks {
         flatShading: false,
       }),
     );
+    applyBoulderTriplanarShader(boulderMat);
     this.wetSurfaces.push({
       material: boulderMat,
       dryRoughness: 0.92,
