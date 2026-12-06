@@ -596,21 +596,32 @@ export class ZoneLandmarks {
     }
     pierBase.dispose();
 
-    const postBase = new THREE.BoxGeometry(0.14, 1.05, 0.14);
+    const postHeight = 1.05;
+    const postBase = new THREE.BoxGeometry(0.14, postHeight, 0.14);
     remapTimberBeamUvs(postBase, true, 5);
     const railSegBase = new THREE.BoxGeometry(span / 4 + 0.08, 0.09, 0.1);
     remapTimberBeamUvs(railSegBase, false, 8);
     const postCount = 5;
+    const cornerPostTops: Array<{ x: number; topY: number; z: number }> = [];
     for (const side of [-1, 1] as const) {
       const rz = cz + side * (BRIDGE_BOUNDS.halfWidthZ - 0.1);
       for (let i = 0; i < postCount; i += 1) {
         const px = startX + (i / (postCount - 1)) * span;
         const py = getBridgeDeckY(px);
-        dummy.position.set(px, py + 0.5, rz);
+        const postCenterY = py + 0.5;
+        dummy.position.set(px, postCenterY, rz);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.setScalar(1);
         dummy.updateMatrix();
         pushTransformedPart(timberParts, postBase, dummy.matrix);
+
+        if (i === 0 || i === postCount - 1) {
+          cornerPostTops.push({
+            x: px,
+            topY: postCenterY + postHeight * 0.5,
+            z: rz,
+          });
+        }
 
         if (i < postCount - 1) {
           const nx = startX + ((i + 1) / (postCount - 1)) * span;
@@ -643,33 +654,58 @@ export class ZoneLandmarks {
     timberMesh.receiveShadow = true;
     bridge.add(timberMesh);
 
-    // Two trail lanterns at bridge entrances (caps & bulbs merged by material)
-    const capBase = new THREE.ConeGeometry(0.22, 0.16, 6);
-    const bulbBase = new THREE.CylinderGeometry(0.11, 0.09, 0.24, 6);
-    for (const lx of [startX + 0.1, endX - 0.1]) {
-      const lz = cz - BRIDGE_BOUNDS.halfWidthZ + 0.1;
-      const ly = getBridgeDeckY(lx) + 1.08;
+    // 4 symmetrical trail lanterns flush-mounted on top of all 4 corner railing posts
+    const basePlateBase = new THREE.BoxGeometry(0.18, 0.045, 0.18);
+    const baseCollarBase = new THREE.CylinderGeometry(0.095, 0.115, 0.06, 8);
+    const bulbBase = new THREE.CylinderGeometry(0.105, 0.088, 0.23, 8);
+    const capBase = new THREE.ConeGeometry(0.19, 0.14, 8);
+    const finialBase = new THREE.CylinderGeometry(0.012, 0.026, 0.05, 8);
 
-      dummy.position.set(lx, ly + 0.14, lz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(1);
+
+    for (let c = 0; c < cornerPostTops.length; c += 1) {
+      const { x, topY, z } = cornerPostTops[c];
+
+      // Iron mounting base plate wrapping & resting flush on post top
+      dummy.position.set(x, topY + 0.0125, z);
+      dummy.updateMatrix();
+      pushTransformedPart(ironParts, basePlateBase, dummy.matrix);
+
+      // Seated iron collar bridging plate into lantern housing
+      dummy.position.set(x, topY + 0.06, z);
+      dummy.updateMatrix();
+      pushTransformedPart(ironParts, baseCollarBase, dummy.matrix);
+
+      // Warm glowing lantern glass seated directly inside collar
+      dummy.position.set(x, topY + 0.195, z);
       dummy.updateMatrix();
       pushTransformedPart(bulbParts, bulbBase, dummy.matrix);
 
-      dummy.position.set(lx, ly + 0.32, lz);
+      // Conical iron weather cap overlapping lantern top
+      dummy.position.set(x, topY + 0.37, z);
       dummy.updateMatrix();
       pushTransformedPart(ironParts, capBase, dummy.matrix);
 
+      // Top finial accent
+      dummy.position.set(x, topY + 0.455, z);
+      dummy.updateMatrix();
+      pushTransformedPart(ironParts, finialBase, dummy.matrix);
+
       const halo = new THREE.Sprite(this.bridgeHaloMat);
-      halo.position.set(lx, ly + 0.14, lz);
-      halo.scale.set(1.75, 1.75, 1);
+      halo.position.set(x, topY + 0.195, z);
+      halo.scale.set(1.55, 1.55, 1);
       halo.renderOrder = 10;
       halo.frustumCulled = false;
       bridge.add(halo);
       this.bridgeHalos.push(halo);
     }
-    capBase.dispose();
+
+    basePlateBase.dispose();
+    baseCollarBase.dispose();
     bulbBase.dispose();
+    capBase.dispose();
+    finialBase.dispose();
 
     const bulbMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(bulbParts, { keepUv: false })),
@@ -681,6 +717,8 @@ export class ZoneLandmarks {
       this.trackGeo(mergeAndDisposeParts(ironParts, { keepUv: false })),
       ironMat,
     );
+    capMesh.castShadow = true;
+    capMesh.receiveShadow = true;
     bridge.add(capMesh);
 
     this.group.add(bridge);
