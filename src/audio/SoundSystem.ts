@@ -3,6 +3,7 @@ import type { FootstepEvent } from '../player/PlayerController';
 import type { ConsumableType } from '../gameplay/SurvivalTypes';
 import {
   BRIDGE_BOUNDS,
+  PIER_BOUNDS,
   STREET_BOUNDS,
   getDirtPathFactor,
   getTerrainHeight,
@@ -34,7 +35,7 @@ function isInsideBuilding(x: number, z: number): boolean {
 
 export function detectFootstepSurface(x: number, y: number, z: number): FootstepSurface {
   // 1. Wood (Harbor Pier, Rainforest Footbridge, KOPI CAFE deck & patio)
-  if (isOnPier(x, z)) {
+  if (isOnPier(x, z) && y >= PIER_BOUNDS.deckY - 0.5) {
     return 'wood';
   }
   if (
@@ -114,6 +115,13 @@ export class SoundSystem {
   private rainSheetGain: GainNode | null = null;
   private rainMasterGain: GainNode | null = null;
   private rainShelterFilter: BiquadFilterNode | null = null;
+
+  private boatOsc: OscillatorNode | null = null;
+  private boatSubOsc: OscillatorNode | null = null;
+  private boatFilter: BiquadFilterNode | null = null;
+  private boatEngineGain: GainNode | null = null;
+  private boatWakeFilter: BiquadFilterNode | null = null;
+  private boatWakeGain: GainNode | null = null;
 
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
@@ -211,13 +219,19 @@ export class SoundSystem {
     }
 
     if (footstep) {
-      this.playFootstep(
-        playerPos.x,
-        playerPos.y,
-        playerPos.z,
-        footstep.isSprint,
-        footstep.isLanding,
-      );
+      if (footstep.isWaterEntry) {
+        this.playWaterEntrySplash();
+      } else if (footstep.isSwimStroke) {
+        this.playSwimStrokeSplash(footstep.isSprint);
+      } else {
+        this.playFootstep(
+          playerPos.x,
+          playerPos.y,
+          playerPos.z,
+          footstep.isSprint,
+          footstep.isLanding,
+        );
+      }
     }
 
     const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
@@ -249,7 +263,7 @@ export class SoundSystem {
     ) {
       this.cricketCooldown -= dt;
       if (this.cricketCooldown <= 0) {
-        const onPier = isOnPier(playerPos.x, playerPos.z);
+        const onPier = isOnPier(playerPos.x, playerPos.z) && playerPos.y >= PIER_BOUNDS.deckY - 0.5;
         const envScale = isSheltered ? 0.25 : onPier ? 0.3 : 1.0;
         if (envScale > 0.2) {
           this.playCricketChirp(nightFactor * envScale);
@@ -257,6 +271,145 @@ export class SoundSystem {
         this.cricketCooldown = 1.6 + Math.random() * 2.8;
       }
     }
+  }
+
+  public updateBoatEngine(active: boolean, speedNorm: number, boosting: boolean): void {
+    if (
+      this.isDisposed ||
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.boatEngineGain ||
+      !this.boatWakeGain ||
+      !this.boatOsc ||
+      !this.boatSubOsc ||
+      !this.boatFilter ||
+      !this.boatWakeFilter
+    ) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    if (!active || this.mutedValue) {
+      this.boatEngineGain.gain.setTargetAtTime(0, now, 0.08);
+      this.boatWakeGain.gain.setTargetAtTime(0, now, 0.1);
+      return;
+    }
+
+    const s = Math.max(0, Math.min(1, speedNorm));
+    const boostAdd = boosting ? 1 : 0;
+    const baseFreq = 42 + s * 68 + boostAdd * 22;
+    const subFreq = baseFreq * 0.5;
+    const filterFreq = 145 + s * 420 + boostAdd * 180;
+    const engineGain = 0.042 + s * 0.055 + boostAdd * 0.024;
+    const wakeGain = s > 0.04 ? (0.015 + s * 0.095 + boostAdd * 0.035) : 0;
+    const wakeCutoff = 520 + s * 980 + boostAdd * 320;
+
+    this.boatOsc.frequency.setTargetAtTime(baseFreq, now, 0.08);
+    this.boatSubOsc.frequency.setTargetAtTime(subFreq, now, 0.08);
+    this.boatFilter.frequency.setTargetAtTime(filterFreq, now, 0.09);
+    this.boatEngineGain.gain.setTargetAtTime(engineGain, now, 0.09);
+    this.boatWakeFilter.frequency.setTargetAtTime(wakeCutoff, now, 0.1);
+    this.boatWakeGain.gain.setTargetAtTime(wakeGain, now, 0.12);
+  }
+
+  public playBoatBoard(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    // Hollow fiberglass thump + subtle outboard starter click
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(128, now);
+    osc.frequency.exponentialRampToValueAtTime(54, now + 0.11);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.14);
+
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'bandpass', 520, 1.1, 0.045, 0.07);
+    }
+    this.playTone(320, now + 0.05, 0.08, 0.05, 'sine');
+  }
+
+  public playBoatHullBump(intensity = 0.6): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const clamped = Math.max(0.25, Math.min(1.0, intensity));
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(98, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.16);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.12 * clamped, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.19);
+
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'lowpass', 380, 0.9, 0.07 * clamped, 0.14);
+    }
+  }
+
+  public playSwimStrokeSplash(isSprint: boolean): void {
+    if (
+      !this.canPlaySfx() ||
+      !this.ctx ||
+      !this.whiteNoiseBuffer ||
+      !this.pinkNoiseBuffer
+    ) {
+      return;
+    }
+    const pitch = 0.9 + Math.random() * 0.2;
+    const gainScale = isSprint ? 1.2 : 0.86;
+    // Layered underwater pull + crisp surface froth
+    this.playNoiseBurst(
+      this.pinkNoiseBuffer,
+      'bandpass',
+      460 * pitch,
+      0.85,
+      0.068 * gainScale,
+      isSprint ? 0.18 : 0.22,
+    );
+    this.playNoiseBurst(
+      this.whiteNoiseBuffer,
+      'bandpass',
+      1520 * pitch,
+      1.05,
+      0.046 * gainScale,
+      isSprint ? 0.13 : 0.16,
+    );
+  }
+
+  public playWaterEntrySplash(): void {
+    if (
+      !this.canPlaySfx() ||
+      !this.ctx ||
+      !this.whiteNoiseBuffer ||
+      !this.pinkNoiseBuffer
+    ) {
+      return;
+    }
+    this.playNoiseBurst(this.pinkNoiseBuffer, 'lowpass', 420, 0.8, 0.12, 0.26);
+    this.playNoiseBurst(this.whiteNoiseBuffer, 'bandpass', 1420, 0.75, 0.085, 0.24);
   }
 
   public playThunderRumble(intensity = 0.85, isSheltered = false): void {
@@ -743,6 +896,12 @@ export class SoundSystem {
     this.rainSheetGain = null;
     this.rainMasterGain = null;
     this.rainShelterFilter = null;
+    this.boatOsc = null;
+    this.boatSubOsc = null;
+    this.boatFilter = null;
+    this.boatEngineGain = null;
+    this.boatWakeFilter = null;
+    this.boatWakeGain = null;
     this.whiteNoiseBuffer = null;
     this.pinkNoiseBuffer = null;
     this.onContextReadyCb = null;
@@ -940,6 +1099,54 @@ export class SoundSystem {
     rainSheetSrc.start();
     rainLfo.start();
     this.loopingNodes.push(rainSheetSrc, rainLfo);
+
+    // 5. Coastal outboard motor hum + hull wake wash (ramped smoothly while piloting)
+    this.boatOsc = ctx.createOscillator();
+    this.boatOsc.type = 'sawtooth';
+    this.boatOsc.frequency.value = 42;
+
+    this.boatSubOsc = ctx.createOscillator();
+    this.boatSubOsc.type = 'triangle';
+    this.boatSubOsc.frequency.value = 21;
+
+    const boatSubGain = ctx.createGain();
+    boatSubGain.gain.value = 0.72;
+
+    this.boatFilter = ctx.createBiquadFilter();
+    this.boatFilter.type = 'lowpass';
+    this.boatFilter.frequency.value = 145;
+    this.boatFilter.Q.value = 1.4;
+
+    this.boatEngineGain = ctx.createGain();
+    this.boatEngineGain.gain.value = 0.0;
+
+    this.boatOsc.connect(this.boatFilter);
+    this.boatSubOsc.connect(boatSubGain);
+    boatSubGain.connect(this.boatFilter);
+    this.boatFilter.connect(this.boatEngineGain);
+    this.boatEngineGain.connect(this.sfxBus);
+
+    this.boatOsc.start();
+    this.boatSubOsc.start();
+    this.loopingNodes.push(this.boatOsc, this.boatSubOsc);
+
+    const boatWakeSrc = ctx.createBufferSource();
+    boatWakeSrc.buffer = this.pinkNoiseBuffer;
+    boatWakeSrc.loop = true;
+
+    this.boatWakeFilter = ctx.createBiquadFilter();
+    this.boatWakeFilter.type = 'bandpass';
+    this.boatWakeFilter.frequency.value = 540;
+    this.boatWakeFilter.Q.value = 0.65;
+
+    this.boatWakeGain = ctx.createGain();
+    this.boatWakeGain.gain.value = 0.0;
+
+    boatWakeSrc.connect(this.boatWakeFilter);
+    this.boatWakeFilter.connect(this.boatWakeGain);
+    this.boatWakeGain.connect(this.ambientBus);
+    boatWakeSrc.start();
+    this.loopingNodes.push(boatWakeSrc);
   }
 
   private createNoiseBuffer(ctx: AudioContext, pink: boolean): AudioBuffer {

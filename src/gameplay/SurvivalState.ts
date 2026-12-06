@@ -1,5 +1,10 @@
 import type { TimePreset } from '../world/AtmosphereSystem';
-import { PLAYER_SPAWN, type ZoneName, getZoneName } from '../world/Terrain';
+import {
+  BOAT_HOME_POSE,
+  PLAYER_SPAWN,
+  type ZoneName,
+  getZoneName,
+} from '../world/Terrain';
 import type { WeatherMode } from '../world/WeatherSystem';
 import {
   clearSavedGame,
@@ -41,10 +46,14 @@ const VALID_ZONES: ReadonlySet<string> = new Set<ZoneName>([
 export interface SurvivalUpdateOptions {
   isSprinting: boolean;
   isMoving: boolean;
+  isSwimming?: boolean;
   torchOn: boolean;
   playerX: number;
   playerZ: number;
   playerYaw: number;
+  boatX?: number;
+  boatZ?: number;
+  boatYaw?: number;
   timePreset: TimePreset;
   timeOfDay: number;
 }
@@ -73,6 +82,10 @@ export class SurvivalState {
   public playerZ: number = PLAYER_SPAWN.z;
   public playerYaw: number = PLAYER_SPAWN.yaw;
   public hasSavedPosition = false;
+  public boatX: number = BOAT_HOME_POSE.x;
+  public boatZ: number = BOAT_HOME_POSE.z;
+  public boatYaw: number = BOAT_HOME_POSE.yaw;
+  public hasSavedBoatPose = false;
   public torchOn = false;
   public timePreset: TimePreset = 'sunset';
   public timeOfDay = 0.5;
@@ -103,6 +116,10 @@ export class SurvivalState {
     const saved = loadSavedGame();
     if (!saved) {
       this.hasLoadedSave = false;
+      this.hasSavedBoatPose = false;
+      this.boatX = BOAT_HOME_POSE.x;
+      this.boatZ = BOAT_HOME_POSE.z;
+      this.boatYaw = BOAT_HOME_POSE.yaw;
       this.waypoint = null;
       this.missionStage = 1;
       this.collectedFuseIds.clear();
@@ -133,6 +150,19 @@ export class SurvivalState {
     }
 
     this.playerYaw = saved.playerYaw ?? PLAYER_SPAWN.yaw;
+
+    if (saved.boatX !== undefined && saved.boatZ !== undefined) {
+      this.boatX = saved.boatX;
+      this.boatZ = saved.boatZ;
+      this.boatYaw = saved.boatYaw ?? BOAT_HOME_POSE.yaw;
+      this.hasSavedBoatPose = true;
+    } else {
+      this.boatX = BOAT_HOME_POSE.x;
+      this.boatZ = BOAT_HOME_POSE.z;
+      this.boatYaw = BOAT_HOME_POSE.yaw;
+      this.hasSavedBoatPose = false;
+    }
+
     this.torchOn = saved.torchOn ?? false;
     this.timePreset = saved.timePreset ?? 'sunset';
     this.timeOfDay = saved.timeOfDay ?? 0.5;
@@ -200,6 +230,9 @@ export class SurvivalState {
       playerX: Math.round(this.playerX * 100) / 100,
       playerZ: Math.round(this.playerZ * 100) / 100,
       playerYaw: Math.round(this.playerYaw * 1000) / 1000,
+      boatX: Math.round(this.boatX * 100) / 100,
+      boatZ: Math.round(this.boatZ * 100) / 100,
+      boatYaw: Math.round(this.boatYaw * 1000) / 1000,
       torchOn: this.torchOn,
       timePreset: this.timePreset,
       timeOfDay: Math.round(this.timeOfDay * 10000) / 10000,
@@ -239,6 +272,13 @@ export class SurvivalState {
     this.playerX = opts.playerX;
     this.playerZ = opts.playerZ;
     this.playerYaw = opts.playerYaw;
+    if (opts.boatX !== undefined && opts.boatZ !== undefined) {
+      this.boatX = opts.boatX;
+      this.boatZ = opts.boatZ;
+    }
+    if (opts.boatYaw !== undefined) {
+      this.boatYaw = opts.boatYaw;
+    }
     this.torchOn = opts.torchOn;
     this.timePreset = opts.timePreset;
     this.timeOfDay = opts.timeOfDay;
@@ -248,9 +288,10 @@ export class SurvivalState {
     const prevEnergy = this.energy;
     const prevBattery = this.torchBattery;
 
-    // Stamina: gentle sprint drain + smooth walk/idle recovery
+    // Stamina: calm swimming uses 0 stamina; Sprint (land or freestyle swim) drains gently
     if (opts.isSprinting && opts.isMoving) {
-      this.stamina = Math.max(0, this.stamina - 12.5 * dt);
+      const drainRate = opts.isSwimming ? 9.5 : 12.5;
+      this.stamina = Math.max(0, this.stamina - drainRate * dt);
       if (this.stamina <= 0.01) {
         this.stamina = 0;
         this.isSprintExhausted = true;
@@ -531,6 +572,10 @@ export class SurvivalState {
     this.lastSavedX = PLAYER_SPAWN.x;
     this.lastSavedZ = PLAYER_SPAWN.z;
     this.hasSavedPosition = false;
+    this.boatX = BOAT_HOME_POSE.x;
+    this.boatZ = BOAT_HOME_POSE.z;
+    this.boatYaw = BOAT_HOME_POSE.yaw;
+    this.hasSavedBoatPose = false;
     this.torchOn = false;
     this.timePreset = 'sunset';
     this.timeOfDay = 0.5;

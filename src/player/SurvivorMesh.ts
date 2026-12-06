@@ -1,12 +1,37 @@
 import * as THREE from 'three';
 import type { LoadedGlbAsset } from '../core/AssetLoader';
 
-export type SurvivorAnimState = 'idle' | 'walk' | 'sprint' | 'jump';
+export type SurvivorAnimState =
+  | 'idle'
+  | 'walk'
+  | 'sprint'
+  | 'jump'
+  | 'swim_idle'
+  | 'swim'
+  | 'swim_sprint'
+  | 'boat_seated';
 
 export interface GlbAttachOptions {
   scale?: number;
   yOffset?: number;
   yawOffset?: number;
+}
+
+function wrapAngleRad(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function dampAngleRad(
+  current: number,
+  target: number,
+  lambda: number,
+  dt: number,
+): number {
+  const diff = wrapAngleRad(target - current);
+  return current + diff * (1 - Math.exp(-lambda * Math.max(0, dt)));
 }
 
 const PELVIS_BASE_Y = 0.875;
@@ -467,6 +492,10 @@ export class SurvivorMesh {
       walk: findGlbAction(asset.actions, ['walk']),
       sprint: findGlbAction(asset.actions, ['sprint', 'run']),
       jump: findGlbAction(asset.actions, ['jump', 'fall', 'air']),
+      swim_idle: findGlbAction(asset.actions, ['swim', 'tread', 'idle']),
+      swim: findGlbAction(asset.actions, ['swim', 'walk']),
+      swim_sprint: findGlbAction(asset.actions, ['swim', 'sprint', 'run']),
+      boat_seated: findGlbAction(asset.actions, ['sit', 'idle']),
     };
 
     const scale = options.scale ?? 1.0;
@@ -505,6 +534,7 @@ export class SurvivorMesh {
     torchEnabled = false,
     torchAimYawOffset = 0,
     torchAimPitch = 0,
+    steerVisual = 0,
   ): void {
     if (this.glbAsset) {
       this.updateGlbAnimation(deltaSeconds, state);
@@ -521,7 +551,9 @@ export class SurvivorMesh {
       this.interactReachTimer = Math.max(0, this.interactReachTimer - deltaSeconds);
     }
 
-    const targetTorchRaise = torchEnabled ? 1 : 0;
+    const suppressTorchPose =
+      state === 'swim' || state === 'swim_sprint' || state === 'boat_seated';
+    const targetTorchRaise = torchEnabled && !suppressTorchPose ? 1 : 0;
     this.torchRaiseBlend = THREE.MathUtils.damp(
       this.torchRaiseBlend,
       targetTorchRaise,
@@ -617,6 +649,87 @@ export class SurvivorMesh {
       rightElbowX = isSprint
         ? -0.98 + Math.max(0, s) * 0.24
         : -0.34 - Math.max(0, s) * 0.24;
+    } else if (state === 'swim_idle') {
+      const tread = elapsedSeconds * 3.1;
+      const s = Math.sin(tread);
+      const c = Math.cos(tread);
+
+      pelvisY = PELVIS_BASE_Y - 0.26 + Math.sin(elapsedSeconds * 2.1) * 0.03;
+      pelvisPitch = 0.38;
+      pelvisRoll = s * 0.05;
+      torsoPitch = 0.1;
+      torsoYaw = -s * 0.08;
+      headPitch = -0.4;
+      headYaw = Math.sin(elapsedSeconds * 0.75) * 0.08;
+
+      leftHipX = -0.28 + s * 0.32;
+      rightHipX = -0.28 - s * 0.32;
+      leftKneeX = 0.48 + Math.max(0, c) * 0.36;
+      rightKneeX = 0.48 + Math.max(0, -c) * 0.36;
+
+      leftShoulderX = -0.52 + c * 0.26;
+      rightShoulderX = -0.52 - c * 0.26;
+      leftShoulderZ = 0.46 + s * 0.16;
+      rightShoulderZ = -0.46 - s * 0.16;
+      leftElbowX = -0.68;
+      rightElbowX = -0.68;
+    } else if (state === 'swim' || state === 'swim_sprint') {
+      const isFast = state === 'swim_sprint';
+      const strokeRate = isFast
+        ? Math.max(7.8, horizontalSpeed * 1.95)
+        : Math.max(4.8, horizontalSpeed * 1.9);
+      this.stridePhase += deltaSeconds * strokeRate;
+
+      const phaseL = wrapAngleRad(this.stridePhase);
+      const phaseR = wrapAngleRad(this.stridePhase + Math.PI);
+      const rollWave = Math.sin(this.stridePhase);
+      const kick = Math.sin(this.stridePhase * 2.0);
+      const kickAlt = Math.cos(this.stridePhase * 2.0);
+
+      pelvisY = PELVIS_BASE_Y - (isFast ? 0.06 : 0.04) + Math.abs(rollWave) * 0.025;
+      pelvisPitch = isFast ? 1.24 : 1.12;
+      pelvisRoll = rollWave * (isFast ? 0.2 : 0.14);
+      torsoPitch = 0.15;
+      torsoYaw = -rollWave * (isFast ? 0.22 : 0.16);
+      headPitch = isFast ? -1.06 : -0.96;
+
+      // Flutter kick beneath water surface
+      const legAmp = isFast ? 0.38 : 0.28;
+      leftHipX = -0.18 + kick * legAmp;
+      rightHipX = -0.18 - kick * legAmp;
+      leftKneeX = 0.26 + Math.max(0, kickAlt) * (isFast ? 0.34 : 0.24);
+      rightKneeX = 0.26 + Math.max(0, -kickAlt) * (isFast ? 0.34 : 0.24);
+
+      // Alternating freestyle front-crawl strokes
+      leftShoulderX = phaseL;
+      rightShoulderX = phaseR;
+      leftShoulderZ = 0.28 + Math.max(0, Math.sin(phaseL)) * 0.22;
+      rightShoulderZ = -0.28 - Math.max(0, Math.sin(phaseR)) * 0.22;
+      leftElbowX = -0.32 - Math.abs(Math.sin(phaseL)) * (isFast ? 0.78 : 0.68);
+      rightElbowX = -0.32 - Math.abs(Math.sin(phaseR)) * (isFast ? 0.78 : 0.68);
+    } else if (state === 'boat_seated') {
+      const steerClamped = THREE.MathUtils.clamp(steerVisual, -1, 1);
+      pelvisY = PELVIS_BASE_Y - 0.36;
+      pelvisPitch = -0.05;
+      pelvisRoll = -steerClamped * 0.04;
+      torsoPitch = 0.12;
+      torsoYaw = -steerClamped * 0.16;
+      headPitch = -0.04;
+      headYaw = -steerClamped * 0.12;
+
+      // Seated legs resting naturally on cockpit floor
+      leftHipX = -1.32;
+      rightHipX = -1.32;
+      leftKneeX = 1.36;
+      rightKneeX = 1.36;
+
+      // Both hands reaching forward to grip steering wheel
+      leftShoulderX = -0.84 + steerClamped * 0.12;
+      rightShoulderX = -0.84 - steerClamped * 0.12;
+      leftShoulderZ = -0.12;
+      rightShoulderZ = 0.12;
+      leftElbowX = -0.58;
+      rightElbowX = -0.58;
     } else {
       // Airborne / Jump pose
       const rising = verticalVelocity > 0.8;
@@ -625,12 +738,12 @@ export class SurvivorMesh {
       headPitch = rising ? -0.08 : 0.07;
 
       leftHipX = rising ? -0.52 : -0.34;
-      rightHipX = rising ? 0.30 : -0.18;
+      rightHipX = rising ? 0.3 : -0.18;
       leftKneeX = rising ? 0.72 : 0.56;
       rightKneeX = rising ? 0.34 : 0.44;
 
       leftShoulderX = rising ? -0.76 : -0.44;
-      rightShoulderX = rising ? 0.40 : -0.36;
+      rightShoulderX = rising ? 0.4 : -0.36;
       leftShoulderZ = 0.26;
       rightShoulderZ = -0.26;
       leftElbowX = -0.62;
@@ -672,7 +785,7 @@ export class SurvivorMesh {
     }
 
     // Brief crisp right-arm forward reach when player presses Interact
-    if (this.interactReachTimer > 0) {
+    if (this.interactReachTimer > 0 && state !== 'boat_seated') {
       const reach = Math.sin((1 - this.interactReachTimer / 0.34) * Math.PI);
       rightShoulderX = THREE.MathUtils.lerp(rightShoulderX, -1.18, reach);
       rightShoulderY = THREE.MathUtils.lerp(rightShoulderY, 0.22, reach);
@@ -698,8 +811,33 @@ export class SurvivorMesh {
     this.leftKneePivot.rotation.x = THREE.MathUtils.damp(this.leftKneePivot.rotation.x, leftKneeX, blend, deltaSeconds);
     this.rightKneePivot.rotation.x = THREE.MathUtils.damp(this.rightKneePivot.rotation.x, rightKneeX, blend, deltaSeconds);
 
-    this.leftShoulderPivot.rotation.x = THREE.MathUtils.damp(this.leftShoulderPivot.rotation.x, leftShoulderX, blend, deltaSeconds);
-    this.rightShoulderPivot.rotation.x = THREE.MathUtils.damp(this.rightShoulderPivot.rotation.x, rightShoulderX, blend, deltaSeconds);
+    if (state === 'swim' || state === 'swim_sprint') {
+      this.leftShoulderPivot.rotation.x = dampAngleRad(
+        this.leftShoulderPivot.rotation.x,
+        leftShoulderX,
+        18,
+        deltaSeconds,
+      );
+      this.rightShoulderPivot.rotation.x = dampAngleRad(
+        this.rightShoulderPivot.rotation.x,
+        rightShoulderX,
+        18,
+        deltaSeconds,
+      );
+    } else {
+      this.leftShoulderPivot.rotation.x = dampAngleRad(
+        this.leftShoulderPivot.rotation.x,
+        leftShoulderX,
+        blend,
+        deltaSeconds,
+      );
+      this.rightShoulderPivot.rotation.x = dampAngleRad(
+        this.rightShoulderPivot.rotation.x,
+        rightShoulderX,
+        blend,
+        deltaSeconds,
+      );
+    }
     this.rightShoulderPivot.rotation.y = THREE.MathUtils.damp(this.rightShoulderPivot.rotation.y, rightShoulderY, blend, deltaSeconds);
     this.leftShoulderPivot.rotation.z = THREE.MathUtils.damp(this.leftShoulderPivot.rotation.z, leftShoulderZ, blend, deltaSeconds);
     this.rightShoulderPivot.rotation.z = THREE.MathUtils.damp(this.rightShoulderPivot.rotation.z, rightShoulderZ, blend, deltaSeconds);

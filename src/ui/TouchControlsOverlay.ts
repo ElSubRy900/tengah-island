@@ -5,6 +5,7 @@ export interface InteractPromptInfo {
   text: string;
   isNote: boolean;
   isMission?: boolean;
+  isBoat?: boolean;
 }
 
 export class TouchControlsOverlay {
@@ -225,8 +226,14 @@ export class TouchControlsOverlay {
       this.interactButton.disabled = true;
       this.interactButton.setAttribute('aria-disabled', 'true');
       this.interactButton.setAttribute('aria-label', 'Interact');
-      this.interactButton.classList.remove('is-ready', 'is-note', 'is-mission', 'is-pressed');
-      this.interactCaption.classList.remove('is-visible', 'is-note', 'is-mission');
+      this.interactButton.classList.remove(
+        'is-ready',
+        'is-note',
+        'is-mission',
+        'is-boat',
+        'is-pressed',
+      );
+      this.interactCaption.classList.remove('is-visible', 'is-note', 'is-mission', 'is-boat');
       this.interactCaption.setAttribute('aria-hidden', 'true');
       return;
     }
@@ -237,12 +244,35 @@ export class TouchControlsOverlay {
     this.interactButton.classList.add('is-ready');
     this.interactButton.classList.toggle('is-note', prompt.isNote);
     this.interactButton.classList.toggle('is-mission', prompt.isMission === true);
+    this.interactButton.classList.toggle('is-boat', prompt.isBoat === true);
 
     this.interactCaption.textContent = prompt.text;
     this.interactCaption.classList.toggle('is-note', prompt.isNote);
     this.interactCaption.classList.toggle('is-mission', prompt.isMission === true);
+    this.interactCaption.classList.toggle('is-boat', prompt.isBoat === true);
     this.interactCaption.classList.add('is-visible');
     this.interactCaption.setAttribute('aria-hidden', 'false');
+  }
+
+  public setSprintToggled(active: boolean): void {
+    if (this.sprintToggled === active) {
+      return;
+    }
+    this.sprintToggled = active;
+    this.updateSprintVisualState();
+  }
+
+  public setPilotingBoat(piloting: boolean): void {
+    this.jumpButton.disabled = piloting;
+    this.jumpButton.setAttribute('aria-disabled', piloting ? 'true' : 'false');
+    this.jumpButton.classList.toggle('is-boat-disabled', piloting);
+    this.sprintButton.setAttribute('aria-label', piloting ? 'Toggle boat boost' : 'Toggle sprint');
+    if (piloting) {
+      this.jumpPointerId = null;
+      this.jumpHeldValue = false;
+      this.jumpQueuedValue = false;
+      this.jumpButton.classList.remove('is-active');
+    }
   }
 
   public setSprintExhausted(exhausted: boolean): void {

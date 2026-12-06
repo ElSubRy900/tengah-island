@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  MAX_WADING_DEPTH,
+  OFFSHORE_HARD_RADIUS,
   PIER_BOUNDS,
   getTerrainHeight,
   getWalkableHeight,
@@ -66,7 +66,6 @@ interface FadeableOccluder {
   isFaded: boolean;
 }
 
-const WORLD_WALK_LIMIT = 275;
 const SIGHTLINE_CAPSULE_RADIUS = 0.44;
 const CAMERA_PROXIMITY_RADIUS = 0.75;
 const FADE_OPACITY_TARGET = 0.22;
@@ -268,7 +267,7 @@ export class CollisionWorld {
   }
 
   public getSupportHeight(x: number, z: number, currentY: number): number {
-    let bestY = getWalkableHeight(x, z);
+    let bestY = isOnPier(x, z) ? getTerrainHeight(x, z) : getWalkableHeight(x, z);
 
     for (let i = 0; i < this.walkableSurfaces.length; i += 1) {
       const s = this.walkableSurfaces[i];
@@ -284,13 +283,11 @@ export class CollisionWorld {
   }
 
   public isOnWaterBridgeSurface(x: number, z: number, currentY: number): boolean {
-    if (isOnPier(x, z)) {
-      return true;
-    }
     for (let i = 0; i < this.walkableSurfaces.length; i += 1) {
       const s = this.walkableSurfaces[i];
       if (s.overridesWaterClamp && x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) {
-        if (s.getY(x, z) <= currentY + s.maxStepUp) {
+        const sy = s.getY(x, z);
+        if (sy <= currentY + s.maxStepUp && currentY >= sy - 0.85) {
           return true;
         }
       }
@@ -665,8 +662,14 @@ export class CollisionWorld {
     target: THREE.Vector3,
     playerRadius: number,
   ): void {
-    const desiredX = THREE.MathUtils.clamp(target.x, -WORLD_WALK_LIMIT, WORLD_WALK_LIMIT);
-    const desiredZ = THREE.MathUtils.clamp(target.z, -WORLD_WALK_LIMIT, WORLD_WALK_LIMIT);
+    let desiredX = target.x;
+    let desiredZ = target.z;
+    const desiredR = Math.hypot(desiredX, desiredZ);
+    if (desiredR > OFFSHORE_HARD_RADIUS && desiredR > 1e-4) {
+      const s = OFFSHORE_HARD_RADIUS / desiredR;
+      desiredX *= s;
+      desiredZ *= s;
+    }
 
     // Continuous sub-stepped circle & OBB slide resolution (prevents sprinting tunneling)
     const moveDist = Math.hypot(desiredX - prevX, desiredZ - prevZ);
@@ -683,35 +686,47 @@ export class CollisionWorld {
         this.resolveObstaclesPass(target, playerRadius);
       }
     }
+  }
 
-    // Gentle shoreline wading depth clamp & pier/bridge boundary safety
-    const onElevatedWaterBridge = this.isOnWaterBridgeSurface(
-      target.x,
-      target.z,
-      target.y,
-    );
-    if (!onElevatedWaterBridge) {
-      const terrainY = getTerrainHeight(target.x, target.z);
-      if (terrainY < MAX_WADING_DEPTH) {
-        if (isOnPier(prevX, prevZ)) {
-          // Smoothly slide along the pier edge over deeper harbor water
-          target.x = THREE.MathUtils.clamp(
-            target.x,
-            PIER_BOUNDS.minX + 0.28,
-            PIER_BOUNDS.maxX - 0.28,
-          );
-          target.z = THREE.MathUtils.clamp(
-            target.z,
-            PIER_BOUNDS.startZ,
-            PIER_BOUNDS.endZ - 0.35,
-          );
-        } else {
-          this.clampToShorelineContour(prevX, prevZ, target);
-          // Re-check obstacle collisions after shoreline slide
-          this.resolveObstaclesPass(target, playerRadius);
-        }
+  public resolveBoatObstacles(target: THREE.Vector3, boatRadius: number): boolean {
+    const startX = target.x;
+    const startZ = target.z;
+
+    // 1. Keep motorboat hull cleanly outside Harbor Pier footprint (smooth slide along sides/end)
+    const pierMinX = PIER_BOUNDS.minX - boatRadius;
+    const pierMaxX = PIER_BOUNDS.maxX + boatRadius;
+    const pierMinZ = PIER_BOUNDS.startZ - boatRadius;
+    const pierMaxZ = PIER_BOUNDS.endZ + boatRadius;
+    if (
+      target.x > pierMinX &&
+      target.x < pierMaxX &&
+      target.z > pierMinZ &&
+      target.z < pierMaxZ
+    ) {
+      const dLeft = target.x - pierMinX;
+      const dRight = pierMaxX - target.x;
+      const dStart = target.z - pierMinZ;
+      const dEnd = pierMaxZ - target.z;
+      const minPen = Math.min(dLeft, dRight, dStart, dEnd);
+      if (minPen === dLeft) {
+        target.x = pierMinX;
+      } else if (minPen === dRight) {
+        target.x = pierMaxX;
+      } else if (minPen === dStart) {
+        target.z = pierMinZ;
+      } else {
+        target.z = pierMaxZ;
       }
     }
+
+    // 2. Slide smoothly around shoreline boulders and Shipwreck Cove hull
+    for (let iter = 0; iter < 2; iter += 1) {
+      this.resolveObstaclesPass(target, boatRadius);
+    }
+
+    const dx = target.x - startX;
+    const dz = target.z - startZ;
+    return dx * dx + dz * dz > 1e-6;
   }
 
   private dampAndApplyFade(
@@ -845,40 +860,6 @@ export class CollisionWorld {
       // Local -> world push (rotation by +rotationY around +Y)
       target.x += pushLx * b.cosRot + pushLz * b.sinRot;
       target.z += -pushLx * b.sinRot + pushLz * b.cosRot;
-    }
-  }
-
-  private clampToShorelineContour(
-    prevX: number,
-    prevZ: number,
-    target: THREE.Vector3,
-  ): void {
-    const eps = 0.45;
-    for (let step = 0; step < 5; step += 1) {
-      const h = getTerrainHeight(target.x, target.z);
-      if (h >= MAX_WADING_DEPTH - 0.01) {
-        return;
-      }
-
-      const gradX = (getTerrainHeight(target.x + eps, target.z) - h) / eps;
-      const gradZ = (getTerrainHeight(target.x, target.z + eps) - h) / eps;
-      const gradLen = Math.hypot(gradX, gradZ);
-
-      if (gradLen < 1e-4) {
-        break;
-      }
-
-      const depthNeeded = MAX_WADING_DEPTH - h + 0.02;
-      const stepDist = Math.min(1.5, depthNeeded / gradLen);
-      target.x += (gradX / gradLen) * stepDist;
-      target.z += (gradZ / gradLen) * stepDist;
-    }
-
-    if (getTerrainHeight(target.x, target.z) < MAX_WADING_DEPTH - 0.05) {
-      if (getTerrainHeight(prevX, prevZ) >= MAX_WADING_DEPTH - 0.05) {
-        target.x = prevX;
-        target.z = prevZ;
-      }
     }
   }
 }

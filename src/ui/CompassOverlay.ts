@@ -97,6 +97,15 @@ export class CompassOverlay {
   private lastWaypointX = Number.NaN;
   private lastWaypointText = '';
 
+  private readonly boatEl: HTMLDivElement;
+  private readonly boatTextEl: HTMLSpanElement;
+  private boatTracked = false;
+  private boatX = 0;
+  private boatZ = 0;
+  private boatDomVisible = false;
+  private lastBoatPx = Number.NaN;
+  private lastBoatText = '';
+
   private readonly questSlots: QuestMarkerSlot[] = [];
 
   private readonly cardinals: CardinalMarker[] = [];
@@ -220,6 +229,18 @@ export class CompassOverlay {
     this.waypointEl.append(this.waypointTextEl);
     this.poiRow.append(this.waypointEl);
 
+    // Coastal Motorboat marker (🚤)
+    this.boatEl = document.createElement('div');
+    this.boatEl.id = 'hud-compass-boat';
+    this.boatEl.className = 'hud-compass-boat';
+    this.boatEl.style.display = 'none';
+
+    this.boatTextEl = document.createElement('span');
+    this.boatTextEl.className = 'hud-compass-boat-text';
+    this.boatTextEl.textContent = '🚤 --m';
+    this.boatEl.append(this.boatTextEl);
+    this.poiRow.append(this.boatEl);
+
     // Fixed 3-slot pool of active mission quest markers (⚡ / 🎯)
     for (let i = 0; i < MAX_QUEST_MARKERS; i += 1) {
       const qEl = document.createElement('div');
@@ -287,6 +308,28 @@ export class CompassOverlay {
     this.waypointScratch.z = waypoint.z;
     this.waypointEl.style.display = 'inline-flex';
     this.lastYawApplied = Number.NaN;
+  }
+
+  public setBoatPose(x: number, z: number, visible: boolean): void {
+    if (!visible) {
+      if (this.boatTracked || this.boatDomVisible) {
+        this.boatTracked = false;
+        this.boatDomVisible = false;
+        this.boatEl.style.display = 'none';
+        this.lastBoatPx = Number.NaN;
+        this.lastBoatText = '';
+        this.lastYawApplied = Number.NaN;
+      }
+      return;
+    }
+    const moved =
+      !this.boatTracked || Math.abs(x - this.boatX) > 0.2 || Math.abs(z - this.boatZ) > 0.2;
+    this.boatTracked = true;
+    this.boatX = x;
+    this.boatZ = z;
+    if (moved) {
+      this.lastYawApplied = Number.NaN;
+    }
   }
 
   public setQuestMarkers(markers: readonly QuestMarker[]): void {
@@ -532,6 +575,54 @@ export class CompassOverlay {
       this.acceptedPxScratch.push(q.currentPx);
     }
 
+    // Pass 0.75: Coastal Motorboat marker (🚤)
+    if (this.boatTracked) {
+      const bdx = this.boatX - playerX;
+      const bdz = this.boatZ - playerZ;
+      const bDist = Math.hypot(bdx, bdz);
+      const bBearing = Math.atan2(bdx, -bdz);
+      const bDelta = wrapAngleRad(bBearing - cameraBearing);
+      const bNorm = bDelta / COMPASS_HALF_FOV_RAD;
+      const bPx = Math.round(bNorm * halfW * 2) * 0.5;
+
+      let showBoat = bDist >= 4.5 && Math.abs(bNorm) <= 1.0;
+      if (showBoat) {
+        for (let j = 0; j < this.acceptedPxScratch.length; j += 1) {
+          if (Math.abs(bPx - this.acceptedPxScratch[j]) < POI_MIN_SPACING_PX) {
+            showBoat = false;
+            break;
+          }
+        }
+      }
+
+      if (!showBoat) {
+        if (this.boatDomVisible) {
+          this.boatEl.style.display = 'none';
+          this.boatDomVisible = false;
+        }
+      } else {
+        if (!this.boatDomVisible) {
+          this.boatEl.style.display = 'inline-flex';
+          this.boatDomVisible = true;
+        }
+        if (bPx !== this.lastBoatPx) {
+          this.lastBoatPx = bPx;
+          this.boatEl.style.transform = `translate3d(calc(-50% + ${bPx.toFixed(1)}px), 0, 0)`;
+        }
+        if (updateDistText || this.lastBoatText.length === 0) {
+          const label = `🚤 ${Math.round(bDist)}m`;
+          if (label !== this.lastBoatText) {
+            this.lastBoatText = label;
+            this.boatTextEl.textContent = label;
+          }
+        }
+        this.acceptedPxScratch.push(bPx);
+      }
+    } else if (this.boatDomVisible) {
+      this.boatEl.style.display = 'none';
+      this.boatDomVisible = false;
+    }
+
     // Pass 1: Collect in-FOV Zone POIs (zero allocations)
     for (let i = 0; i < this.pois.length; i += 1) {
       const p = this.pois[i];
@@ -641,6 +732,10 @@ export class CompassOverlay {
     this.lastZApplied = Number.NaN;
     this.lastWaypointX = Number.NaN;
     this.lastWaypointText = '';
+    this.boatTracked = false;
+    this.boatDomVisible = false;
+    this.lastBoatPx = Number.NaN;
+    this.lastBoatText = '';
   }
 
   private measureTrack(): void {

@@ -170,8 +170,8 @@
 
 ---
 
-### 🚧 Current — `v1.0.0`: Official Gold Release — Real HDRI Reflections, Animated GLB Coastal Birds, Ambient Island Soundtrack & Photo Mode
-*In progress on branch `feat/v1.0-gold-release`*
+### ✅ Completed — `v1.0.0`: Official Gold Release — Real HDRI Reflections, Animated GLB Coastal Birds, Ambient Island Soundtrack & Photo Mode
+*Merged via [PR #10](https://github.com/ElSubRy900/tengah-island/pull/10)*
 - **Real Open-Source `.HDR` Environment Reflections (`src/world/EnvironmentHdri.ts`, `public/hdr/island_env_1k.hdr`, `src/world/AtmosphereSystem.ts`, `src/world/WeatherSystem.ts`)**:
   - Loads official MIT/CC0 `venice_sunset_1k.hdr` once asynchronously via `HDRLoader` + `PMREMGenerator` into `scene.environment` (0ms per-frame cost, with a procedural PMREM fallback if offline).
   - Smoothly modulates `scene.environmentIntensity` across `Day / Golden Sunset / Misty Dusk / Starry Night`, overcast clouds, rain wetness, and lightning flashes while tuning PBR reflections on wet rain-soaked asphalt, ocean horizon sheen, storefront glass, and `MV Merlion`.
@@ -188,8 +188,22 @@
 
 ---
 
+### 🚧 Current — `v1.1.0`: Seamless PWA Auto-Updater, 3D Ocean Swimming & Driveable Coastal Motorboat
+*In progress on branch `feat/v1.1-swimming-motorboat`*
+- **Single-Identity Auto-Updating PWA (`public/manifest.webmanifest`, `public/sw.js`, `src/main.ts`)**:
+  - Explicit `"id": "/"`, `"start_url": "/"`, and `"scope": "/"` with root-relative icons so Android Chrome WebAPK keeps a single installed launcher identity without duplicate icons.
+  - Network-first (`{ cache: 'no-store' }`) HTML navigation and JS/CSS asset fetches in `public/sw.js` (`tengah-v1.1` cache key purging older caches on `activate`), paired with startup and background-resume `registration.update()` checks and automatic `controllerchange` reload.
+- **Seamless 3D Ocean Swimming (`src/player/`, `src/world/`, `src/audio/`)**:
+  - Removed the knee-deep shoreline invisible blocker; entering deep coastal water (`depth > 0.95m` outside Harbor Pier/Footbridge decks) transitions the survivor seamlessly into buoyant wave-following 3D swimming with horizontal pitch, alternating freestyle arm strokes, fluttering leg kicks, expanding zero-light-cost water ripple rings, and layered swim-stroke splash audio.
+  - Calm swimming consumes zero stamina while `Sprint` triggers faster freestyle strokes with gentle stamina drain, and an outer offshore current (`radius > 330m`) guides swimmers smoothly back toward Tengah Island.
+- **Driveable 3D Coastal Motorboat with Bow Searchlight & Wake Foam (`src/vehicles/CoastalBoat.ts`, `src/ui/`, `src/gameplay/`)**:
+  - Sculpted 3D **Coastal Outboard Skiff** moored alongside `Harbor Pier` featuring hull banking into turns, buoyant wave pitch/roll, rotating outboard motor & propeller, shallow-water hull slide collision, and safe pier/shore/offshore disembarking via the contextual `✋` button.
+  - Reuses the floating dual-thumb touch controls, `»` Boost for high-speed planing + animated V-shaped `polygonOffset` wake foam decals, and smoothly transfers the existing single player `SpotLight` (`🔦`) onto the bow searchlight with zero new WebGL lights, tracked via `🚤` markers on `CompassOverlay` and `WorldMapModal` and persisted in `localStorage`.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.1.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
+#### `v1.2.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.
 - Interactive coastal campfire checkpoints and simple survival crafting.

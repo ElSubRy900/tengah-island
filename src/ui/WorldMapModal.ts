@@ -1,6 +1,7 @@
 import type { QuestMarker } from '../gameplay/MissionSystem';
 import type { WaypointCoords } from '../gameplay/SaveSystem';
 import { LORE_NOTES } from '../gameplay/SurvivalTypes';
+import type { BoatMapPose } from '../vehicles/CoastalBoat';
 import type { FerryMapPose } from '../world/RescueFerry';
 import {
   BRIDGE_BOUNDS,
@@ -28,6 +29,7 @@ export interface WorldMapData {
   questMarkers: readonly QuestMarker[];
   objectiveText: string;
   ferryPos: FerryMapPose | null;
+  boatPos: BoatMapPose | null;
 }
 
 export interface WorldMapCallbacks {
@@ -174,6 +176,7 @@ export class WorldMapModal {
       questMarkers: data.questMarkers.slice(),
       objectiveText: data.objectiveText,
       ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
+      boatPos: data.boatPos ? { ...data.boatPos } : null,
     };
 
     this.isOpenState = true;
@@ -222,6 +225,7 @@ export class WorldMapModal {
       questMarkers: data.questMarkers.slice(),
       objectiveText: data.objectiveText,
       ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
+      boatPos: data.boatPos ? { ...data.boatPos } : null,
     };
     this.syncHeaderAndFooter();
     this.redraw();
@@ -703,8 +707,8 @@ export class WorldMapModal {
       ctx.restore();
     }
 
-    const playerPx = toX(data.playerX);
-    const playerPy = toY(data.playerZ);
+    const playerPx = clamp(toX(data.playerX), 10, cssSize - 10);
+    const playerPy = clamp(toY(data.playerZ), 10, cssSize - 10);
 
     // 4. Custom Waypoint Pin (📍) + Guide Line
     if (data.waypoint) {
@@ -822,6 +826,52 @@ export class WorldMapModal {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(shipTag, sx, sy + 0.5);
+      ctx.restore();
+    }
+
+    // 5.5 Coastal Outboard Skiff (🚤)
+    if (data.boatPos) {
+      const bx = clamp(toX(data.boatPos.x), 12, cssSize - 12);
+      const by = clamp(toY(data.boatPos.z), 12, cssSize - 12);
+
+      ctx.save();
+      const bHalo = ctx.createRadialGradient(bx, by, 2, bx, by, 13);
+      bHalo.addColorStop(0, 'rgba(98, 236, 220, 0.72)');
+      bHalo.addColorStop(1, 'rgba(98, 236, 220, 0)');
+      ctx.fillStyle = bHalo;
+      ctx.beginPath();
+      ctx.arc(bx, by, 13, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(12, 32, 42, 0.92)';
+      ctx.strokeStyle = 'rgba(116, 246, 230, 0.9)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(bx, by, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🚤', bx, by + 0.5);
+
+      if (!data.boatPos.piloted) {
+        const boatTag = '🚤 Skiff';
+        ctx.font = '700 8.5px Inter, system-ui, sans-serif';
+        const btw = ctx.measureText(boatTag).width + 8;
+        const tagX = clamp(bx + 18, btw * 0.5 + 6, cssSize - btw * 0.5 - 6);
+        const tagY = clamp(by - 12, 14, cssSize - 14);
+        ctx.fillStyle = 'rgba(12, 28, 36, 0.88)';
+        ctx.strokeStyle = 'rgba(116, 246, 230, 0.7)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(tagX - btw * 0.5, tagY - 6.5, btw, 13, 4.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#d4fff9';
+        ctx.fillText(boatTag, tagX, tagY + 0.5);
+      }
       ctx.restore();
     }
 
