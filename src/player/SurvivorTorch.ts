@@ -62,33 +62,33 @@ export class SurvivorTorch {
     });
 
     // Knurled anodized aluminum grip barrel held inside right hand (aligned along +Z)
-    const barrelGeo = this.trackGeo(new THREE.CylinderGeometry(0.021, 0.019, 0.155, 10));
+    const barrelGeo = this.trackGeo(new THREE.CylinderGeometry(0.021, 0.019, 0.155, 24));
     barrelGeo.rotateX(Math.PI / 2);
     const barrelMesh = new THREE.Mesh(barrelGeo, this.barrelMat);
     barrelMesh.position.z = 0.015;
     barrelMesh.castShadow = true;
     this.mountGroup.add(barrelMesh);
 
-    const tailGeo = this.trackGeo(new THREE.CylinderGeometry(0.021, 0.018, 0.024, 10));
+    const tailGeo = this.trackGeo(new THREE.CylinderGeometry(0.021, 0.018, 0.024, 24));
     tailGeo.rotateX(Math.PI / 2);
     const tailMesh = new THREE.Mesh(tailGeo, this.bezelMat);
     tailMesh.position.z = -0.072;
     this.mountGroup.add(tailMesh);
 
-    const collarGeo = this.trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.02, 10));
+    const collarGeo = this.trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.02, 24));
     collarGeo.rotateX(Math.PI / 2);
     const collarMesh = new THREE.Mesh(collarGeo, this.collarMat);
     collarMesh.position.z = 0.078;
     this.mountGroup.add(collarMesh);
 
-    const headGeo = this.trackGeo(new THREE.CylinderGeometry(0.032, 0.023, 0.046, 10));
+    const headGeo = this.trackGeo(new THREE.CylinderGeometry(0.032, 0.023, 0.046, 24));
     headGeo.rotateX(Math.PI / 2);
     const headMesh = new THREE.Mesh(headGeo, this.bezelMat);
     headMesh.position.z = 0.11;
     headMesh.castShadow = true;
     this.mountGroup.add(headMesh);
 
-    const lensGeo = this.trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.012, 10));
+    const lensGeo = this.trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.012, 24));
     lensGeo.rotateX(Math.PI / 2);
     const lensMesh = new THREE.Mesh(lensGeo, this.lensMat);
     lensMesh.position.z = 0.134;

@@ -245,7 +245,8 @@ export class MusicSystem {
   private musicHighpass: BiquadFilterNode | null = null;
   private fileBusGain: GainNode | null = null;
   private dryGain: GainNode | null = null;
-  private wetConvolver: ConvolverNode | null = null;
+  private wetDelay: DelayNode | null = null;
+  private wetFeedback: GainNode | null = null;
   private wetFilter: BiquadFilterNode | null = null;
   private wetGain: GainNode | null = null;
 
@@ -478,20 +479,24 @@ export class MusicSystem {
     this.musicHighpass.connect(this.dryGain);
     this.dryGain.connect(this.musicMasterGain);
 
-    this.wetConvolver = ctx.createConvolver();
-    this.wetConvolver.normalize = true;
-    this.wetConvolver.buffer = this.createImpulseResponse(ctx, 2.4);
+    this.wetDelay = ctx.createDelay(0.6);
+    this.wetDelay.delayTime.value = 0.26;
 
     this.wetFilter = ctx.createBiquadFilter();
     this.wetFilter.type = 'lowpass';
-    this.wetFilter.frequency.value = 2400;
+    this.wetFilter.frequency.value = 2100;
     this.wetFilter.Q.value = 0.7;
 
-    this.wetGain = ctx.createGain();
-    this.wetGain.gain.value = 0.12;
+    this.wetFeedback = ctx.createGain();
+    this.wetFeedback.gain.value = 0.2;
 
-    this.musicHighpass.connect(this.wetConvolver);
-    this.wetConvolver.connect(this.wetFilter);
+    this.wetGain = ctx.createGain();
+    this.wetGain.gain.value = 0.16;
+
+    this.musicHighpass.connect(this.wetDelay);
+    this.wetDelay.connect(this.wetFilter);
+    this.wetFilter.connect(this.wetFeedback);
+    this.wetFeedback.connect(this.wetDelay);
     this.wetFilter.connect(this.wetGain);
     this.wetGain.connect(this.musicMasterGain);
 
@@ -614,7 +619,8 @@ export class MusicSystem {
       this.synthBusGain?.disconnect();
       this.musicHighpass?.disconnect();
       this.dryGain?.disconnect();
-      this.wetConvolver?.disconnect();
+      this.wetDelay?.disconnect();
+      this.wetFeedback?.disconnect();
       this.wetFilter?.disconnect();
       this.wetGain?.disconnect();
       this.musicMasterGain?.disconnect();
@@ -628,7 +634,8 @@ export class MusicSystem {
     this.synthBusGain = null;
     this.musicHighpass = null;
     this.dryGain = null;
-    this.wetConvolver = null;
+    this.wetDelay = null;
+    this.wetFeedback = null;
     this.wetFilter = null;
     this.wetGain = null;
     this.musicMasterGain = null;
@@ -1032,17 +1039,38 @@ export class MusicSystem {
 
     let released = false;
     oscBody.onended = () => {
+      oscBody.onended = null;
       if (!released) {
         released = true;
         this.activeVoices = Math.max(0, this.activeVoices - 1);
       }
-      oscBody.disconnect();
-      oscSub.disconnect();
-      oscOvertone.disconnect();
-      overtoneGain.disconnect();
-      filter.disconnect();
-      env.disconnect();
-      panner?.disconnect();
+      try {
+        oscBody.disconnect();
+        oscSub.disconnect();
+        oscOvertone.disconnect();
+        overtoneGain.disconnect();
+        filter.disconnect();
+        env.disconnect();
+        panner?.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    oscSub.onended = () => {
+      oscSub.onended = null;
+      try {
+        oscSub.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    oscOvertone.onended = () => {
+      oscOvertone.onended = null;
+      try {
+        oscOvertone.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
 
     oscBody.start(start);
@@ -1115,53 +1143,34 @@ export class MusicSystem {
 
     let released = false;
     oscMain.onended = () => {
+      oscMain.onended = null;
       if (!released) {
         released = true;
         this.activeVoices = Math.max(0, this.activeVoices - 1);
       }
-      oscMain.disconnect();
-      oscHarm.disconnect();
-      harmGain.disconnect();
-      filter.disconnect();
-      env.disconnect();
-      panner?.disconnect();
+      try {
+        oscMain.disconnect();
+        oscHarm.disconnect();
+        harmGain.disconnect();
+        filter.disconnect();
+        env.disconnect();
+        panner?.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    oscHarm.onended = () => {
+      oscHarm.onended = null;
+      try {
+        oscHarm.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
     };
 
     oscMain.start(start);
     oscHarm.start(start);
     oscMain.stop(stopAt);
     oscHarm.stop(stopAt);
-  }
-
-  private createImpulseResponse(ctx: AudioContext, durationSec: number): AudioBuffer {
-    const sampleRate = ctx.sampleRate;
-    const length = Math.max(1, Math.floor(sampleRate * durationSec));
-    const buffer = ctx.createBuffer(2, length, sampleRate);
-    const targetRms = 0.08;
-
-    for (let ch = 0; ch < 2; ch += 1) {
-      const data = buffer.getChannelData(ch);
-      let lp = 0;
-      const damp = 0.2 + ch * 0.03;
-      let sumSq = 0;
-      for (let i = 0; i < length; i += 1) {
-        const t = i / length;
-        const env = Math.pow(1 - t, 2.9) * Math.min(1, i / (sampleRate * 0.03));
-        const white = Math.random() * 2 - 1;
-        lp = lp + damp * (white - lp);
-        const sample = lp * env;
-        data[i] = sample;
-        sumSq += sample * sample;
-      }
-
-      const rms = Math.sqrt(sumSq / length);
-      const scale = rms > 1e-6 ? targetRms / rms : 1.0;
-      for (let i = 0; i < length; i += 1) {
-        const scaled = data[i] * scale;
-        data[i] = Math.max(-0.85, Math.min(0.85, scaled));
-      }
-    }
-
-    return buffer;
   }
 }

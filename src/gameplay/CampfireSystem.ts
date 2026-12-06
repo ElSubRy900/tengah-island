@@ -246,9 +246,10 @@ function createEmberTexture(): THREE.CanvasTexture {
   if (ctx) {
     const c = size * 0.5;
     const grad = ctx.createRadialGradient(c, c, 0, c, c, c);
-    grad.addColorStop(0.0, 'rgba(255, 248, 210, 1.0)');
-    grad.addColorStop(0.35, 'rgba(255, 165, 58, 0.85)');
-    grad.addColorStop(1.0, 'rgba(255, 92, 24, 0.0)');
+    grad.addColorStop(0.0, 'rgba(255, 250, 224, 1.0)');
+    grad.addColorStop(0.22, 'rgba(255, 196, 86, 0.92)');
+    grad.addColorStop(0.55, 'rgba(255, 112, 30, 0.35)');
+    grad.addColorStop(1.0, 'rgba(255, 72, 16, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
@@ -1750,7 +1751,7 @@ export class CampfireSystem {
         new THREE.PointsMaterial({
           map: this.emberTexture,
           color: 0xffbe5c,
-          size: 0.14,
+          size: 0.052,
           transparent: true,
           opacity: 0.88,
           blending: THREE.AdditiveBlending,
@@ -1759,6 +1760,13 @@ export class CampfireSystem {
           toneMapped: false,
         }),
       );
+      emberMat.customProgramCacheKey = () => 'campfire-ember-clamped-v1';
+      emberMat.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader.replace(
+          'if ( isPerspective ) gl_PointSize *= ( scale / - mvPosition.z );',
+          'if ( isPerspective ) gl_PointSize = clamp(gl_PointSize * ( scale / max(1.15, - mvPosition.z) ), 1.5, scale * 0.022);',
+        );
+      };
       const emberPoints = new THREE.Points(emberGeo, emberMat);
       emberPoints.frustumCulled = false;
       emberPoints.renderOrder = 13;
