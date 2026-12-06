@@ -111,6 +111,7 @@ export class ProceduralTextureLibrary {
   public readonly radialGlow: THREE.CanvasTexture;
   public readonly signTengahMart: THREE.CanvasTexture;
   public readonly signKopiCafe: THREE.CanvasTexture;
+  public readonly signTengahClinic: THREE.CanvasTexture;
   public readonly shophouseSigns: readonly THREE.CanvasTexture[];
 
   private readonly anisotropy: number;
@@ -130,6 +131,7 @@ export class ProceduralTextureLibrary {
     this.radialGlow = this.createRadialGlowTexture();
     this.signTengahMart = this.createTengahMartSign();
     this.signKopiCafe = this.createKopiCafeSign();
+    this.signTengahClinic = this.createTengahClinicSign();
     this.shophouseSigns = [
       this.createShophouseSign('HARBOR PROVISIONS', '#25434f', '#eadbc0', '#c8734b'),
       this.createShophouseSign('MARINE SUPPLY', '#6e3a2d', '#efe2ca', '#39605e'),
@@ -867,6 +869,49 @@ export class ProceduralTextureLibrary {
     ctx.fillText('TRADITIONAL KOPI  •  KAYA TOAST  •  TEH', width * 0.54, 88);
 
     this.applySignWeathering(ctx, width, height, 68.4);
+
+    return this.finalizeTexture(canvas, {
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      repeatX: 1,
+      repeatY: 1,
+      isColorMap: true,
+    });
+  }
+
+  private createTengahClinicSign(): THREE.CanvasTexture {
+    const width = 512;
+    const height = 128;
+    const { canvas, ctx } = createCanvas(width, height);
+
+    ctx.fillStyle = '#1d5b5d';
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.strokeStyle = '#e7f2ed';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.strokeStyle = 'rgba(130, 224, 206, 0.58)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, width - 32, height - 32);
+
+    // Crisp white square & medical red cross emblem on left
+    ctx.fillStyle = '#f2f7f4';
+    ctx.fillRect(32, 34, 58, 58);
+    ctx.fillStyle = '#d13d36';
+    ctx.fillRect(54, 42, 14, 42);
+    ctx.fillRect(40, 56, 42, 14);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f2faf6';
+    ctx.font = '800 42px Georgia, "Times New Roman", serif';
+    ctx.fillText('TENGAH CLINIC', width * 0.56, 48);
+
+    ctx.fillStyle = '#a8efe0';
+    ctx.font = '600 15px "Inter", "Roboto", system-ui, sans-serif';
+    ctx.fillText('ISLAND MEDICAL POST  •  FIRST AID  •  RECOVERY', width * 0.56, 88);
+
+    this.applySignWeathering(ctx, width, height, 92.3);
 
     return this.finalizeTexture(canvas, {
       wrapS: THREE.ClampToEdgeWrapping,

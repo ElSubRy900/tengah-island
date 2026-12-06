@@ -205,6 +205,15 @@ export const MAP_BUILDING_FOOTPRINTS: readonly MapBuildingFootprint[] = [
     kind: 'enterable',
   },
   {
+    id: 'tengah_clinic',
+    label: 'CLINIC',
+    minX: -27.2,
+    maxX: -16.8,
+    minZ: 5.8,
+    maxZ: 15.6,
+    kind: 'enterable',
+  },
+  {
     id: 'bus_shelter',
     minX: -11.4,
     maxX: -7.2,
@@ -238,6 +247,8 @@ export const TOWN_EXCLUSION_BOXES: readonly ExclusionBox[] = [
   { minX: -12.4, maxX: -5.8, minZ: 11.8, maxZ: 21.4 },
   // Enterable 2-Storey West Guesthouse Safehouse + front porch
   { minX: -42.4, maxX: -30.0, minZ: 5.0, maxZ: 16.8 },
+  // Enterable Tengah Island Clinic + front porch
+  { minX: -28.0, maxX: -16.0, minZ: 5.2, maxZ: 16.4 },
   // Shophouse footprints
   ...SHOPHOUSE_SPECS.map((s) => {
     const isZRotated = Math.abs(Math.sin(s.yaw)) > 0.5;
@@ -1098,13 +1109,19 @@ export class TownProps {
     const swNorthLen = -STREET_BOUNDS.sidewalkOuterX - STREET_BOUNDS.sidewalkNsMinZ;
     const swNorthCenterZ =
       (-STREET_BOUNDS.sidewalkOuterX + STREET_BOUNDS.sidewalkNsMinZ) * 0.5;
-    const swSouthLen = STREET_BOUNDS.sidewalkNsMaxZ - STREET_BOUNDS.sidewalkOuterX;
-    const swSouthCenterZ =
-      (STREET_BOUNDS.sidewalkOuterX + STREET_BOUNDS.sidewalkNsMaxZ) * 0.5;
+    const swSouthAStart = STREET_BOUNDS.sidewalkOuterX;
+    const swSouthAEnd = 56.8;
+    const swSouthALen = swSouthAEnd - swSouthAStart;
+    const swSouthACenterZ = (swSouthAStart + swSouthAEnd) * 0.5;
+    const swSouthBStart = 64.2;
+    const swSouthBEnd = STREET_BOUNDS.sidewalkNsMaxZ;
+    const swSouthBLen = swSouthBEnd - swSouthBStart;
+    const swSouthBCenterZ = (swSouthBStart + swSouthBEnd) * 0.5;
 
     for (const side of [-1, 1] as const) {
       appendSidewalkSlab(side * swOffset, swNorthCenterZ, swWidth, swNorthLen);
-      appendSidewalkSlab(side * swOffset, swSouthCenterZ, swWidth, swSouthLen);
+      appendSidewalkSlab(side * swOffset, swSouthACenterZ, swWidth, swSouthALen);
+      appendSidewalkSlab(side * swOffset, swSouthBCenterZ, swWidth, swSouthBLen);
     }
 
     const swWestLen = -STREET_BOUNDS.roadHalfWidth - STREET_BOUNDS.sidewalkEwMinX;
@@ -1348,7 +1365,7 @@ export class TownProps {
       { x: -4.25, z: 66, rotY: 0 },
       { x: 4.25, z: 56, rotY: Math.PI },
       { x: -4.25, z: 42, rotY: 0 },
-      { x: 4.25, z: 32, rotY: Math.PI },
+      { x: 4.25, z: 44, rotY: Math.PI },
       { x: -4.25, z: 22, rotY: 0 },
       { x: 4.25, z: 16, rotY: Math.PI },
       // North Avenue

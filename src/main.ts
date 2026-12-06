@@ -40,6 +40,7 @@ import {
 } from './gameplay/SurvivalState';
 import {
   CLASSIFIED_BUNKER_DOSSIER,
+  CLINIC_MEDICAL_LOG,
   CONSUMABLE_META,
   CRAFTING_MATERIAL_META,
   LORE_NOTES,
@@ -2389,6 +2390,26 @@ const gameWorld: WorldScene = {
             player.triggerInteractAnimation();
             soundSystem.playNoteChime();
             survivalModal.openClassifiedDossier(CLASSIFIED_BUNKER_DOSSIER, false);
+            break;
+          }
+          case 'rest_clinic_bed': {
+            const didRecover = survivalState.restAndRecoverAtClinic();
+            player.triggerInteractAnimation();
+            soundSystem.playConsumeChime('medkit');
+            syncHudSurvivalBars(true);
+            survivalModal.showToast(
+              didRecover
+                ? '🏥 Rested at Tengah Clinic — Full Energy & Stamina restored!'
+                : '🏥 Rested on Exam Bed — Energy & Stamina already at 100%!',
+              { celebration: didRecover, durationMs: 3000 },
+            );
+            break;
+          }
+          case 'read_clinic_log': {
+            survivalState.markClinicLogRead();
+            player.triggerInteractAnimation();
+            soundSystem.playNoteChime();
+            survivalModal.openClinicMedicalLog(CLINIC_MEDICAL_LOG, false);
             break;
           }
         }

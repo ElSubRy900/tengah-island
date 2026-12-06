@@ -1,6 +1,7 @@
 import type { SurvivalState } from '../gameplay/SurvivalState';
 import {
   CLASSIFIED_BUNKER_DOSSIER,
+  CLINIC_MEDICAL_LOG,
   CONSUMABLE_META,
   CONSUMABLE_ORDER,
   type ConsumableType,
@@ -479,19 +480,42 @@ export class SurvivalModalOverlay {
   }
 
   public openClassifiedDossier(dossier: LoreNoteDef, returnToBag = false): void {
+    this.openBonusDocument(
+      dossier,
+      'SIGNAL BUNKER 04 • CLASSIFIED',
+      '🔐 CLASSIFIED ARCHIVE • BONUS DOSSIER',
+      returnToBag,
+    );
+  }
+
+  public openClinicMedicalLog(logDoc: LoreNoteDef, returnToBag = false): void {
+    this.openBonusDocument(
+      logDoc,
+      'TENGAH ISLAND CLINIC • TOWN CROSSROADS',
+      '🏥 MEDICAL RECORD • BONUS LOG',
+      returnToBag,
+    );
+  }
+
+  private openBonusDocument(
+    doc: LoreNoteDef,
+    zoneLabel: string,
+    progressLabel: string,
+    returnToBag = false,
+  ): void {
     this.returnToBagOnLoreClose = returnToBag;
     this.bagOpen = false;
     this.loreOpen = true;
 
-    this.loreZoneEl.textContent = 'SIGNAL BUNKER 04 • CLASSIFIED';
-    this.loreMetaEl.textContent = `${dossier.timestamp} • ${dossier.source}`;
-    this.loreTitleEl.textContent = dossier.title;
-    this.loreProgressEl.textContent = '🔐 CLASSIFIED ARCHIVE • BONUS DOSSIER';
+    this.loreZoneEl.textContent = zoneLabel;
+    this.loreMetaEl.textContent = `${doc.timestamp} • ${doc.source}`;
+    this.loreTitleEl.textContent = doc.title;
+    this.loreProgressEl.textContent = progressLabel;
 
     this.loreBodyEl.replaceChildren();
-    for (let i = 0; i < dossier.paragraphs.length; i += 1) {
+    for (let i = 0; i < doc.paragraphs.length; i += 1) {
       const p = document.createElement('p');
-      p.textContent = dossier.paragraphs[i];
+      p.textContent = doc.paragraphs[i];
       this.loreBodyEl.append(p);
     }
 
@@ -822,6 +846,42 @@ export class SurvivalModalOverlay {
       bonusCard.append(bonusInfo, readBonusBtn);
       this.notesPane.append(bonusCard);
     }
+
+    if (state.clinicLogRead) {
+      const clinicCard = document.createElement('div');
+      clinicCard.className = 'note-row';
+
+      const clinicInfo = document.createElement('div');
+      clinicInfo.className = 'note-info';
+
+      const clinicHeader = document.createElement('div');
+      clinicHeader.className = 'note-header-line';
+
+      const clinicTitle = document.createElement('span');
+      clinicTitle.className = 'note-title';
+      clinicTitle.textContent = `🏥 ${CLINIC_MEDICAL_LOG.title}`;
+
+      const clinicZone = document.createElement('span');
+      clinicZone.className = 'note-zone';
+      clinicZone.textContent = 'Clinic Log';
+
+      clinicHeader.append(clinicTitle, clinicZone);
+
+      const clinicDesc = document.createElement('span');
+      clinicDesc.className = 'note-excerpt';
+      clinicDesc.textContent = `${CLINIC_MEDICAL_LOG.timestamp} — ${CLINIC_MEDICAL_LOG.paragraphs[0]}`;
+
+      clinicInfo.append(clinicHeader, clinicDesc);
+
+      const readClinicBtn = document.createElement('button');
+      readClinicBtn.type = 'button';
+      readClinicBtn.className = 'note-read-btn touch-control-interactive';
+      readClinicBtn.dataset.noteId = CLINIC_MEDICAL_LOG.id;
+      readClinicBtn.textContent = 'READ';
+
+      clinicCard.append(clinicInfo, readClinicBtn);
+      this.notesPane.append(clinicCard);
+    }
   }
 
   private syncVisibility(): void {
@@ -956,6 +1016,10 @@ export class SurvivalModalOverlay {
     const noteId = btn.dataset.noteId;
     if (noteId === CLASSIFIED_BUNKER_DOSSIER.id) {
       this.openClassifiedDossier(CLASSIFIED_BUNKER_DOSSIER, true);
+      return;
+    }
+    if (noteId === CLINIC_MEDICAL_LOG.id) {
+      this.openClinicMedicalLog(CLINIC_MEDICAL_LOG, true);
       return;
     }
     const note = LORE_NOTES.find((n) => n.id === noteId);

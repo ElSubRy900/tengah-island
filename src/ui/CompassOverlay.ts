@@ -5,6 +5,7 @@ import {
   type WaypointCoords,
 } from '../gameplay/SaveSystem';
 import {
+  CLINIC_POS,
   ISLAND_POIS,
   SAFEHOUSE_POS,
   SIGNAL_BUNKER_POS,
@@ -138,6 +139,12 @@ export class CompassOverlay {
   private safehouseDomVisible = false;
   private lastSafehousePx = Number.NaN;
   private lastSafehouseText = '';
+
+  private readonly clinicEl: HTMLDivElement;
+  private readonly clinicTextEl: HTMLSpanElement;
+  private clinicDomVisible = false;
+  private lastClinicPx = Number.NaN;
+  private lastClinicText = '';
 
   private readonly bunkerEl: HTMLDivElement;
   private readonly bunkerTextEl: HTMLSpanElement;
@@ -306,6 +313,18 @@ export class CompassOverlay {
     this.safehouseTextEl.textContent = '🏠 --m';
     this.safehouseEl.append(this.safehouseTextEl);
     this.poiRow.append(this.safehouseEl);
+
+    // Tengah Island Clinic marker (🏥)
+    this.clinicEl = document.createElement('div');
+    this.clinicEl.id = 'hud-compass-clinic';
+    this.clinicEl.className = 'hud-compass-clinic';
+    this.clinicEl.style.display = 'none';
+
+    this.clinicTextEl = document.createElement('span');
+    this.clinicTextEl.className = 'hud-compass-clinic-text';
+    this.clinicTextEl.textContent = '🏥 --m';
+    this.clinicEl.append(this.clinicTextEl);
+    this.poiRow.append(this.clinicEl);
 
     // Hillside Signal Bunker marker (🔐 / 🔓)
     this.bunkerEl = document.createElement('div');
@@ -879,6 +898,51 @@ export class CompassOverlay {
       }
     }
 
+    // Pass 0.792: Tengah Island Clinic marker (🏥)
+    {
+      const cdx = CLINIC_POS.x - playerX;
+      const cdz = CLINIC_POS.z - playerZ;
+      const cDist = Math.hypot(cdx, cdz);
+      const cBearing = Math.atan2(cdx, -cdz);
+      const cDelta = wrapAngleRad(cBearing - cameraBearing);
+      const cNorm = cDelta / COMPASS_HALF_FOV_RAD;
+      const cPx = Math.round(cNorm * halfW * 2) * 0.5;
+
+      let showClinic = cDist >= 6.5 && Math.abs(cNorm) <= 1.0;
+      if (showClinic) {
+        for (let j = 0; j < this.acceptedPxScratch.length; j += 1) {
+          if (Math.abs(cPx - this.acceptedPxScratch[j]) < POI_MIN_SPACING_PX) {
+            showClinic = false;
+            break;
+          }
+        }
+      }
+
+      if (!showClinic) {
+        if (this.clinicDomVisible) {
+          this.clinicEl.style.display = 'none';
+          this.clinicDomVisible = false;
+        }
+      } else {
+        if (!this.clinicDomVisible) {
+          this.clinicEl.style.display = 'inline-flex';
+          this.clinicDomVisible = true;
+        }
+        if (cPx !== this.lastClinicPx) {
+          this.lastClinicPx = cPx;
+          this.clinicEl.style.transform = `translate3d(calc(-50% + ${cPx.toFixed(1)}px), 0, 0)`;
+        }
+        if (updateDistText || this.lastClinicText.length === 0) {
+          const label = `🏥 ${Math.round(cDist)}m`;
+          if (label !== this.lastClinicText) {
+            this.lastClinicText = label;
+            this.clinicTextEl.textContent = label;
+          }
+        }
+        this.acceptedPxScratch.push(cPx);
+      }
+    }
+
     // Pass 0.795: Secret Hillside Signal Bunker marker (🔐 / 🔓)
     if (this.bunkerTracked) {
       const kdx = SIGNAL_BUNKER_POS.x - playerX;
@@ -1095,6 +1159,9 @@ export class CompassOverlay {
     this.safehouseDomVisible = false;
     this.lastSafehousePx = Number.NaN;
     this.lastSafehouseText = '';
+    this.clinicDomVisible = false;
+    this.lastClinicPx = Number.NaN;
+    this.lastClinicText = '';
     this.bunkerTracked = false;
     this.bunkerUnlockedState = false;
     this.bunkerDomVisible = false;

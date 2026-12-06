@@ -277,8 +277,8 @@
 
 ---
 
-### 🚧 Current — `v1.7.0`: Real Motion-Captured GLB 3D Survivor & Skeletal Animation System
-*In progress on branch `feat/v1.7-mocap-glb-survivor`*
+### ✅ Completed — `v1.7.0`: Real Motion-Captured GLB 3D Survivor & Skeletal Animation System
+*Merged via [PR #17](https://github.com/ElSubRy900/tengah-island/pull/17)*
 - **Motion-Captured 3D Human Survivor (`public/models/survivor.glb`, `src/core/AssetLoader.ts`)**:
   - Ships official Three.js `Soldier.glb` (`public/models/survivor.glb`, `~2.1 MB`) via `manifest.json` (`"survivorGlb": "./models/survivor.glb"`), preserving its crisp native PBR materials (`envMapIntensity = 0.2`), `SkinnedMesh` `castShadow = true`, and `frustumCulled = false`.
   - Detached meter-space normalization using `new THREE.Box3().setFromObject(scene, true)` (`precise = true` with Mixamo `0.01` cm-ancestor guard), `+Z` forward alignment (`yawOffset = Math.PI`), `~1.75m` human standing height, and `y = 0` foot grounding.
@@ -290,7 +290,22 @@
 
 ---
 
+### 🚧 Current — `v1.8.0`: 360° Coastal Ring Road, Overhead Pedestrian Bridge & Enterable Tengah Island Clinic
+*In progress on branch `feat/v1.8-ring-road-clinic-bridge`*
+- **Sealed `WEST GUESTHOUSE` Wall Seam (`src/world/WestGuesthouseSafehouse.ts`)**:
+  - Eliminated the `0.30m` horizontal gap between the 1st-floor and 2nd-floor North facade walls (`segMaxY = FLOOR2_Y`), thickened the 2nd-floor slab & balcony deck (`0.30m` overlapping walls), and added proud architectural exterior/interior fascia belt-course bands (`>= 0.24m` overlap) with zero Z-fighting.
+- **Enterable `TENGAH CLINIC` (`src/world/TengahClinic.ts`, `src/gameplay/SafehouseBunkerSystem.ts`, `src/gameplay/SurvivalTypes.ts`, `src/gameplay/SurvivalState.ts`)**:
+  - Added an enterable **`TENGAH CLINIC`** at `Town Crossroads` with segmented `Box3` walls, `3.0m` open doorway, `ThirdPersonCamera` occluders, `🏠 Sheltered` roof coverage, `envMapIntensity = 0.03`, and zero new `PointLight`s.
+  - Furnished with a clinic reception counter holding a readable **`Clinic Medical Log`**, a medical exam bed (`✋ Rest & Recover` restoring full `100%` Energy and Stamina), a medical supply shelf holding `First-Aid Kit` pickups, and 3 waiting chairs (`✋ Sit`).
+- **Walkable Singapore-Style Covered `Overhead Pedestrian Bridge` (`src/world/OverheadBridge.ts`, `src/world/WeatherSystem.ts`)**:
+  - Spans `~4.8m` cleanly above South Avenue (`Town Crossroads`) so the `IslandRover` drives effortlessly underneath, complete with dual accessible side staircases, height-bounded `Box3` safety railings, multi-height `getSupportHeight(x, z, currentY)` surfaces, planter boxes, and a rain-proof arched overhead canopy (`🏠 Sheltered` on deck & stairs).
+- **Full 360° Driveable `Coastal Ring Road` (`src/world/Terrain.ts`, `src/world/CoastalRingRoad.ts`, `src/ui/WorldMapModal.ts`, `src/ui/CompassOverlay.ts`)**:
+  - Smoothly graded `getTerrainHeight` and laid a continuous `polygonOffset: true` coastal asphalt loop + Town connectors linking `Town Crossroads`, `Shipwreck Cove`, `Lighthouse Headland`, `Radio Watchtower` base, and `Rainforest Valley` (via a widened `5.5m` Rainforest Bridge & new Southeast Coastal Causeway Bridge).
+  - Updated `WorldMapModal` and `CompassOverlay` with the 360° Coastal Ring Road, Causeway & Overhead Bridges, and `🏥 Clinic` markers alongside updated `v1.8.0` Title Screen, Settings badge, and PWA cache (`tengah-v1.8`).
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.8.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
+#### `v1.9.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.

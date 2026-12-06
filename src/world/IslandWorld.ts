@@ -7,17 +7,21 @@ import {
   type TimePreset,
 } from './AtmosphereSystem';
 import { CoastalBirds } from './CoastalBirds';
+import { CoastalRingRoad } from './CoastalRingRoad';
 import { CollisionWorld } from './CollisionWorld';
 import { EnvironmentHdri } from './EnvironmentHdri';
 import { FoliageSystem } from './FoliageSystem';
 import { OceanSurface } from './Ocean';
+import { OverheadBridge } from './OverheadBridge';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
 import { type FerryMapPose, RescueFerry } from './RescueFerry';
 import { SignalBunker } from './SignalBunker';
+import { TengahClinic } from './TengahClinic';
 import {
   BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
   RADIO_TOWER_POS,
+  SE_CAUSEWAY_BOUNDS,
   SHIPWRECK_POS,
   STREET_BOUNDS,
   createIslandTerrainMesh,
@@ -25,6 +29,7 @@ import {
   getTerrainHeight,
   getTownFlatMask,
   isInStreamChannel,
+  isOnRingRoad,
 } from './Terrain';
 import { TOWN_EXCLUSION_BOXES, TownProps } from './TownProps';
 import { TropicalFlora } from './TropicalFlora';
@@ -87,6 +92,9 @@ export class IslandWorld {
   private ocean: OceanSurface | null = null;
   private townProps: TownProps | null = null;
   private safehouse: WestGuesthouseSafehouse | null = null;
+  private clinic: TengahClinic | null = null;
+  private overheadBridge: OverheadBridge | null = null;
+  private coastalRingRoad: CoastalRingRoad | null = null;
   private signalBunker: SignalBunker | null = null;
   private landmarks: ZoneLandmarks | null = null;
   private foliage: FoliageSystem | null = null;
@@ -167,6 +175,15 @@ export class IslandWorld {
     this.signalBunker = new SignalBunker(this.collisionWorld, this.textures);
     this.rootGroup.add(this.signalBunker.group);
 
+    this.clinic = new TengahClinic(this.collisionWorld, this.textures);
+    this.rootGroup.add(this.clinic.group);
+
+    this.overheadBridge = new OverheadBridge(this.collisionWorld, this.textures);
+    this.rootGroup.add(this.overheadBridge.group);
+
+    this.coastalRingRoad = new CoastalRingRoad(this.collisionWorld, this.textures);
+    this.rootGroup.add(this.coastalRingRoad.group);
+
     this.worldSeats.length = 0;
     for (let i = 0; i < this.townProps.seatAnchors.length; i += 1) {
       this.worldSeats.push(this.townProps.seatAnchors[i]);
@@ -176,6 +193,9 @@ export class IslandWorld {
     }
     for (let i = 0; i < this.signalBunker.seatAnchors.length; i += 1) {
       this.worldSeats.push(this.signalBunker.seatAnchors[i]);
+    }
+    for (let i = 0; i < this.clinic.seatAnchors.length; i += 1) {
+      this.worldSeats.push(this.clinic.seatAnchors[i]);
     }
 
     this.landmarks = new ZoneLandmarks(this.collisionWorld, this.textures);
@@ -195,10 +215,15 @@ export class IslandWorld {
     this.weather.registerShelters(this.townProps.roofShelters);
     this.weather.registerShelters(this.safehouse.roofShelters);
     this.weather.registerShelters(this.signalBunker.roofShelters);
+    this.weather.registerShelters(this.clinic.roofShelters);
+    this.weather.registerShelters(this.overheadBridge.roofShelters);
     this.weather.registerShelters(this.landmarks.roofShelters);
     this.weather.registerWetSurfaces(this.townProps.wetSurfaces);
     this.weather.registerWetSurfaces(this.safehouse.wetSurfaces);
     this.weather.registerWetSurfaces(this.signalBunker.wetSurfaces);
+    this.weather.registerWetSurfaces(this.clinic.wetSurfaces);
+    this.weather.registerWetSurfaces(this.overheadBridge.wetSurfaces);
+    this.weather.registerWetSurfaces(this.coastalRingRoad.wetSurfaces);
     this.weather.registerWetSurfaces(this.landmarks.wetSurfaces);
     this.weather.registerWetSurfaces([
       {
@@ -423,6 +448,8 @@ export class IslandWorld {
         deltaSeconds,
       );
       this.safehouse?.update(deltaSeconds, elapsedSeconds, atm.lampFactor);
+      this.clinic?.update(elapsedSeconds, atm.lampFactor);
+      this.overheadBridge?.update(elapsedSeconds, atm.lampFactor);
       this.signalBunker?.update(deltaSeconds, elapsedSeconds);
       this.landmarks?.update(elapsedSeconds, atm);
       this.weather?.syncRainTint(atm);
@@ -478,6 +505,8 @@ export class IslandWorld {
       }
     } else {
       this.safehouse?.update(deltaSeconds, elapsedSeconds, 0.2);
+      this.clinic?.update(elapsedSeconds, 0.2);
+      this.overheadBridge?.update(elapsedSeconds, 0.2);
       this.signalBunker?.update(deltaSeconds, elapsedSeconds);
       this.landmarks?.update(elapsedSeconds, null);
       this.rescueFerry?.update(deltaSeconds, elapsedSeconds, null);
@@ -545,6 +574,15 @@ export class IslandWorld {
 
     this.safehouse?.dispose();
     this.safehouse = null;
+
+    this.clinic?.dispose();
+    this.clinic = null;
+
+    this.overheadBridge?.dispose();
+    this.overheadBridge = null;
+
+    this.coastalRingRoad?.dispose();
+    this.coastalRingRoad = null;
 
     this.signalBunker?.dispose();
     this.signalBunker = null;
@@ -911,11 +949,22 @@ export class IslandWorld {
       if (
         x >= BRIDGE_BOUNDS.minX - 5 &&
         x <= BRIDGE_BOUNDS.maxX + 5 &&
-        Math.abs(z - BRIDGE_BOUNDS.centerZ) < 7
+        Math.abs(z - BRIDGE_BOUNDS.centerZ) < 8.2
       ) {
         continue;
       }
-      if (isInStreamChannel(x, z, 5.5) || getDirtPathFactor(x, z) > 0.08) {
+      if (
+        x >= SE_CAUSEWAY_BOUNDS.minX - 5 &&
+        x <= SE_CAUSEWAY_BOUNDS.maxX + 5 &&
+        Math.abs(z - SE_CAUSEWAY_BOUNDS.centerZ) < 7
+      ) {
+        continue;
+      }
+      if (
+        isInStreamChannel(x, z, 5.5) ||
+        getDirtPathFactor(x, z) > 0.08 ||
+        isOnRingRoad(x, z, 3.2)
+      ) {
         continue;
       }
 
