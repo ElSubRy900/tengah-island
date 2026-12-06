@@ -14,6 +14,7 @@ import {
   sampleStreamChannel,
 } from './Terrain';
 import { TOWN_EXCLUSION_BOXES } from './TownProps';
+import type { FloraWindUniforms } from './WeatherSystem';
 
 interface FoliageInstance {
   x: number;
@@ -27,30 +28,47 @@ interface FoliageInstance {
 }
 
 function createGrassTuftGeometry(): THREE.BufferGeometry {
-  const blades = 7;
+  const blades = 9;
   const positions: number[] = [];
   const normals: number[] = [];
+  const colors: number[] = [];
+
+  const cRoot = new THREE.Color(0x243d1d);
+  const cMid = new THREE.Color(0x46682e);
+  const cTip = new THREE.Color(0x657f3a);
+
+  const pushTri = (
+    ax: number, ay: number, az: number, ca: THREE.Color,
+    bx: number, by: number, bz: number, cb: THREE.Color,
+    cx: number, cy: number, cz: number, cc: THREE.Color,
+    nx: number, ny: number, nz: number,
+  ): void => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+  };
 
   for (let b = 0; b < blades; b += 1) {
-    const angle = (b / blades) * Math.PI * 2 + (b % 2) * 0.22;
+    const angle = (b / blades) * Math.PI * 2 + (b % 3) * 0.19;
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     const perpX = -sin;
     const perpZ = cos;
 
-    const baseHalfW = 0.052;
-    const midHalfW = 0.032;
-    const height = 0.18 + (b % 3) * 0.065;
-    const midH = height * 0.56;
-    const leanMid = 0.075 + (b % 2) * 0.035;
-    const leanTip = 0.175 + (b % 3) * 0.045;
+    const baseHalfW = 0.044;
+    const midHalfW = 0.025;
+    const height = 0.19 + (b % 4) * 0.045;
+    const midH = height * 0.58;
+    const r0 = 0.028 + (b % 2) * 0.014;
+    const leanMid = 0.07 + (b % 3) * 0.028;
+    const leanTip = 0.165 + (b % 3) * 0.045;
 
-    const bx = cos * 0.035;
-    const bz = sin * 0.035;
-    const mx = cos * (0.035 + leanMid);
-    const mz = sin * (0.035 + leanMid);
-    const tx = cos * (0.035 + leanTip);
-    const tz = sin * (0.035 + leanTip);
+    const bx = cos * r0;
+    const bz = sin * r0;
+    const mx = cos * (r0 + leanMid);
+    const mz = sin * (r0 + leanMid);
+    const tx = cos * (r0 + leanTip);
+    const tz = sin * (r0 + leanTip);
 
     const b0x = bx - perpX * baseHalfW;
     const b0z = bz - perpZ * baseHalfW;
@@ -62,112 +80,112 @@ function createGrassTuftGeometry(): THREE.BufferGeometry {
     const m1x = mx + perpX * midHalfW;
     const m1z = mz + perpZ * midHalfW;
 
-    positions.push(
-      b0x, 0, b0z,
-      b1x, 0, b1z,
-      m1x, midH, m1z,
-
-      b0x, 0, b0z,
-      m1x, midH, m1z,
-      m0x, midH, m0z,
-    );
-
-    positions.push(
-      m0x, midH, m0z,
-      m1x, midH, m1z,
-      tx, height, tz,
-    );
-
-    const rawNx = cos * 0.25;
+    const rawNx = cos * 0.28;
     const rawNy = 0.96;
-    const rawNz = sin * 0.25;
+    const rawNz = sin * 0.28;
     const nLen = Math.hypot(rawNx, rawNy, rawNz) || 1;
     const nx = rawNx / nLen;
     const ny = rawNy / nLen;
     const nz = rawNz / nLen;
-    for (let v = 0; v < 9; v += 1) {
-      normals.push(nx, ny, nz);
-    }
+
+    pushTri(b0x, 0, b0z, cRoot, b1x, 0, b1z, cRoot, m1x, midH, m1z, cMid, nx, ny, nz);
+    pushTri(b0x, 0, b0z, cRoot, m1x, midH, m1z, cMid, m0x, midH, m0z, cMid, nx, ny, nz);
+    pushTri(m0x, midH, m0z, cMid, m1x, midH, m1z, cMid, tx, height, tz, cTip, nx, ny, nz);
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return geometry;
 }
 
 function createTropicalFernGeometry(): THREE.BufferGeometry {
-  const fronds = 7;
   const positions: number[] = [];
-  const normals: number[] = [];
+  const colors: number[] = [];
 
+  const cRoot = new THREE.Color(0x1b361b);
+  const cMid = new THREE.Color(0x325b27);
+  const cTip = new THREE.Color(0x4b7432);
+  const colA = new THREE.Color();
+  const colB = new THREE.Color();
+
+  const pushTri = (
+    ax: number, ay: number, az: number, ca: THREE.Color,
+    bx: number, by: number, bz: number, cb: THREE.Color,
+    cx: number, cy: number, cz: number, cc: THREE.Color,
+  ): void => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+  };
+
+  // 2-tier rosette: 6 outer long arching fronds + 3 inner upright fronds (no sharp flat triangles!)
+  const fronds = 9;
   for (let f = 0; f < fronds; f += 1) {
-    const angle = (f / fronds) * Math.PI * 2 + (f % 2) * 0.16;
+    const isInner = f >= 6;
+    const tierIdx = isInner ? f - 6 : f;
+    const tierTotal = isInner ? 3 : 6;
+    const angle = (tierIdx / tierTotal) * Math.PI * 2 + (isInner ? 0.52 : (f % 2) * 0.14);
+
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     const perpX = -sin;
     const perpZ = cos;
 
-    const lenScale = 0.84 + (f % 3) * 0.16;
-    const r0 = 0.04;
-    const r1 = 0.3 * lenScale;
-    const r2 = 0.56 * lenScale;
+    const length = isInner ? 0.39 + (tierIdx % 2) * 0.06 : 0.6 + (f % 3) * 0.08;
+    const archH = isInner ? 0.32 + (tierIdx % 2) * 0.04 : 0.25 + (f % 2) * 0.05;
+    const droop = isInner ? 0.07 : 0.22 + (f % 2) * 0.05;
+    const maxWidth = isInner ? 0.088 : 0.125;
 
-    const h0 = 0.03;
-    const h1 = (0.28 + (f % 2) * 0.06) * lenScale;
-    const h2 = (0.14 + (f % 2) * 0.05) * lenScale;
+    const steps = 4;
+    const evalFrond = (t: number): [number, number, number, number] => {
+      const r = 0.025 + t * length;
+      const y = Math.sin(t * Math.PI * 0.72) * archH - Math.pow(t, 2.05) * droop;
+      // Scalloped pinnate silhouette taper along frond length
+      const scalloping = 0.88 + 0.12 * Math.sin(t * Math.PI * 5.0);
+      const w = (Math.sin(Math.pow(t, 0.62) * Math.PI) * maxWidth + (1 - t) * 0.022) * scalloping;
+      return [cos * r, Math.max(0, y), sin * r, w];
+    };
 
-    const w0 = 0.038;
-    const w1 = 0.115 * lenScale;
+    for (let s = 0; s < steps; s += 1) {
+      const t0 = s / steps;
+      const t1 = (s + 1) / steps;
+      const [x0, y0, z0, w0] = evalFrond(t0);
+      const [x1, y1, z1, w1] = evalFrond(t1);
+      const drop0 = w0 * 0.26;
+      const drop1 = w1 * 0.26;
 
-    const c0x = cos * r0;
-    const c0z = sin * r0;
-    const c1x = cos * r1;
-    const c1z = sin * r1;
-    const tipX = cos * r2;
-    const tipZ = sin * r2;
+      if (t0 < 0.5) {
+        colA.copy(cRoot).lerp(cMid, t0 * 2);
+      } else {
+        colA.copy(cMid).lerp(cTip, (t0 - 0.5) * 2);
+      }
+      if (t1 < 0.5) {
+        colB.copy(cRoot).lerp(cMid, t1 * 2);
+      } else {
+        colB.copy(cMid).lerp(cTip, (t1 - 0.5) * 2);
+      }
 
-    const p0Lx = c0x - perpX * w0;
-    const p0Lz = c0z - perpZ * w0;
-    const p0Rx = c0x + perpX * w0;
-    const p0Rz = c0z + perpZ * w0;
+      const l0x = x0 - perpX * w0;
+      const l0z = z0 - perpZ * w0;
+      const r0x = x0 + perpX * w0;
+      const r0z = z0 + perpZ * w0;
+      const l1x = x1 - perpX * w1;
+      const l1z = z1 - perpZ * w1;
+      const r1x = x1 + perpX * w1;
+      const r1z = z1 + perpZ * w1;
 
-    const p1Lx = c1x - perpX * w1;
-    const p1Lz = c1z - perpZ * w1;
-    const p1Rx = c1x + perpX * w1;
-    const p1Rz = c1z + perpZ * w1;
-
-    positions.push(
-      p0Lx, h0, p0Lz,
-      p0Rx, h0, p0Rz,
-      p1Rx, h1, p1Rz,
-
-      p0Lx, h0, p0Lz,
-      p1Rx, h1, p1Rz,
-      p1Lx, h1, p1Lz,
-    );
-
-    positions.push(
-      p1Lx, h1, p1Lz,
-      p1Rx, h1, p1Rz,
-      tipX, h2, tipZ,
-    );
-
-    const rawNx = cos * 0.2;
-    const rawNy = 0.98;
-    const rawNz = sin * 0.2;
-    const nLen = Math.hypot(rawNx, rawNy, rawNz) || 1;
-    const nx = rawNx / nLen;
-    const ny = rawNy / nLen;
-    const nz = rawNz / nLen;
-    for (let v = 0; v < 9; v += 1) {
-      normals.push(nx, ny, nz);
+      pushTri(x0, y0, z0, colA, l0x, y0 - drop0, l0z, colA, l1x, y1 - drop1, l1z, colB);
+      pushTri(x0, y0, z0, colA, l1x, y1 - drop1, l1z, colB, x1, y1, z1, colB);
+      pushTri(x0, y0, z0, colA, r1x, y1 - drop1, r1z, colB, r0x, y0 - drop0, r0z, colA);
+      pushTri(x0, y0, z0, colA, x1, y1, z1, colB, r1x, y1 - drop1, r1z, colB);
     }
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
   return geometry;
 }
 
@@ -199,25 +217,30 @@ function isOnPavedTownCore(x: number, z: number): boolean {
 export class FoliageSystem {
   public readonly group = new THREE.Group();
 
-  private readonly windTimeUniform = { value: 0 };
+  private readonly windUniforms: FloraWindUniforms;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
 
-  constructor() {
+  constructor(windUniforms: FloraWindUniforms) {
     this.group.name = 'OvergrownTropicalFoliage';
+    this.windUniforms = windUniforms;
 
     const grassGeo = this.trackGeo(createGrassTuftGeometry());
     const fernGeo = this.trackGeo(createTropicalFernGeometry());
 
-    const grassMat = this.trackMat(this.createWindSwayMaterial(0.88));
-    const fernMat = this.trackMat(this.createWindSwayMaterial(0.84));
+    const grassMat = this.trackMat(
+      this.createWindSwayMaterial('tengah-foliage-grass-v2', 0.92, 0.36, 0.085, 0.032),
+    );
+    const fernMat = this.trackMat(
+      this.createWindSwayMaterial('tengah-foliage-fern-v2', 0.9, 0.42, 0.095, 0.042),
+    );
 
     const grassInstances: FoliageInstance[] = [];
     const fernInstances: FoliageInstance[] = [];
 
-    const grassPalette = [0x78964a, 0x6b8c42, 0x889e52, 0x63823d, 0x94a358];
-    const fernPalette = [0x4c7a38, 0x58883f, 0x416e32, 0x628f44];
+    const grassPalette = [0xdfe5d2, 0xd4dec6, 0xe8ebd8, 0xcbd6be, 0xe2e4cc];
+    const fernPalette = [0xdfe8d6, 0xd4e2cb, 0xe6ecd8, 0xcadbc2];
 
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
@@ -461,8 +484,8 @@ export class FoliageSystem {
     this.buildInstancedBatch('InstancedTropicalFerns', fernGeo, fernMat, fernInstances);
   }
 
-  public update(elapsedSeconds: number): void {
-    this.windTimeUniform.value = elapsedSeconds;
+  public update(): void {
+    // Shared uTime & uWindStrength uniforms are updated centrally in IslandWorld.update
   }
 
   public dispose(): void {
@@ -481,29 +504,63 @@ export class FoliageSystem {
     this.materials.length = 0;
   }
 
-  private createWindSwayMaterial(roughness: number): THREE.MeshStandardMaterial {
+  private createWindSwayMaterial(
+    cacheKey: string,
+    roughness: number,
+    windMaxHeight: number,
+    windAmplitude: number,
+    flutterAmplitude: number,
+  ): THREE.MeshStandardMaterial {
     const material = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness,
-      metalness: 0.02,
+      metalness: 0.0,
+      envMapIntensity: 0.18,
+      vertexColors: true,
       side: THREE.DoubleSide,
     });
 
-    material.customProgramCacheKey = (): string => 'tengah-foliage-wind-v1';
+    const maxHStr = windMaxHeight.toFixed(2);
+    const ampStr = windAmplitude.toFixed(3);
+    const flutStr = flutterAmplitude.toFixed(3);
+
+    material.customProgramCacheKey = (): string => cacheKey;
     material.onBeforeCompile = (shader): void => {
-      shader.uniforms.uWindTime = this.windTimeUniform;
+      shader.uniforms.uTime = this.windUniforms.uTime;
+      shader.uniforms.uWindStrength = this.windUniforms.uWindStrength;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uWindTime;')
+        .replace(
+          '#include <common>',
+          [
+            '#include <common>',
+            'uniform float uTime;',
+            'uniform float uWindStrength;',
+          ].join('\n'),
+        )
         .replace(
           '#include <begin_vertex>',
           [
             '#include <begin_vertex>',
             '#ifdef USE_INSTANCING',
-            '  float windHeight = pow( clamp( position.y * 2.0, 0.0, 1.0 ), 1.6 );',
-            '  float worldSeed = instanceMatrix[3].x * 0.42 + instanceMatrix[3].z * 0.34;',
-            '  float gust = sin( uWindTime * 1.85 + worldSeed ) * 0.7 + cos( uWindTime * 2.9 - worldSeed * 1.3 ) * 0.3;',
-            '  transformed.x += gust * 0.085 * windHeight;',
-            '  transformed.z += sin( uWindTime * 1.55 + worldSeed * 0.8 ) * 0.065 * windHeight;',
+            `  float windH = clamp( max( position.y, 0.0 ) / ${maxHStr}, 0.0, 1.0 );`,
+            '  float swayMask = pow( windH, 1.55 );',
+            '  vec3 windWorldPos = ( modelMatrix * instanceMatrix * vec4( position, 1.0 ) ).xyz;',
+            '  vec2 windDir = vec2( -0.866, -0.50 );',
+            '  vec2 windPerp = vec2( 0.50, -0.866 );',
+            '  float windWave = sin( uTime * 1.55 + windWorldPos.x * 0.14 + windWorldPos.z * 0.11 );',
+            '  float windCross = cos( uTime * 1.15 + windWorldPos.x * 0.11 - windWorldPos.z * 0.14 );',
+            '  float leafFlutter = sin( uTime * 3.9 + windWorldPos.x * 0.85 - windWorldPos.z * 0.72 + position.x * 4.0 );',
+            '  float steadyLean = 0.28 * uWindStrength * uWindStrength;',
+            `  vec2 dispXZ = ( windDir * ( steadyLean + windWave * uWindStrength ) + windPerp * ( windCross * 0.38 * uWindStrength ) ) * ( ${ampStr} * swayMask )`,
+            `    + ( windDir * leafFlutter * 0.65 + windPerp * leafFlutter * 0.5 ) * ( ${flutStr} * uWindStrength * swayMask );`,
+            '  float dispY = -length( dispXZ ) * 0.22 * swayMask;',
+            '  vec3 worldSway = vec3( dispXZ.x, dispY, dispXZ.y );',
+            '  vec3 instCol0 = instanceMatrix[0].xyz;',
+            '  vec3 instCol1 = instanceMatrix[1].xyz;',
+            '  vec3 instCol2 = instanceMatrix[2].xyz;',
+            '  transformed.x += dot( worldSway, instCol0 ) / max( dot( instCol0, instCol0 ), 0.0001 );',
+            '  transformed.y += dot( worldSway, instCol1 ) / max( dot( instCol1, instCol1 ), 0.0001 );',
+            '  transformed.z += dot( worldSway, instCol2 ) / max( dot( instCol2, instCol2 ), 0.0001 );',
             '#endif',
           ].join('\n'),
         );
@@ -577,7 +634,7 @@ export class FoliageSystem {
       mesh.computeBoundingBox();
       mesh.computeBoundingSphere();
       if (mesh.boundingSphere) {
-        mesh.boundingSphere.radius += 0.35;
+        mesh.boundingSphere.radius += 0.55;
       }
 
       this.instancedMeshes.push(mesh);

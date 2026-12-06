@@ -10,6 +10,7 @@ import { CoastalBirds } from './CoastalBirds';
 import { CollisionWorld } from './CollisionWorld';
 import { EnvironmentHdri } from './EnvironmentHdri';
 import { FoliageSystem } from './FoliageSystem';
+import { createSculptedMossyBoulderGeometry } from './GeometryUtils';
 import { OceanSurface } from './Ocean';
 import { ProceduralTextureLibrary } from './ProceduralTextures';
 import { type FerryMapPose, RescueFerry } from './RescueFerry';
@@ -29,6 +30,7 @@ import {
 import { TOWN_EXCLUSION_BOXES, TownProps } from './TownProps';
 import { TropicalFlora } from './TropicalFlora';
 import {
+  type FloraWindUniforms,
   type WeatherMode,
   type WeatherState,
   WeatherSystem,
@@ -114,6 +116,12 @@ export class IslandWorld {
   private lighthouseCalibratedTarget = 0;
   private lighthouseCalibratedLevel = 0;
 
+  private readonly floraWindUniforms: FloraWindUniforms = {
+    uTime: { value: 0 },
+    uWindStrength: { value: 0.35 },
+  };
+  private windPhase = 0;
+
   private readonly seabirds: SeabirdRig[] = [];
   private readonly worldSeats: SeatAnchor[] = [];
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
@@ -124,6 +132,9 @@ export class IslandWorld {
     this.collisionWorld.clear();
     this.lighthouseCalibratedTarget = 0;
     this.lighthouseCalibratedLevel = 0;
+    this.windPhase = 0;
+    this.floraWindUniforms.uTime.value = 0;
+    this.floraWindUniforms.uWindStrength.value = 0.35;
 
     this.rootGroup = new THREE.Group();
     this.rootGroup.name = 'TengahOpenWorld';
@@ -182,10 +193,14 @@ export class IslandWorld {
     this.landmarks.update(0, atmState);
     this.rootGroup.add(this.landmarks.group);
 
-    this.foliage = new FoliageSystem();
+    this.foliage = new FoliageSystem(this.floraWindUniforms);
     this.rootGroup.add(this.foliage.group);
 
-    this.tropicalFlora = new TropicalFlora(this.collisionWorld);
+    this.tropicalFlora = new TropicalFlora(
+      this.collisionWorld,
+      this.textures,
+      this.floraWindUniforms,
+    );
     this.rootGroup.add(this.tropicalFlora.group);
 
     this.particles = new AmbientParticles();
@@ -347,6 +362,9 @@ export class IslandWorld {
       return;
     }
     this.weather.setMode(mode, instant);
+    if (instant) {
+      this.floraWindUniforms.uWindStrength.value = this.weather.state.windStrength;
+    }
     if (instant && this.atmosphere) {
       const wState = this.weather.state;
       this.atmosphere.update(0, 0, undefined, wState);
@@ -403,6 +421,11 @@ export class IslandWorld {
     const weatherState = this.weather ? this.weather.state : null;
     const wetness = weatherState ? weatherState.wetness : 0;
     const rainIntensity = weatherState ? weatherState.rainIntensity : 0;
+    const windStrength = weatherState ? weatherState.windStrength : 0.35;
+    const windSpeed = 0.85 + windStrength * 0.85;
+    this.windPhase += dt * windSpeed;
+    this.floraWindUniforms.uTime.value = this.windPhase;
+    this.floraWindUniforms.uWindStrength.value = windStrength;
 
     if (this.atmosphere) {
       this.atmosphere.update(
@@ -484,8 +507,8 @@ export class IslandWorld {
     }
 
     this.ocean?.update(elapsedSeconds);
-    this.foliage?.update(elapsedSeconds);
-    this.tropicalFlora?.update(elapsedSeconds, focusPos);
+    this.foliage?.update();
+    this.tropicalFlora?.update(focusPos);
     this.townProps?.updateDetailCulling(focusPos);
     this.wildlife?.update(deltaSeconds, elapsedSeconds, focusPos, rainIntensity);
     this.coastalBirds?.update(deltaSeconds, elapsedSeconds);
@@ -862,23 +885,43 @@ export class IslandWorld {
     parent: THREE.Group,
     textures: ProceduralTextureLibrary,
   ): void {
-    const boulderGeo = this.trackGeometry(new THREE.DodecahedronGeometry(1, 0));
+    const boulderGeo = this.trackGeometry(
+      createSculptedMossyBoulderGeometry({ seed: 1.7, mossStrength: 0.88 }),
+    );
     const boulderMat = this.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0x6b6359,
-        roughnessMap: textures.sidewalk.roughnessMap,
-        roughness: 1.0,
-        flatShading: true,
-        metalness: 0.04,
+        color: 0xffffff,
+        map: textures.graniteRock.map,
+        roughnessMap: textures.graniteRock.roughnessMap,
+        roughness: 0.94,
+        metalness: 0.03,
+        envMapIntensity: 0.28,
+        vertexColors: true,
+        flatShading: false,
       }),
     );
+    this.weather?.registerWetSurfaces([
+      {
+        material: boulderMat,
+        dryRoughness: 0.94,
+        wetRoughness: 0.44,
+        dryEnvMapIntensity: 0.28,
+        wetEnvMapIntensity: 0.62,
+        dryColorHex: 0xffffff,
+        wetColorHex: 0xcfd4ce,
+      },
+    ]);
 
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 91.7 + 143.3) * 43758.5453;
       return v - Math.floor(v);
     };
 
-    const buckets: Record<'NW' | 'NE' | 'SW' | 'SE', THREE.Matrix4[]> = {
+    const tintPalette = [0xf7f5ef, 0xebe8e0, 0xf2f4ee, 0xe2e5df];
+    const buckets: Record<
+      'NW' | 'NE' | 'SW' | 'SE',
+      Array<{ matrix: THREE.Matrix4; colorHex: number }>
+    > = {
       NW: [],
       NE: [],
       SW: [],
@@ -928,9 +971,11 @@ export class IslandWorld {
       const sy = 0.72 + rand(i * 5 + 2) * 0.95;
       const sz = 1.0 + rand(i * 5 + 3) * 1.55;
       const rotY = rand(i * 5 + 4) * Math.PI * 2;
+      const tiltX = (rand(i * 5 + 5) - 0.5) * 0.22;
+      const tiltZ = (rand(i * 5 + 6) - 0.5) * 0.22;
 
-      dummy.position.set(x, y + sy * 0.25, z);
-      dummy.rotation.set(rotY * 0.18, rotY, rotY * 0.14);
+      dummy.position.set(x, y + sy * 0.22, z);
+      dummy.rotation.set(tiltX, rotY, tiltZ);
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
 
@@ -942,28 +987,37 @@ export class IslandWorld {
           : x < 0
             ? 'SW'
             : 'SE';
-      buckets[quad].push(dummy.matrix.clone());
+      buckets[quad].push({
+        matrix: dummy.matrix.clone(),
+        colorHex: tintPalette[totalPlaced % tintPalette.length],
+      });
       totalPlaced += 1;
 
       this.collisionWorld.addCircle(x, z, Math.max(sx, sz) * 0.8);
     }
 
+    const tintColor = new THREE.Color();
     const quadrantOrder: ReadonlyArray<'NW' | 'NE' | 'SW' | 'SE'> = ['NW', 'NE', 'SW', 'SE'];
     for (let q = 0; q < quadrantOrder.length; q += 1) {
       const quadKey = quadrantOrder[q];
-      const transforms = buckets[quadKey];
-      if (transforms.length === 0) {
+      const items = buckets[quadKey];
+      if (items.length === 0) {
         continue;
       }
-      const boulders = new THREE.InstancedMesh(boulderGeo, boulderMat, transforms.length);
+      const boulders = new THREE.InstancedMesh(boulderGeo, boulderMat, items.length);
       boulders.name = `InstancedShorelineBoulders_${quadKey}`;
       boulders.castShadow = true;
       boulders.receiveShadow = true;
       boulders.frustumCulled = true;
-      for (let i = 0; i < transforms.length; i += 1) {
-        boulders.setMatrixAt(i, transforms[i]);
+      for (let i = 0; i < items.length; i += 1) {
+        boulders.setMatrixAt(i, items[i].matrix);
+        tintColor.setHex(items[i].colorHex);
+        boulders.setColorAt(i, tintColor);
       }
       boulders.instanceMatrix.needsUpdate = true;
+      if (boulders.instanceColor) {
+        boulders.instanceColor.needsUpdate = true;
+      }
       boulders.computeBoundingBox();
       boulders.computeBoundingSphere();
       this.instancedMeshes.push(boulders);

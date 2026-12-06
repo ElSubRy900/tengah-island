@@ -277,8 +277,8 @@
 
 ---
 
-### 🚧 Current — `v1.7.0`: Real Motion-Captured GLB 3D Survivor & Skeletal Animation System
-*In progress on branch `feat/v1.7-mocap-glb-survivor`*
+### ✅ Completed — `v1.7.0`: Real Motion-Captured GLB 3D Survivor & Skeletal Animation System
+*Merged via [PR #17](https://github.com/ElSubRy900/tengah-island/pull/17)*
 - **Motion-Captured 3D Human Survivor (`public/models/survivor.glb`, `src/core/AssetLoader.ts`)**:
   - Ships official Three.js `Soldier.glb` (`public/models/survivor.glb`, `~2.1 MB`) via `manifest.json` (`"survivorGlb": "./models/survivor.glb"`), preserving its crisp native PBR materials (`envMapIntensity = 0.2`), `SkinnedMesh` `castShadow = true`, and `frustumCulled = false`.
   - Detached meter-space normalization using `new THREE.Box3().setFromObject(scene, true)` (`precise = true` with Mixamo `0.01` cm-ancestor guard), `+Z` forward alignment (`yawOffset = Math.PI`), `~1.75m` human standing height, and `y = 0` foot grounding.
@@ -290,7 +290,18 @@
 
 ---
 
+### 🚧 Current — `v1.8.0`: AAA Sculpted Mossy Boulders, Botanical Tropical Flora & Dynamic GPU Wind Animations
+*In progress on branch `feat/v1.8-sculpted-flora-wind`*
+- **Subdivided Mossy Granite Boulders (`src/world/GeometryUtils.ts`, `src/world/ProceduralTextures.ts`, `src/world/IslandWorld.ts`, `src/world/ZoneLandmarks.ts`)**:
+  - Replaced flat low-poly `DodecahedronGeometry` rocks with welded `IcosahedronGeometry(1, 3)` boulders displaced deterministically with multi-octave 3D rock noise & terraced strata, recomputed smooth normals, seamless triplanar UVs, procedural granite PBR grain texture, and vertex colors blending dark wet shoreline mineral base, warm weathered granite mid-tones, and lush green moss on upward-facing surfaces (`normal.y > 0.55`)—batched in 4-quadrant `InstancedMesh` groups with rain-wetness sheen.
+- **Botanical Coconut Palms, Layered Rain Trees, Arching Ferns & Coastal Shrubs (`src/world/TropicalFlora.ts`, `src/world/FoliageSystem.ts`, `src/world/ProceduralTextures.ts`)**:
+  - Smooth continuous curved ringed-bark coconut palm trunks with procedural bark grain texture, coconut clusters, and 3-tier arching pinnate feathery palm fronds (rich green-to-golden-tip vertex colors); organic flared-buttress rain trees with curved branching limbs and multi-cluster smooth organic canopies (sunlit emerald crowns & deep forest-green undersides); and natural arching multi-frond tropical ferns & soft rounded coastal shrubs in muted natural tropical greens (no harsh neon lime under flashlight), all batched in 4-quadrant `InstancedMesh` pools.
+- **Weather-Reactive GPU Vertex Wind Shader (`src/world/WeatherSystem.ts`, `src/world/IslandWorld.ts`, `src/world/TropicalFlora.ts`, `src/world/FoliageSystem.ts`)**:
+  - Shared `uTime` (phase-integrated for zero transition jitter) and `uWindStrength` uniforms synced once per frame from `WeatherSystem` (`Clear ~0.35`, `Overcast ~0.6`, `Rain ~1.1`, `Storm ~1.75`) across all flora `onBeforeCompile` shaders with clean `customProgramCacheKey` values (compiled once at startup), coherent world-space prevailing wind waves (`sin(uTime * speed + worldPos.x * 0.14 + worldPos.z * 0.11)`) + `aFlutter`-weighted leaf/tip flutter, and strict `0.0` grounding at trunk/root bases so foliage never slides or detaches.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.8.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
+#### `v1.9.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.

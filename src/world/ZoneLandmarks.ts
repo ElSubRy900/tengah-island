@@ -3,6 +3,7 @@ import type { AtmosphereState } from './AtmosphereSystem';
 import type { CollisionWorld } from './CollisionWorld';
 import {
   createFramedCrateGeometry,
+  createSculptedMossyBoulderGeometry,
   createSteelDrumGeometry,
   mergeAndDisposeParts,
   pushTransformedPart,
@@ -728,15 +729,30 @@ export class ZoneLandmarks {
     collisionWorld: CollisionWorld,
     textures: ProceduralTextureLibrary,
   ): void {
-    const boulderGeo = this.trackGeo(new THREE.DodecahedronGeometry(1, 0));
+    const boulderGeo = this.trackGeo(
+      createSculptedMossyBoulderGeometry({ seed: 4.3, mossStrength: 1.0 }),
+    );
     const boulderMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0x5c6156,
-        roughnessMap: textures.sidewalk.roughnessMap,
-        roughness: 1.0,
-        flatShading: true,
+        color: 0xffffff,
+        map: textures.graniteRock.map,
+        roughnessMap: textures.graniteRock.roughnessMap,
+        roughness: 0.92,
+        metalness: 0.03,
+        envMapIntensity: 0.3,
+        vertexColors: true,
+        flatShading: false,
       }),
     );
+    this.wetSurfaces.push({
+      material: boulderMat,
+      dryRoughness: 0.92,
+      wetRoughness: 0.4,
+      dryEnvMapIntensity: 0.3,
+      wetEnvMapIntensity: 0.65,
+      dryColorHex: 0xffffff,
+      wetColorHex: 0xcad2c8,
+    });
 
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 78.233 + 19.37) * 43758.5453;
@@ -744,6 +760,8 @@ export class ZoneLandmarks {
     };
 
     const transforms: THREE.Matrix4[] = [];
+    const tintPalette = [0xf5f4ed, 0xe8e7de, 0xf0f4eb, 0xe0e6dc];
+    const tints: number[] = [];
     const dummy = new THREE.Object3D();
 
     for (let i = 0; i < 62; i += 1) {
@@ -769,12 +787,15 @@ export class ZoneLandmarks {
       const sy = 0.55 + rand(i * 5 + 2) * 0.72;
       const sz = 0.7 + rand(i * 5 + 3) * 1.1;
       const rotY = rand(i * 5 + 4) * Math.PI * 2;
+      const tiltX = (rand(i * 5 + 5) - 0.5) * 0.2;
+      const tiltZ = (rand(i * 5 + 6) - 0.5) * 0.2;
 
-      dummy.position.set(bx, by + sy * 0.25, bz);
-      dummy.rotation.set(rotY * 0.16, rotY, rotY * 0.12);
+      dummy.position.set(bx, by + sy * 0.2, bz);
+      dummy.rotation.set(tiltX, rotY, tiltZ);
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       transforms.push(dummy.matrix.clone());
+      tints.push(tintPalette[tints.length % tintPalette.length]);
 
       if (Math.max(sx, sz) > 0.95) {
         collisionWorld.addCircle(bx, bz, Math.max(sx, sz) * 0.78);
@@ -786,10 +807,16 @@ export class ZoneLandmarks {
       inst.name = 'StreamBankBoulders';
       inst.castShadow = false;
       inst.receiveShadow = true;
+      const tintColor = new THREE.Color();
       for (let i = 0; i < transforms.length; i += 1) {
         inst.setMatrixAt(i, transforms[i]);
+        tintColor.setHex(tints[i]);
+        inst.setColorAt(i, tintColor);
       }
       inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) {
+        inst.instanceColor.needsUpdate = true;
+      }
       inst.computeBoundingBox();
       inst.computeBoundingSphere();
       this.instancedMeshes.push(inst);

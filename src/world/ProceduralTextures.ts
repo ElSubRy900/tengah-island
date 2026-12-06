@@ -108,6 +108,8 @@ export class ProceduralTextureLibrary {
   public readonly pierTimber: PbrTextureSet;
   public readonly terrainSand: PbrTextureSet;
   public readonly terrainGrass: PbrTextureSet;
+  public readonly graniteRock: PbrTextureSet;
+  public readonly treeBark: PbrTextureSet;
   public readonly radialGlow: THREE.CanvasTexture;
   public readonly signTengahMart: THREE.CanvasTexture;
   public readonly signKopiCafe: THREE.CanvasTexture;
@@ -127,6 +129,8 @@ export class ProceduralTextureLibrary {
     this.pierTimber = this.createPierTimberSet();
     this.terrainSand = this.createTerrainSandSet();
     this.terrainGrass = this.createTerrainGrassSet();
+    this.graniteRock = this.createGraniteRockSet();
+    this.treeBark = this.createTreeBarkSet();
     this.radialGlow = this.createRadialGlowTexture();
     this.signTengahMart = this.createTengahMartSign();
     this.signKopiCafe = this.createKopiCafeSign();
@@ -717,6 +721,157 @@ export class ProceduralTextureLibrary {
       wrapT: THREE.RepeatWrapping as THREE.Wrapping,
       repeatX: 75,
       repeatY: 75,
+    };
+
+    return {
+      map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
+      roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
+    };
+  }
+
+  private createGraniteRockSet(): PbrTextureSet {
+    const size = 256;
+    const colorCanvas = createCanvas(size, size);
+    const roughCanvas = createCanvas(size, size);
+
+    const colorImg = colorCanvas.ctx.createImageData(size, size);
+    const roughImg = roughCanvas.ctx.createImageData(size, size);
+
+    const cData = colorImg.data;
+    const rData = roughImg.data;
+
+    for (let y = 0; y < size; y += 1) {
+      const v = y / size;
+      for (let x = 0; x < size; x += 1) {
+        const u = x / size;
+        const idx = (y * size + x) * 4;
+
+        const strata = tileableFbm2D(u, v, 5, 8, 3, 301.2);
+        const vein = tileableFbm2D(
+          (u + strata * 0.14) % 1,
+          v,
+          4,
+          4,
+          2,
+          311.5,
+        );
+        const quartz = tileableNoise2D(u, v, 48, 48, 319.7);
+        const biotite = tileableNoise2D(u, v, 96, 96, 337.1);
+        const crevice = smoothstep(0.045, 0.0, Math.abs(vein - 0.5));
+
+        // Bright neutral mineral multiplier so vertex colors (wet base, granite, moss) shine cleanly
+        const shade =
+          214 + (strata - 0.5) * 38 + (quartz - 0.5) * 26 + (biotite - 0.5) * 18;
+        let r = shade + 3;
+        let g = shade + 1;
+        let b = shade - 4;
+
+        if (quartz > 0.78) {
+          r += 16;
+          g += 15;
+          b += 12;
+        }
+        if (biotite < 0.22) {
+          r -= 26;
+          g -= 25;
+          b -= 23;
+        }
+        if (crevice > 0.01) {
+          const k = 1 - crevice * 0.24;
+          r *= k;
+          g *= k;
+          b *= k;
+        }
+
+        cData[idx] = clampByte(r);
+        cData[idx + 1] = clampByte(g);
+        cData[idx + 2] = clampByte(b);
+        cData[idx + 3] = 255;
+
+        const roughVal = clampByte(
+          226 +
+            (strata - 0.5) * 22 +
+            (biotite - 0.5) * 16 -
+            (quartz > 0.78 ? 38 : 0) +
+            crevice * 26,
+        );
+        rData[idx] = roughVal;
+        rData[idx + 1] = roughVal;
+        rData[idx + 2] = roughVal;
+        rData[idx + 3] = 255;
+      }
+    }
+
+    colorCanvas.ctx.putImageData(colorImg, 0, 0);
+    roughCanvas.ctx.putImageData(roughImg, 0, 0);
+
+    const optsBase = {
+      wrapS: THREE.RepeatWrapping as THREE.Wrapping,
+      wrapT: THREE.RepeatWrapping as THREE.Wrapping,
+      repeatX: 2,
+      repeatY: 2,
+    };
+
+    return {
+      map: this.finalizeTexture(colorCanvas.canvas, { ...optsBase, isColorMap: true }),
+      roughnessMap: this.finalizeTexture(roughCanvas.canvas, { ...optsBase, isColorMap: false }),
+    };
+  }
+
+  private createTreeBarkSet(): PbrTextureSet {
+    const size = 256;
+    const colorCanvas = createCanvas(size, size);
+    const roughCanvas = createCanvas(size, size);
+
+    const colorImg = colorCanvas.ctx.createImageData(size, size);
+    const roughImg = roughCanvas.ctx.createImageData(size, size);
+
+    const cData = colorImg.data;
+    const rData = roughImg.data;
+    const tau = Math.PI * 2;
+
+    for (let y = 0; y < size; y += 1) {
+      const v = y / size;
+      for (let x = 0; x < size; x += 1) {
+        const u = x / size;
+        const idx = (y * size + x) * 4;
+
+        const furrow = tileableFbm2D(u, v, 14, 4, 3, 407.3);
+        const grain = tileableNoise2D(u, v, 48, 16, 421.9);
+        const micro = tileableNoise2D(u, v, 96, 32, 439.5);
+        const ringPhase = v * tau * 10 + (furrow - 0.5) * 3.5;
+        const ringBand = Math.pow(0.5 + 0.5 * Math.sin(ringPhase), 3.0);
+
+        const base =
+          206 +
+          (furrow - 0.5) * 44 +
+          (grain - 0.5) * 24 +
+          (micro - 0.5) * 14 -
+          ringBand * 22;
+
+        cData[idx] = clampByte(base + 6);
+        cData[idx + 1] = clampByte(base + 1);
+        cData[idx + 2] = clampByte(base - 8);
+        cData[idx + 3] = 255;
+
+        const roughVal = clampByte(
+          228 + (furrow - 0.5) * 20 + ringBand * 16 + (grain - 0.5) * 16,
+        );
+        rData[idx] = roughVal;
+        rData[idx + 1] = roughVal;
+        rData[idx + 2] = roughVal;
+        rData[idx + 3] = 255;
+      }
+    }
+
+    colorCanvas.ctx.putImageData(colorImg, 0, 0);
+    roughCanvas.ctx.putImageData(roughImg, 0, 0);
+
+    const optsBase = {
+      wrapS: THREE.RepeatWrapping as THREE.Wrapping,
+      wrapT: THREE.RepeatWrapping as THREE.Wrapping,
+      repeatX: 1,
+      repeatY: 2,
     };
 
     return {

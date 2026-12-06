@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CollisionWorld } from './CollisionWorld';
 import {
+  applyConstantFlutter,
   applyConstantVertexColor,
-  applyVertexColorGradient,
   safeMergeGeometries,
 } from './GeometryUtils';
+import type { ProceduralTextureLibrary } from './ProceduralTextures';
 import {
   BRIDGE_BOUNDS,
   LIGHTHOUSE_POS,
@@ -21,9 +23,18 @@ import {
   sampleStreamChannel,
 } from './Terrain';
 import { TOWN_EXCLUSION_BOXES } from './TownProps';
+import type { FloraWindUniforms } from './WeatherSystem';
 
 interface TreePlacement {
   matrix: THREE.Matrix4;
+  colorHex: number;
+}
+
+interface TubeRingSpec {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
   colorHex: number;
 }
 
@@ -79,87 +90,688 @@ function isNearBuildingDoorwayOrPatio(x: number, z: number): boolean {
   return false;
 }
 
-function createOrientedSegmentGeometry(
-  ax: number,
-  ay: number,
-  az: number,
-  bx: number,
-  by: number,
-  bz: number,
-  radiusBottom: number,
-  radiusTop: number,
-  radialSegments = 7,
+/**
+ * Builds a smooth, continuous tapered bark tube along `rings` using parallel-transport
+ * frames, cylindrical UVs (seamless wrap), analytical radial normals, and per-ring vertex colors.
+ */
+function buildTaperedBarkTube(
+  rings: readonly TubeRingSpec[],
+  radialSegs: number,
+  uvRepeatV: number,
 ): THREE.BufferGeometry {
-  const start = new THREE.Vector3(ax, ay, az);
-  const end = new THREE.Vector3(bx, by, bz);
-  const dir = end.clone().sub(start);
-  const length = Math.max(0.05, dir.length());
-  const mid = start.clone().add(end).multiplyScalar(0.5);
+  const ringCount = rings.length;
+  const stride = radialSegs + 1;
+  const vCount = ringCount * stride;
 
-  const geo = new THREE.CylinderGeometry(radiusTop, radiusBottom, length, radialSegments);
-  const quat = new THREE.Quaternion().setFromUnitVectors(
-    new THREE.Vector3(0, 1, 0),
-    dir.normalize(),
-  );
-  geo.applyQuaternion(quat);
-  geo.translate(mid.x, mid.y, mid.z);
+  const positions = new Float32Array(vCount * 3);
+  const normals = new Float32Array(vCount * 3);
+  const uvs = new Float32Array(vCount * 2);
+  const colors = new Float32Array(vCount * 3);
+  const indices: number[] = [];
+
+  const tangent = new THREE.Vector3();
+  const prevTangent = new THREE.Vector3();
+  const normalVec = new THREE.Vector3();
+  const binormalVec = new THREE.Vector3();
+  const rotQuat = new THREE.Quaternion();
+  const c = new THREE.Color();
+
+  for (let i = 0; i < ringCount; i += 1) {
+    const prev = rings[Math.max(0, i - 1)];
+    const next = rings[Math.min(ringCount - 1, i + 1)];
+    tangent.set(next.x - prev.x, next.y - prev.y, next.z - prev.z);
+    if (tangent.lengthSq() < 1e-8) {
+      tangent.set(0, 1, 0);
+    } else {
+      tangent.normalize();
+    }
+
+    if (i === 0) {
+      if (Math.abs(tangent.x) < 0.88) {
+        normalVec.set(1, 0, 0);
+      } else {
+        normalVec.set(0, 0, 1);
+      }
+      normalVec.addScaledVector(tangent, -normalVec.dot(tangent)).normalize();
+    } else {
+      rotQuat.setFromUnitVectors(prevTangent, tangent);
+      normalVec.applyQuaternion(rotQuat);
+      normalVec.addScaledVector(tangent, -normalVec.dot(tangent)).normalize();
+    }
+    prevTangent.copy(tangent);
+    // B = N x T so (a, c, b) triangles wind strictly outward
+    binormalVec.crossVectors(normalVec, tangent).normalize();
+
+    const spec = rings[i];
+    const vCoord = (i / Math.max(1, ringCount - 1)) * uvRepeatV;
+    c.setHex(spec.colorHex);
+
+    for (let s = 0; s < stride; s += 1) {
+      const uCoord = s / radialSegs;
+      const theta = uCoord * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+
+      const nx = cosT * normalVec.x + sinT * binormalVec.x;
+      const ny = cosT * normalVec.y + sinT * binormalVec.y;
+      const nz = cosT * normalVec.z + sinT * binormalVec.z;
+
+      const idx = i * stride + s;
+      positions[idx * 3] = spec.x + nx * spec.r;
+      positions[idx * 3 + 1] = spec.y + ny * spec.r;
+      positions[idx * 3 + 2] = spec.z + nz * spec.r;
+
+      normals[idx * 3] = nx;
+      normals[idx * 3 + 1] = ny;
+      normals[idx * 3 + 2] = nz;
+
+      uvs[idx * 2] = uCoord;
+      uvs[idx * 2 + 1] = vCoord;
+
+      colors[idx * 3] = c.r;
+      colors[idx * 3 + 1] = c.g;
+      colors[idx * 3 + 2] = c.b;
+    }
+  }
+
+  for (let i = 0; i < ringCount - 1; i += 1) {
+    for (let s = 0; s < radialSegs; s += 1) {
+      const a = i * stride + s;
+      const b = a + 1;
+      const cIdx = (i + 1) * stride + s;
+      const d = cIdx + 1;
+      indices.push(a, cIdx, b);
+      indices.push(b, cIdx, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(indices);
   return geo;
 }
 
-function buildSinglePalmFrondGeometry(
+function buildFeatheryPalmFrondGeometry(
   yaw: number,
   length: number,
   archHeight: number,
   droopEnd: number,
-  widthScale: number,
+  leafletWidthScale: number,
+  tipColorHex: number,
 ): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
+  const flutt: number[] = [];
 
   const cosY = Math.cos(yaw);
   const sinY = Math.sin(yaw);
   const rightX = -sinY;
   const rightZ = cosY;
 
-  // 5-segment arched spine with V-folded leaflet blade strips
-  const steps = 6;
-  const cBase = new THREE.Color(0x3a6128);
-  const cMid = new THREE.Color(0x528034);
-  const cTip = new THREE.Color(0x74a046);
+  const cStemBase = new THREE.Color(0x466326);
+  const cStemTip = new THREE.Color(0x6d8236);
+  const cLeafBase = new THREE.Color(0x2d5023);
+  const cLeafMid = new THREE.Color(0x456e2d);
+  const cLeafTip = new THREE.Color(tipColorHex);
+
+  const colA = new THREE.Color();
+  const colB = new THREE.Color();
+  const colC = new THREE.Color();
+
+  const pushTri = (
+    ax: number, ay: number, az: number, ca: THREE.Color, fa: number,
+    bx: number, by: number, bz: number, cb: THREE.Color, fb: number,
+    cx: number, cy: number, cz: number, cc: THREE.Color, fc: number,
+  ): void => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+    flutt.push(fa, fb, fc);
+  };
+
+  const spinePoint = (t: number): [number, number, number] => {
+    const r = t * length;
+    const h = Math.sin(t * Math.PI * 0.72) * archHeight - Math.pow(t, 2.15) * droopEnd;
+    return [cosY * r, h, sinY * r];
+  };
+
+  // 1. Arched central midrib / rachis
+  const rachisSteps = 6;
+  for (let s = 0; s < rachisSteps; s += 1) {
+    const t0 = s / rachisSteps;
+    const t1 = (s + 1) / rachisSteps;
+    const [x0, y0, z0] = spinePoint(t0);
+    const [x1, y1, z1] = spinePoint(t1);
+    const w0 = THREE.MathUtils.lerp(0.044, 0.012, t0);
+    const w1 = THREE.MathUtils.lerp(0.044, 0.012, t1);
+    const f0 = t0 * t0 * 0.8;
+    const f1 = t1 * t1 * 0.8;
+
+    colA.copy(cStemBase).lerp(cStemTip, t0);
+    colB.copy(cStemBase).lerp(cStemTip, t1);
+
+    const l0x = x0 - rightX * w0;
+    const l0z = z0 - rightZ * w0;
+    const r0x = x0 + rightX * w0;
+    const r0z = z0 + rightZ * w0;
+    const l1x = x1 - rightX * w1;
+    const l1z = z1 - rightZ * w1;
+    const r1x = x1 + rightX * w1;
+    const r1z = z1 + rightZ * w1;
+
+    pushTri(
+      x0, y0 + 0.012, z0, colA, f0,
+      l0x, y0 - 0.008, l0z, colA, f0,
+      l1x, y1 - 0.006, l1z, colB, f1,
+    );
+    pushTri(
+      x0, y0 + 0.012, z0, colA, f0,
+      l1x, y1 - 0.006, l1z, colB, f1,
+      x1, y1 + 0.01, z1, colB, f1,
+    );
+    pushTri(
+      x0, y0 + 0.012, z0, colA, f0,
+      r1x, y1 - 0.006, r1z, colB, f1,
+      r0x, y0 - 0.008, r0z, colA, f0,
+    );
+    pushTri(
+      x0, y0 + 0.012, z0, colA, f0,
+      x1, y1 + 0.01, z1, colB, f1,
+      r1x, y1 - 0.006, r1z, colB, f1,
+    );
+  }
+
+  // 2. 11 pairs of angled, naturally drooping feathered pinnate leaflets
+  const pairCount = 11;
+  for (let p = 0; p < pairCount; p += 1) {
+    const tk = 0.08 + (p / (pairCount - 1)) * 0.88;
+    const [sx, sy, sz] = spinePoint(tk);
+    const envelope = Math.sin(Math.pow(tk, 0.72) * Math.PI);
+    const leafletLen = (0.14 + envelope * 0.44) * leafletWidthScale;
+    const leafletHalfW = (0.022 + envelope * 0.032) * leafletWidthScale;
+    const baseFlutt = tk * tk * 0.8;
+
+    for (const side of [-1, 1] as const) {
+      // Swept forward along frond & drooping gently downward
+      const sweepDirX = rightX * side * 0.82 + cosY * 0.57;
+      const sweepDirZ = rightZ * side * 0.82 + sinY * 0.57;
+      const bladeTangentX = cosY * 0.82 - rightX * side * 0.57;
+      const bladeTangentZ = sinY * 0.82 - rightZ * side * 0.57;
+
+      const midDist = leafletLen * 0.52;
+      const tipDist = leafletLen;
+      const midDrop = leafletLen * 0.16 + (p % 2) * 0.02;
+      const tipDrop = leafletLen * (0.46 + tk * 0.22);
+
+      const mx = sx + sweepDirX * midDist;
+      const my = sy - midDrop;
+      const mz = sz + sweepDirZ * midDist;
+
+      const tx = sx + sweepDirX * tipDist;
+      const ty = sy - tipDrop;
+      const tz = sz + sweepDirZ * tipDist;
+
+      const b0x = sx - bladeTangentX * (leafletHalfW * 0.42);
+      const b0z = sz - bladeTangentZ * (leafletHalfW * 0.42);
+      const b1x = sx + bladeTangentX * (leafletHalfW * 0.42);
+      const b1z = sz + bladeTangentZ * (leafletHalfW * 0.42);
+
+      const m0x = mx - bladeTangentX * leafletHalfW;
+      const m0z = mz - bladeTangentZ * leafletHalfW;
+      const m1x = mx + bladeTangentX * leafletHalfW;
+      const m1z = mz + bladeTangentZ * leafletHalfW;
+
+      colA.copy(cLeafBase);
+      colB.copy(cLeafMid);
+      colC.copy(cLeafTip);
+
+      const fBase = baseFlutt;
+      const fMid = Math.min(1.0, baseFlutt + 0.16);
+      const fTip = Math.min(1.0, baseFlutt + 0.34);
+
+      pushTri(b0x, sy, b0z, colA, fBase, b1x, sy, b1z, colA, fBase, m1x, my, m1z, colB, fMid);
+      pushTri(b0x, sy, b0z, colA, fBase, m1x, my, m1z, colB, fMid, m0x, my, m0z, colB, fMid);
+      pushTri(m0x, my, m0z, colB, fMid, m1x, my, m1z, colB, fMid, tx, ty, tz, colC, fTip);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('aFlutter', new THREE.Float32BufferAttribute(flutt, 1));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildCoconutPalmArchetype(): {
+  trunkGeo: THREE.BufferGeometry;
+  coconutGeo: THREE.BufferGeometry;
+  crownGeo: THREE.BufferGeometry;
+} {
+  // 1. Smooth curved, ringed-bark coastal coconut palm trunk
+  const rings: TubeRingSpec[] = [];
+  const stepCount = 18;
+  const height = 6.55;
+  const curveX = 1.15;
+  const curveZ = 0.2;
+
+  let apexX = 0;
+  let apexY = height;
+  let apexZ = 0;
+
+  for (let i = 0; i <= stepCount; i += 1) {
+    const t = i / stepCount;
+    const x = Math.pow(t, 1.52) * curveX;
+    const y = THREE.MathUtils.lerp(-0.32, height, t);
+    const z = Math.sin(t * Math.PI * 0.92) * curveZ;
+
+    // Flared sandy root bole tapering smoothly into ringed crown shaft
+    const rootFlare = t < 0.14 ? Math.pow(1 - t / 0.14, 1.6) * 0.11 : 0;
+    const ringWave = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 13), 2.4);
+    const baseR = THREE.MathUtils.lerp(0.25, 0.115, Math.pow(t, 0.85)) + rootFlare;
+    const r = baseR * (1 + ringWave * 0.068 * (t > 0.1 ? 1 : 0.3));
+
+    let colorHex = 0x7b6955;
+    if (t < 0.16) {
+      colorHex = 0x5c4938;
+    } else if (t > 0.88) {
+      colorHex = 0x6c6844;
+    } else if (ringWave < 0.28) {
+      colorHex = 0x675543;
+    } else if (ringWave > 0.72) {
+      colorHex = 0x8f7c66;
+    }
+
+    rings.push({ x, y, z, r, colorHex });
+    apexX = x;
+    apexY = y;
+    apexZ = z;
+  }
+
+  const trunkGeo = buildTaperedBarkTube(rings, 10, 4.5);
+
+  // 2. Crown heart & cluster of 7 coconuts nestled cleanly beneath fronds
+  const cocoParts: THREE.BufferGeometry[] = [];
+  const heart = new THREE.SphereGeometry(0.185, 8, 6);
+  heart.scale(1.0, 1.25, 1.0);
+  heart.translate(apexX, apexY - 0.06, apexZ);
+  applyConstantVertexColor(heart, 0x4c542b);
+  cocoParts.push(heart);
+
+  for (let c = 0; c < 7; c += 1) {
+    const angle = (c / 7) * Math.PI * 2 + 0.35;
+    const dist = 0.19 + (c % 2) * 0.055;
+    const coco = new THREE.SphereGeometry(0.14, 8, 6);
+    coco.scale(0.9, 1.18, 0.9);
+    coco.translate(
+      apexX + Math.cos(angle) * dist,
+      apexY - 0.21 - (c % 2) * 0.08,
+      apexZ + Math.sin(angle) * dist,
+    );
+    applyConstantVertexColor(coco, c % 3 === 0 ? 0x6a6e2f : 0x5a3e22);
+    cocoParts.push(coco);
+  }
+  const coconutGeo = safeMergeGeometries(cocoParts, { keepUv: true, keepColor: true });
+  for (let i = 0; i < cocoParts.length; i += 1) {
+    cocoParts[i].dispose();
+  }
+
+  // 3. Rich 3-tier crown of 15 arching feathery palm fronds
+  const frondParts: THREE.BufferGeometry[] = [];
+  const lowerFronds = 5;
+  for (let f = 0; f < lowerFronds; f += 1) {
+    const yaw = (f / lowerFronds) * Math.PI * 2 + 0.12;
+    const tipHex = f % 2 === 0 ? 0x827d3c : 0x6b8439;
+    const frond = buildFeatheryPalmFrondGeometry(
+      yaw,
+      2.75 + (f % 2) * 0.22,
+      0.56 + (f % 2) * 0.08,
+      1.48 + (f % 2) * 0.16,
+      1.06,
+      tipHex,
+    );
+    frond.translate(apexX, apexY - 0.04, apexZ);
+    frondParts.push(frond);
+  }
+
+  const midFronds = 6;
+  for (let f = 0; f < midFronds; f += 1) {
+    const yaw = (f / midFronds) * Math.PI * 2 + 0.48;
+    const frond = buildFeatheryPalmFrondGeometry(
+      yaw,
+      2.45 + (f % 2) * 0.18,
+      0.92 + (f % 3) * 0.08,
+      1.02 + (f % 2) * 0.12,
+      1.0,
+      0x6d893a,
+    );
+    frond.translate(apexX, apexY + 0.02, apexZ);
+    frondParts.push(frond);
+  }
+
+  const upperFronds = 4;
+  for (let f = 0; f < upperFronds; f += 1) {
+    const yaw = (f / upperFronds) * Math.PI * 2 + 0.78;
+    const frond = buildFeatheryPalmFrondGeometry(
+      yaw,
+      1.88 + (f % 2) * 0.18,
+      1.18 + (f % 2) * 0.1,
+      0.66,
+      0.9,
+      0x76923f,
+    );
+    frond.translate(apexX, apexY + 0.09, apexZ);
+    frondParts.push(frond);
+  }
+
+  const crownGeo = safeMergeGeometries(frondParts, {
+    keepColor: true,
+    keepFlutter: true,
+  });
+  for (let i = 0; i < frondParts.length; i += 1) {
+    frondParts[i].dispose();
+  }
+
+  return { trunkGeo, coconutGeo, crownGeo };
+}
+
+function buildOrganicCanopyCluster(
+  rx: number,
+  ry: number,
+  rz: number,
+  seed: number,
+): THREE.BufferGeometry {
+  const raw = new THREE.IcosahedronGeometry(1.0, 1);
+  raw.deleteAttribute('uv');
+  raw.deleteAttribute('normal');
+  const welded = mergeVertices(raw, 1e-4);
+  raw.dispose();
+
+  const pos = welded.getAttribute('position') as THREE.BufferAttribute;
+  for (let v = 0; v < pos.count; v += 1) {
+    const vx = pos.getX(v);
+    const vy = pos.getY(v);
+    const vz = pos.getZ(v);
+    const lobe =
+      1.0 +
+      0.14 * Math.sin(vx * 3.6 + seed * 1.9) * Math.cos(vz * 3.9 - vy * 2.4) +
+      0.08 * Math.cos(vy * 4.4 + vz * 2.9 - seed);
+    pos.setXYZ(v, vx * rx * lobe, vy * ry * lobe, vz * rz * lobe);
+  }
+  welded.computeVertexNormals();
+  const geo = welded.toNonIndexed();
+  welded.dispose();
+  return geo;
+}
+
+function buildRainTreeArchetype(): {
+  trunkGeo: THREE.BufferGeometry;
+  canopyGeo: THREE.BufferGeometry;
+} {
+  // 1. Flared root buttresses + smooth curved trunk + spreading organic boughs
+  const woodParts: THREE.BufferGeometry[] = [];
+
+  woodParts.push(
+    buildTaperedBarkTube(
+      [
+        { x: 0, y: -0.35, z: 0, r: 0.48, colorHex: 0x3b3d2b },
+        { x: 0.02, y: 0.18, z: 0.01, r: 0.39, colorHex: 0x474132 },
+        { x: 0.05, y: 0.85, z: 0.03, r: 0.34, colorHex: 0x524536 },
+        { x: 0.07, y: 1.55, z: 0.03, r: 0.3, colorHex: 0x594939 },
+        { x: 0.04, y: 2.22, z: -0.01, r: 0.27, colorHex: 0x5d4b3a },
+        { x: 0.02, y: 2.78, z: -0.04, r: 0.23, colorHex: 0x62503e },
+      ],
+      10,
+      2.6,
+    ),
+  );
+
+  // 5 organic flared root buttresses arching smoothly into the soil
+  for (let r = 0; r < 5; r += 1) {
+    const a = (r / 5) * Math.PI * 2 + 0.32;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    woodParts.push(
+      buildTaperedBarkTube(
+        [
+          { x: ca * 0.72, y: -0.35, z: sa * 0.72, r: 0.21, colorHex: 0x344128 },
+          { x: ca * 0.46, y: 0.06, z: sa * 0.46, r: 0.17, colorHex: 0x41412f },
+          { x: ca * 0.27, y: 0.56, z: sa * 0.27, r: 0.13, colorHex: 0x4d4334 },
+          { x: ca * 0.14, y: 1.15, z: sa * 0.14, r: 0.09, colorHex: 0x564838 },
+        ],
+        6,
+        1.2,
+      ),
+    );
+  }
+
+  // 5 spreading primary boughs + forked secondary limbs
+  const boughSpecs: ReadonlyArray<{ yaw: number; reach: number; topY: number }> = [
+    { yaw: 0.22, reach: 2.35, topY: 4.45 },
+    { yaw: 1.48, reach: 2.05, topY: 4.72 },
+    { yaw: 2.75, reach: 2.42, topY: 4.35 },
+    { yaw: 4.02, reach: 2.15, topY: 4.62 },
+    { yaw: 5.28, reach: 1.95, topY: 4.5 },
+  ];
+
+  for (let b = 0; b < boughSpecs.length; b += 1) {
+    const spec = boughSpecs[b];
+    const cy = Math.cos(spec.yaw);
+    const sy = Math.sin(spec.yaw);
+    const midR = spec.reach * 0.52;
+    const mx = 0.02 + cy * midR;
+    const mz = -0.04 + sy * midR;
+    const my = 3.58 + (b % 2) * 0.14;
+    const ex = 0.02 + Math.cos(spec.yaw + 0.12) * spec.reach;
+    const ez = -0.04 + Math.sin(spec.yaw + 0.12) * spec.reach;
+
+    woodParts.push(
+      buildTaperedBarkTube(
+        [
+          { x: 0.02, y: 2.55, z: -0.04, r: 0.18, colorHex: 0x5c4b39 },
+          { x: mx, y: my, z: mz, r: 0.125, colorHex: 0x62503e },
+          { x: ex, y: spec.topY, z: ez, r: 0.072, colorHex: 0x685642 },
+        ],
+        7,
+        1.8,
+      ),
+    );
+
+    // 2 forked twig branches per primary bough
+    for (const forkSign of [-1, 1] as const) {
+      const fyaw = spec.yaw + forkSign * 0.48;
+      const fx = mx + Math.cos(fyaw) * (0.95 + (b % 2) * 0.18);
+      const fz = mz + Math.sin(fyaw) * (0.95 + (b % 2) * 0.18);
+      const fy = spec.topY + (forkSign > 0 ? 0.34 : 0.08);
+      woodParts.push(
+        buildTaperedBarkTube(
+          [
+            { x: mx, y: my, z: mz, r: 0.09, colorHex: 0x604e3c },
+            { x: fx, y: fy, z: fz, r: 0.048, colorHex: 0x675542 },
+          ],
+          6,
+          1.0,
+        ),
+      );
+    }
+  }
+
+  // Central crown leader limb
+  woodParts.push(
+    buildTaperedBarkTube(
+      [
+        { x: 0.02, y: 2.6, z: -0.04, r: 0.16, colorHex: 0x5e4d3b },
+        { x: -0.02, y: 3.75, z: 0.04, r: 0.11, colorHex: 0x64523f },
+        { x: -0.06, y: 4.88, z: 0.08, r: 0.065, colorHex: 0x6a5844 },
+      ],
+      6,
+      1.4,
+    ),
+  );
+
+  const trunkGeo = safeMergeGeometries(woodParts, { keepUv: true, keepColor: true });
+  for (let i = 0; i < woodParts.length; i += 1) {
+    woodParts[i].dispose();
+  }
+
+  // 2. Layered organic umbrella foliage canopy (smooth billowing clusters + peripheral leaf sprigs)
+  const canopyParts: THREE.BufferGeometry[] = [];
+  const clusters: ReadonlyArray<[number, number, number, number, number, number]> = [
+    [0.0, 5.28, 0.0, 2.25, 1.08, 2.18],
+    [1.85, 4.78, 0.55, 1.82, 0.88, 1.75],
+    [-1.92, 4.68, -0.48, 1.85, 0.9, 1.78],
+    [0.45, 4.86, -1.85, 1.82, 0.88, 1.8],
+    [-0.55, 4.75, 1.82, 1.78, 0.86, 1.72],
+    [1.28, 5.65, -1.08, 1.48, 0.84, 1.44],
+    [-1.25, 5.58, 1.12, 1.5, 0.86, 1.45],
+    [-0.22, 6.08, -0.15, 1.68, 0.88, 1.62],
+    [2.58, 4.46, -0.78, 1.32, 0.7, 1.3],
+    [-2.56, 4.44, 0.78, 1.3, 0.7, 1.28],
+    [0.24, 4.48, 2.48, 1.28, 0.68, 1.24],
+    [1.52, 5.38, 1.42, 1.32, 0.72, 1.3],
+    [-1.48, 5.35, -1.35, 1.32, 0.72, 1.28],
+  ];
+
+  const cDeep = new THREE.Color(0x1f3f1e);
+  const cMid = new THREE.Color(0x3b672b);
+  const cSunlit = new THREE.Color(0x5c8b3b);
+  const vCol = new THREE.Color();
+
+  for (let i = 0; i < clusters.length; i += 1) {
+    const [cx, cy, cz, rx, ry, rz] = clusters[i];
+    const lobe = buildOrganicCanopyCluster(rx, ry, rz, i + 1.3);
+    lobe.translate(cx, cy, cz);
+
+    const pos = lobe.getAttribute('position') as THREE.BufferAttribute;
+    const norm = lobe.getAttribute('normal') as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const flutt = new Float32Array(pos.count);
+
+    for (let v = 0; v < pos.count; v += 1) {
+      const vx = pos.getX(v);
+      const vy = pos.getY(v);
+      const vz = pos.getZ(v);
+      const ny = norm.getY(v);
+      const hRatio = THREE.MathUtils.clamp((vy - 3.6) / 3.2, 0, 1);
+      const rDist = Math.hypot(vx, vz);
+
+      const lightMix = THREE.MathUtils.clamp(
+        0.16 + ny * 0.42 + hRatio * 0.44 + (rDist > 2.2 ? 0.08 : 0),
+        0,
+        1,
+      );
+      if (lightMix < 0.55) {
+        vCol.copy(cDeep).lerp(cMid, lightMix / 0.55);
+      } else {
+        vCol.copy(cMid).lerp(cSunlit, (lightMix - 0.55) / 0.45);
+      }
+      colors[v * 3] = vCol.r;
+      colors[v * 3 + 1] = vCol.g;
+      colors[v * 3 + 2] = vCol.b;
+
+      flutt[v] = THREE.MathUtils.clamp(
+        0.1 +
+          THREE.MathUtils.clamp((rDist - 1.0) / 2.6, 0, 1) * 0.55 +
+          Math.max(0, (vy - 4.4) / 2.4) * 0.35,
+        0.08,
+        1.0,
+      );
+    }
+
+    lobe.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    lobe.setAttribute('aFlutter', new THREE.Float32BufferAttribute(flutt, 1));
+    canopyParts.push(lobe);
+  }
+
+  // Peripheral draping leafy sprig clusters around the outer canopy skirt
+  for (let s = 0; s < 18; s += 1) {
+    const a = (s / 18) * Math.PI * 2 + 0.17;
+    const dist = 2.65 + (s % 3) * 0.42;
+    const sx = Math.cos(a) * dist;
+    const sz = Math.sin(a) * dist;
+    const sy = 4.25 + (s % 3) * 0.32;
+    const sprig = buildOrganicCanopyCluster(0.58, 0.34, 0.52, s * 2.1 + 7);
+    sprig.rotateY(a);
+    sprig.translate(sx, sy, sz);
+
+    const pos = sprig.getAttribute('position') as THREE.BufferAttribute;
+    const norm = sprig.getAttribute('normal') as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const flutt = new Float32Array(pos.count);
+    for (let v = 0; v < pos.count; v += 1) {
+      const ny = norm.getY(v);
+      const t = THREE.MathUtils.clamp(0.32 + ny * 0.45, 0, 1);
+      vCol.copy(cDeep).lerp(cSunlit, t);
+      colors[v * 3] = vCol.r;
+      colors[v * 3 + 1] = vCol.g;
+      colors[v * 3 + 2] = vCol.b;
+      flutt[v] = 0.85;
+    }
+    sprig.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    sprig.setAttribute('aFlutter', new THREE.Float32BufferAttribute(flutt, 1));
+    canopyParts.push(sprig);
+  }
+
+  const canopyGeo = safeMergeGeometries(canopyParts, {
+    keepColor: true,
+    keepFlutter: true,
+  });
+  for (let i = 0; i < canopyParts.length; i += 1) {
+    canopyParts[i].dispose();
+  }
+
+  return { trunkGeo, canopyGeo };
+}
+
+function buildRoundedLeafPaddle(
+  yaw: number,
+  length: number,
+  width: number,
+  archH: number,
+  droop: number,
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const flutt: number[] = [];
+
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const rightX = -sinY;
+  const rightZ = cosY;
+
+  const cBase = new THREE.Color(0x1f3c1e);
+  const cMid = new THREE.Color(0x345e28);
+  const cTip = new THREE.Color(0x507836);
   const colA = new THREE.Color();
   const colB = new THREE.Color();
 
-  const spinePoint = (t: number): [number, number, number, number] => {
+  const pushTri = (
+    ax: number, ay: number, az: number, ca: THREE.Color, fa: number,
+    bx: number, by: number, bz: number, cb: THREE.Color, fb: number,
+    cx: number, cy: number, cz: number, cc: THREE.Color, fc: number,
+  ): void => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
+    flutt.push(fa, fb, fc);
+  };
+
+  const steps = 4;
+  const evalPt = (t: number): [number, number, number, number] => {
     const r = t * length;
-    const h = Math.sin(t * Math.PI * 0.78) * archHeight - Math.pow(t, 2.2) * droopEnd;
-    // Half-width tapers smoothly near base, peaks at t~0.35, tapers to pointed tip
-    const w = Math.sin(Math.pow(t, 0.72) * Math.PI) * 0.44 * widthScale + (1 - t) * 0.04;
-    return [cosY * r, h, sinY * r, w];
+    const y = Math.sin(t * Math.PI * 0.76) * archH - Math.pow(t, 2.0) * droop;
+    const w = Math.sin(Math.pow(t, 0.58) * Math.PI) * width + (1 - t) * 0.025;
+    return [cosY * r, y, sinY * r, w];
   };
 
   for (let s = 0; s < steps; s += 1) {
     const t0 = s / steps;
     const t1 = (s + 1) / steps;
-    const [x0, y0, z0, w0] = spinePoint(t0);
-    const [x1, y1, z1, w1] = spinePoint(t1);
-
-    // Subtle leaflet droop on outer blade edges (inverted-V roof profile)
-    const drop0 = w0 * 0.34;
-    const drop1 = w1 * 0.34;
-
-    const l0x = x0 - rightX * w0;
-    const l0y = y0 - drop0;
-    const l0z = z0 - rightZ * w0;
-    const r0x = x0 + rightX * w0;
-    const r0y = y0 - drop0;
-    const r0z = z0 + rightZ * w0;
-
-    const l1x = x1 - rightX * w1;
-    const l1y = y1 - drop1;
-    const l1z = z1 - rightZ * w1;
-    const r1x = x1 + rightX * w1;
-    const r1y = y1 - drop1;
-    const r1z = z1 + rightZ * w1;
+    const [x0, y0, z0, w0] = evalPt(t0);
+    const [x1, y1, z1, w1] = evalPt(t1);
+    const fold0 = w0 * 0.22;
+    const fold1 = w1 * 0.22;
 
     if (t0 < 0.5) {
       colA.copy(cBase).lerp(cMid, t0 * 2);
@@ -172,287 +784,103 @@ function buildSinglePalmFrondGeometry(
       colB.copy(cMid).lerp(cTip, (t1 - 0.5) * 2);
     }
 
-    const pushTri = (
-      ax: number, ay: number, az: number, ca: THREE.Color,
-      bx: number, by: number, bz: number, cb: THREE.Color,
-      cx: number, cy: number, cz: number, cc: THREE.Color,
-    ): void => {
-      positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-      colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
-    };
+    const f0 = Math.min(1, t0 * t0 * 0.9);
+    const f1 = Math.min(1, t1 * t1 * 0.9);
 
-    // Left blade wing
-    pushTri(x0, y0, z0, colA, l0x, l0y, l0z, colA, l1x, l1y, l1z, colB);
-    pushTri(x0, y0, z0, colA, l1x, l1y, l1z, colB, x1, y1, z1, colB);
+    const l0x = x0 - rightX * w0;
+    const l0z = z0 - rightZ * w0;
+    const r0x = x0 + rightX * w0;
+    const r0z = z0 + rightZ * w0;
+    const l1x = x1 - rightX * w1;
+    const l1z = z1 - rightZ * w1;
+    const r1x = x1 + rightX * w1;
+    const r1z = z1 + rightZ * w1;
 
-    // Right blade wing
-    pushTri(x0, y0, z0, colA, r1x, r1y, r1z, colB, r0x, r0y, r0z, colA);
-    pushTri(x0, y0, z0, colA, x1, y1, z1, colB, r1x, r1y, r1z, colB);
+    pushTri(x0, y0, z0, colA, f0, l0x, y0 - fold0, l0z, colA, f0, l1x, y1 - fold1, l1z, colB, f1);
+    pushTri(x0, y0, z0, colA, f0, l1x, y1 - fold1, l1z, colB, f1, x1, y1, z1, colB, f1);
+    pushTri(x0, y0, z0, colA, f0, r1x, y1 - fold1, r1z, colB, f1, r0x, y0 - fold0, r0z, colA, f0);
+    pushTri(x0, y0, z0, colA, f0, x1, y1, z1, colB, f1, r1x, y1 - fold1, r1z, colB, f1);
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('aFlutter', new THREE.Float32BufferAttribute(flutt, 1));
   geo.computeVertexNormals();
   return geo;
 }
 
-function buildCoconutPalmArchetype(): {
-  trunkGeo: THREE.BufferGeometry;
-  coconutGeo: THREE.BufferGeometry;
-  crownGeo: THREE.BufferGeometry;
-  apexX: number;
-  apexY: number;
-} {
-  // 1. Curved ringed coconut palm trunk
-  const trunkParts: THREE.BufferGeometry[] = [];
-  const segments = 9;
-  const height = 6.35;
-  const curveX = 1.05;
+function buildCoastalShrubGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const cBase = new THREE.Color(0x1b371b);
+  const cMid = new THREE.Color(0x315927);
+  const cTop = new THREE.Color(0x4f7836);
+  const col = new THREE.Color();
 
-  let prevX = 0;
-  let prevY = -0.25;
-  for (let i = 0; i < segments; i += 1) {
-    const t0 = i / segments;
-    const t1 = (i + 1) / segments;
-    const nextX = Math.pow(t1, 1.48) * curveX;
-    const nextY = THREE.MathUtils.lerp(-0.25, height, t1);
-
-    const rBot = THREE.MathUtils.lerp(0.28, 0.13, t0);
-    const rTop = THREE.MathUtils.lerp(0.24, 0.11, t1);
-    const segGeo = createOrientedSegmentGeometry(
-      prevX,
-      prevY,
-      0,
-      nextX,
-      nextY,
-      0,
-      rBot,
-      rTop,
-      8,
-    );
-    applyVertexColorGradient(segGeo, 0x5c4635, 0x876f58, -0.25, height);
-    trunkParts.push(segGeo);
-
-    // Subtle bark ring flare collar at segment joint
-    if (i > 0 && i < segments - 1) {
-      const ringGeo = new THREE.CylinderGeometry(rBot * 1.12, rBot * 1.02, 0.09, 8);
-      ringGeo.translate(prevX, prevY + 0.03, 0);
-      applyConstantVertexColor(ringGeo, 0x564131);
-      trunkParts.push(ringGeo);
-    }
-
-    prevX = nextX;
-    prevY = nextY;
-  }
-
-  const trunkGeo = safeMergeGeometries(trunkParts, { keepColor: true });
-  for (let i = 0; i < trunkParts.length; i += 1) {
-    trunkParts[i].dispose();
-  }
-
-  // 2. Cluster of 5 coconuts nestled under the crown
-  const cocoParts: THREE.BufferGeometry[] = [];
-  for (let c = 0; c < 5; c += 1) {
-    const angle = (c / 5) * Math.PI * 2 + 0.35;
-    const dist = 0.21 + (c % 2) * 0.05;
-    const coco = new THREE.SphereGeometry(0.145, 7, 5);
-    coco.scale(0.92, 1.18, 0.92);
-    coco.translate(
-      prevX + Math.cos(angle) * dist,
-      prevY - 0.18 - (c % 2) * 0.08,
-      Math.sin(angle) * dist,
-    );
-    applyConstantVertexColor(coco, c % 2 === 0 ? 0x5b3f23 : 0x6b5827);
-    cocoParts.push(coco);
-  }
-  const coconutGeo = safeMergeGeometries(cocoParts, { keepColor: true });
-  for (let i = 0; i < cocoParts.length; i += 1) {
-    cocoParts[i].dispose();
-  }
-
-  // 3. Crown of 12 arching multi-segment palm fronds in 2 tiers
-  const frondParts: THREE.BufferGeometry[] = [];
-  const lowerFronds = 7;
-  for (let f = 0; f < lowerFronds; f += 1) {
-    const yaw = (f / lowerFronds) * Math.PI * 2 + (f % 2) * 0.15;
-    const frond = buildSinglePalmFrondGeometry(
-      yaw,
-      2.65 + (f % 2) * 0.28,
-      0.72 + (f % 3) * 0.1,
-      1.32 + (f % 2) * 0.16,
-      1.05,
-    );
-    frond.translate(prevX, prevY - 0.02, 0);
-    frondParts.push(frond);
-  }
-
-  const upperFronds = 5;
-  for (let f = 0; f < upperFronds; f += 1) {
-    const yaw = (f / upperFronds) * Math.PI * 2 + 0.42;
-    const frond = buildSinglePalmFrondGeometry(
-      yaw,
-      2.05 + (f % 2) * 0.2,
-      1.08 + (f % 2) * 0.12,
-      0.78,
-      0.92,
-    );
-    frond.translate(prevX, prevY + 0.06, 0);
-    frondParts.push(frond);
-  }
-
-  const crownGeo = safeMergeGeometries(frondParts, { keepColor: true });
-  for (let i = 0; i < frondParts.length; i += 1) {
-    frondParts[i].dispose();
-  }
-
-  return { trunkGeo, coconutGeo, crownGeo, apexX: prevX, apexY: prevY };
-}
-
-function buildRainTreeArchetype(): {
-  trunkGeo: THREE.BufferGeometry;
-  canopyGeo: THREE.BufferGeometry;
-} {
-  // 1. Flared root buttresses + stout curved trunk + spreading primary & secondary boughs
-  const woodParts: THREE.BufferGeometry[] = [];
-
-  // Main trunk
-  woodParts.push(createOrientedSegmentGeometry(0, -0.25, 0, 0.08, 1.45, 0.04, 0.42, 0.31, 8));
-  woodParts.push(createOrientedSegmentGeometry(0.08, 1.42, 0.04, 0.02, 2.72, -0.04, 0.31, 0.24, 8));
-
-  // 4 flared root buttresses
-  for (let r = 0; r < 4; r += 1) {
-    const a = (r / 4) * Math.PI * 2 + 0.4;
-    woodParts.push(
-      createOrientedSegmentGeometry(
-        Math.cos(a) * 0.46,
-        -0.25,
-        Math.sin(a) * 0.46,
-        Math.cos(a) * 0.14,
-        0.95,
-        Math.sin(a) * 0.14,
-        0.18,
-        0.09,
-        6,
-      ),
-    );
-  }
-
-  // 4 wide-spreading structural boughs + fork twigs
-  const boughSpecs: Array<{ yaw: number; reach: number; topY: number }> = [
-    { yaw: 0.25, reach: 2.15, topY: 4.35 },
-    { yaw: 1.85, reach: 1.85, topY: 4.65 },
-    { yaw: 3.45, reach: 2.25, topY: 4.25 },
-    { yaw: 5.0, reach: 1.75, topY: 4.55 },
+  // 1. Soft rounded overlapping foliage mounds (grounded cleanly below y=0)
+  const moundSpecs: ReadonlyArray<[number, number, number, number, number, number]> = [
+    [0.0, 0.3, 0.0, 0.44, 0.34, 0.42],
+    [0.28, 0.22, 0.14, 0.34, 0.26, 0.32],
+    [-0.26, 0.24, 0.18, 0.35, 0.27, 0.34],
+    [0.08, 0.22, -0.28, 0.34, 0.26, 0.32],
+    [-0.2, 0.2, -0.22, 0.3, 0.24, 0.3],
+    [0.04, 0.46, 0.02, 0.28, 0.22, 0.28],
   ];
 
-  for (let b = 0; b < boughSpecs.length; b += 1) {
-    const spec = boughSpecs[b];
-    const midR = spec.reach * 0.56;
-    const mx = 0.02 + Math.cos(spec.yaw) * midR;
-    const mz = -0.04 + Math.sin(spec.yaw) * midR;
-    const my = 3.55;
-    woodParts.push(createOrientedSegmentGeometry(0.02, 2.6, -0.04, mx, my, mz, 0.18, 0.12, 7));
+  for (let m = 0; m < moundSpecs.length; m += 1) {
+    const [mx, my, mz, rx, ry, rz] = moundSpecs[m];
+    const mound = buildOrganicCanopyCluster(rx, ry, rz, m * 1.8 + 3.1);
+    mound.translate(mx, my, mz);
 
-    const ex = 0.02 + Math.cos(spec.yaw + 0.14) * spec.reach;
-    const ez = -0.04 + Math.sin(spec.yaw + 0.14) * spec.reach;
-    woodParts.push(createOrientedSegmentGeometry(mx, my, mz, ex, spec.topY, ez, 0.12, 0.075, 6));
+    const pos = mound.getAttribute('position') as THREE.BufferAttribute;
+    const norm = mound.getAttribute('normal') as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const flutt = new Float32Array(pos.count);
 
-    // Fork twig
-    const fx = mx + Math.cos(spec.yaw - 0.55) * 0.95;
-    const fz = mz + Math.sin(spec.yaw - 0.55) * 0.95;
-    woodParts.push(createOrientedSegmentGeometry(mx, my, mz, fx, spec.topY + 0.35, fz, 0.09, 0.055, 6));
-  }
-
-  // Center crown leader branch
-  woodParts.push(createOrientedSegmentGeometry(0.02, 2.62, -0.04, -0.05, 4.75, 0.08, 0.15, 0.08, 6));
-
-  for (let i = 0; i < woodParts.length; i += 1) {
-    applyVertexColorGradient(woodParts[i], 0x453e2f, 0x624c3a, -0.25, 4.8);
-  }
-  const trunkGeo = safeMergeGeometries(woodParts, { keepColor: true });
-  for (let i = 0; i < woodParts.length; i += 1) {
-    woodParts[i].dispose();
-  }
-
-  // 2. Multi-cluster layered organic umbrella canopy (y = 3.7 .. 6.7)
-  const canopyParts: THREE.BufferGeometry[] = [];
-  const clusters: Array<[number, number, number, number, number, number]> = [
-    // [x, y, z, rx, ry, rz]
-    [0.0, 5.25, 0.0, 2.35, 1.15, 2.25],
-    [1.85, 4.75, 0.55, 1.85, 0.92, 1.75],
-    [-1.95, 4.65, -0.5, 1.9, 0.95, 1.8],
-    [0.45, 4.85, -1.85, 1.85, 0.92, 1.85],
-    [-0.55, 4.72, 1.85, 1.8, 0.9, 1.75],
-    [1.25, 5.65, -1.1, 1.45, 0.85, 1.45],
-    [-1.25, 5.55, 1.15, 1.5, 0.88, 1.45],
-    [-0.25, 6.05, -0.15, 1.65, 0.92, 1.6],
-    [2.55, 4.45, -0.75, 1.32, 0.72, 1.32],
-    [-2.55, 4.42, 0.78, 1.3, 0.72, 1.28],
-    [0.2, 4.45, 2.45, 1.3, 0.7, 1.25],
-  ];
-
-  for (let i = 0; i < clusters.length; i += 1) {
-    const [cx, cy, cz, rx, ry, rz] = clusters[i];
-    const lobe = new THREE.IcosahedronGeometry(1.0, 1);
-
-    // Deterministic organic vertex perturbation so clusters aren't uniform spheres
-    const pos = lobe.attributes.position as THREE.BufferAttribute;
     for (let v = 0; v < pos.count; v += 1) {
       const vx = pos.getX(v);
       const vy = pos.getY(v);
       const vz = pos.getZ(v);
-      const jitter =
-        1.0 +
-        0.14 * Math.sin(vx * 3.7 + i * 1.9) * Math.cos(vz * 4.1 - vy * 2.3);
-      pos.setXYZ(v, vx * rx * jitter, vy * ry * jitter, vz * rz * jitter);
+      const ny = norm.getY(v);
+      const h = THREE.MathUtils.clamp(vy / 0.68, 0, 1);
+      const mix = THREE.MathUtils.clamp(0.18 + h * 0.48 + ny * 0.34, 0, 1);
+
+      if (mix < 0.5) {
+        col.copy(cBase).lerp(cMid, mix * 2);
+      } else {
+        col.copy(cMid).lerp(cTop, (mix - 0.5) * 2);
+      }
+      colors[v * 3] = col.r;
+      colors[v * 3 + 1] = col.g;
+      colors[v * 3 + 2] = col.b;
+
+      const rad = Math.hypot(vx, vz);
+      flutt[v] =
+        vy <= 0.02
+          ? 0
+          : THREE.MathUtils.clamp(h * 0.65 + (rad / 0.72) * 0.35, 0, 1);
     }
-    lobe.computeVertexNormals();
-    lobe.translate(cx, cy, cz);
 
-    // Subtle shaded undersides -> sunlit emerald crowns
-    applyVertexColorGradient(lobe, 0x2a4e26, 0x679241, cy - ry, cy + ry);
-    canopyParts.push(lobe);
+    mound.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    mound.setAttribute('aFlutter', new THREE.Float32BufferAttribute(flutt, 1));
+    parts.push(mound);
   }
 
-  const canopyGeo = safeMergeGeometries(canopyParts, { keepColor: true });
-  for (let i = 0; i < canopyParts.length; i += 1) {
-    canopyParts[i].dispose();
-  }
-
-  return { trunkGeo, canopyGeo };
-}
-
-function buildBroadleafBushGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const leafCount = 10;
-
-  for (let i = 0; i < leafCount; i += 1) {
-    const yaw = (i / leafCount) * Math.PI * 2 + (i % 2) * 0.2;
-    const len = 0.62 + (i % 3) * 0.14;
-    const archH = 0.48 + (i % 3) * 0.14;
-    const frond = buildSinglePalmFrondGeometry(
+  // 2. 8 broad curved coastal leaves emerging softly from upper crown
+  for (let i = 0; i < 8; i += 1) {
+    const yaw = (i / 8) * Math.PI * 2 + (i % 2) * 0.24;
+    const leaf = buildRoundedLeafPaddle(
       yaw,
-      len,
-      archH,
-      0.18 + (i % 2) * 0.08,
-      0.72,
+      0.52 + (i % 3) * 0.09,
+      0.13 + (i % 2) * 0.025,
+      0.34 + (i % 2) * 0.07,
+      0.16,
     );
-    frond.translate(0, 0.04, 0);
-    parts.push(frond);
+    leaf.translate(Math.cos(yaw) * 0.08, 0.22 + (i % 2) * 0.08, Math.sin(yaw) * 0.08);
+    parts.push(leaf);
   }
 
-  // Low dense inner leaf cluster heart
-  for (let m = 0; m < 3; m += 1) {
-    const a = (m / 3) * Math.PI * 2;
-    const core = new THREE.IcosahedronGeometry(0.28, 1);
-    core.scale(1.15, 0.72, 1.15);
-    core.translate(Math.cos(a) * 0.14, 0.24, Math.sin(a) * 0.14);
-    applyVertexColorGradient(core, 0x264923, 0x4f7d33, 0.05, 0.45);
-    parts.push(core);
-  }
-
-  const merged = safeMergeGeometries(parts, { keepColor: true });
+  const merged = safeMergeGeometries(parts, { keepColor: true, keepFlutter: true });
   for (let i = 0; i < parts.length; i += 1) {
     parts[i].dispose();
   }
@@ -462,15 +890,20 @@ function buildBroadleafBushGeometry(): THREE.BufferGeometry {
 export class TropicalFlora {
   public readonly group = new THREE.Group();
 
-  private readonly windTimeUniform = { value: 0 };
+  private readonly windUniforms: FloraWindUniforms;
   private readonly playerFocusUniform = { value: new THREE.Vector3(0, -999, 0) };
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly instancedMeshes: THREE.InstancedMesh[] = [];
 
-  constructor(collisionWorld: CollisionWorld) {
+  constructor(
+    collisionWorld: CollisionWorld,
+    textures: ProceduralTextureLibrary,
+    windUniforms: FloraWindUniforms,
+  ) {
     this.group.name = 'InstancedTropicalFlora';
+    this.windUniforms = windUniforms;
 
     const palmArchetype = buildCoconutPalmArchetype();
     this.trackGeo(palmArchetype.trunkGeo);
@@ -481,51 +914,56 @@ export class TropicalFlora {
     this.trackGeo(rainTreeArchetype.trunkGeo);
     this.trackGeo(rainTreeArchetype.canopyGeo);
 
-    const bushGeo = this.trackGeo(buildBroadleafBushGeometry());
+    const bushGeo = this.trackGeo(buildCoastalShrubGeometry());
+    applyConstantFlutter(palmArchetype.trunkGeo, 0);
+    applyConstantFlutter(palmArchetype.coconutGeo, 0);
+    applyConstantFlutter(rainTreeArchetype.trunkGeo, 0);
 
     const woodMat = this.createFloraMaterial({
-      cacheKey: 'tengah-flora-wood-v1',
+      cacheKey: 'tengah-flora-wood-v2',
       color: 0xffffff,
-      roughness: 0.92,
-      windMaxHeight: 7.0,
-      windAmplitude: 0.16,
+      map: textures.treeBark.map,
+      roughnessMap: textures.treeBark.roughnessMap,
+      roughness: 0.94,
+      windMaxHeight: 6.6,
+      windAmplitude: 0.24,
+      flutterAmplitude: 0.0,
       side: THREE.FrontSide,
-      flatShading: false,
     });
 
     const palmFrondMat = this.createFloraMaterial({
-      cacheKey: 'tengah-flora-frond-v1',
+      cacheKey: 'tengah-flora-palm-frond-v2',
       color: FROND_LEAF_MAT_COLOR,
-      roughness: 0.82,
-      windMaxHeight: 7.0,
-      windAmplitude: 0.26,
+      roughness: 0.86,
+      windMaxHeight: 6.6,
+      windAmplitude: 0.24,
+      flutterAmplitude: 0.26,
       side: THREE.DoubleSide,
-      flatShading: false,
     });
 
     const rainCanopyMat = this.createFloraMaterial({
-      cacheKey: 'tengah-flora-canopy-v1',
+      cacheKey: 'tengah-flora-rain-canopy-v2',
       color: 0xffffff,
-      roughness: 0.86,
-      windMaxHeight: 7.0,
-      windAmplitude: 0.18,
+      roughness: 0.88,
+      windMaxHeight: 6.6,
+      windAmplitude: 0.24,
+      flutterAmplitude: 0.16,
       side: THREE.FrontSide,
-      flatShading: true,
     });
 
     const bushMat = this.createFloraMaterial({
-      cacheKey: 'tengah-flora-bush-v1',
+      cacheKey: 'tengah-flora-shrub-v2',
       color: 0xffffff,
-      roughness: 0.84,
-      windMaxHeight: 1.2,
-      windAmplitude: 0.08,
+      roughness: 0.9,
+      windMaxHeight: 1.05,
+      windAmplitude: 0.06,
+      flutterAmplitude: 0.075,
       side: THREE.DoubleSide,
-      flatShading: false,
     });
 
-    const palmPalette = [0xe8f0da, 0xd9e8c8, 0xf2f4e2];
-    const rainTreePalette = [0xd6e6c8, 0xe8f2d8, 0xc7dbb8, 0xf0f4de];
-    const bushPalette = [0xd4e8c4, 0xe6f2d4, 0xc2d9b4];
+    const palmPalette = [0xeaf0e2, 0xdce6d4, 0xf2f4e8];
+    const rainTreePalette = [0xdce8d2, 0xe8f0dc, 0xcfdcc6, 0xedf2e2];
+    const bushPalette = [0xdce6d4, 0xe5ecd8, 0xcfdcc8, 0xd5e2ce];
 
     const rand = (seed: number): number => {
       const v = Math.sin(seed * 173.3 + 57.1) * 29481.7123;
@@ -822,8 +1260,7 @@ export class TropicalFlora {
     this.createInstancedBatch('InstancedTropicalBroadleafBushes', bushGeo, bushMat, bushPlacements, false);
   }
 
-  public update(elapsedSeconds: number, focusPos?: THREE.Vector3): void {
-    this.windTimeUniform.value = elapsedSeconds;
+  public update(focusPos?: THREE.Vector3): void {
     if (focusPos) {
       this.playerFocusUniform.value.set(focusPos.x, focusPos.y + 1.48, focusPos.z);
     }
@@ -848,55 +1285,89 @@ export class TropicalFlora {
   private createFloraMaterial(options: {
     cacheKey: string;
     color: number;
+    map?: THREE.Texture;
+    roughnessMap?: THREE.Texture;
     roughness: number;
     windMaxHeight: number;
     windAmplitude: number;
+    flutterAmplitude: number;
     side: THREE.Side;
-    flatShading: boolean;
   }): THREE.MeshStandardMaterial {
     const material = new THREE.MeshStandardMaterial({
       color: options.color,
+      map: options.map,
+      roughnessMap: options.roughnessMap,
       roughness: options.roughness,
-      metalness: 0.02,
+      metalness: 0.01,
+      envMapIntensity: 0.22,
       vertexColors: true,
       side: options.side,
-      flatShading: options.flatShading,
+      flatShading: false,
     });
 
     const maxHStr = options.windMaxHeight.toFixed(2);
-    const ampXStr = options.windAmplitude.toFixed(3);
-    const ampZStr = (options.windAmplitude * 0.78).toFixed(3);
+    const ampStr = options.windAmplitude.toFixed(3);
+    const flutStr = options.flutterAmplitude.toFixed(3);
+    const hasFlutter = options.flutterAmplitude > 0.0001;
 
     material.customProgramCacheKey = (): string => options.cacheKey;
     material.onBeforeCompile = (shader): void => {
-      shader.uniforms.uWindTime = this.windTimeUniform;
+      shader.uniforms.uTime = this.windUniforms.uTime;
+      shader.uniforms.uWindStrength = this.windUniforms.uWindStrength;
       shader.uniforms.uPlayerFocusPos = this.playerFocusUniform;
 
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          [
-            '#include <common>',
-            'uniform float uWindTime;',
-            'varying vec3 vFloraWorldPos;',
-          ].join('\n'),
-        )
-        .replace(
-          '#include <begin_vertex>',
-          [
-            '#include <begin_vertex>',
-            '#ifdef USE_INSTANCING',
-            `  float swayH = pow( clamp( position.y / ${maxHStr}, 0.0, 1.0 ), 1.45 );`,
-            '  float treeSeed = instanceMatrix[3].x * 0.19 + instanceMatrix[3].z * 0.23;',
-            `  transformed.x += sin( uWindTime * 1.2 + treeSeed + position.y * 0.25 ) * ${ampXStr} * swayH;`,
-            `  transformed.z += cos( uWindTime * 0.95 + treeSeed * 1.3 + position.x * 0.22 ) * ${ampZStr} * swayH;`,
-            '  vec4 floraWp = modelMatrix * instanceMatrix * vec4( transformed, 1.0 );',
-            '#else',
-            '  vec4 floraWp = modelMatrix * vec4( transformed, 1.0 );',
-            '#endif',
-            'vFloraWorldPos = floraWp.xyz;',
-          ].join('\n'),
+      const commonDecl = [
+        '#include <common>',
+        'uniform float uTime;',
+        'uniform float uWindStrength;',
+      ];
+      if (hasFlutter) {
+        commonDecl.push('attribute float aFlutter;');
+      }
+      commonDecl.push('varying vec3 vFloraWorldPos;');
+
+      const vertexLines = [
+        '#include <begin_vertex>',
+        '#ifdef USE_INSTANCING',
+        `  float windH = clamp( max( position.y, 0.0 ) / ${maxHStr}, 0.0, 1.0 );`,
+        '  float swayMask = pow( windH, 1.65 );',
+        '  vec3 instWorldOrigin = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;',
+        '  vec3 windWorldPos = ( modelMatrix * instanceMatrix * vec4( position, 1.0 ) ).xyz;',
+        '  vec2 windDir = vec2( -0.866, -0.50 );',
+        '  vec2 windPerp = vec2( 0.50, -0.866 );',
+        '  float primaryWave = sin( uTime * 1.25 + instWorldOrigin.x * 0.14 + instWorldOrigin.z * 0.11 );',
+        '  float crossWave = cos( uTime * 0.92 + instWorldOrigin.x * 0.10 - instWorldOrigin.z * 0.13 );',
+        '  float steadyLean = 0.26 * uWindStrength * uWindStrength;',
+        `  vec2 worldDispXZ = ( windDir * ( steadyLean + primaryWave * uWindStrength ) + windPerp * ( crossWave * 0.42 * uWindStrength ) ) * ( ${ampStr} * swayMask );`,
+        '  float worldDispY = -length( worldDispXZ ) * 0.14 * swayMask;',
+      ];
+      if (hasFlutter) {
+        vertexLines.push(
+          '  float flutterMask = aFlutter * smoothstep( 0.0, 0.12, windH );',
+          '  float leafWave = sin( uTime * 1.85 + windWorldPos.x * 0.14 + windWorldPos.z * 0.11 );',
+          '  float leafRustle = sin( uTime * 4.1 + windWorldPos.x * 0.72 + windWorldPos.z * 0.61 + position.y * 1.9 );',
+          `  worldDispXZ += ( windDir * leafWave + windPerp * leafRustle * 0.45 ) * ( ${flutStr} * uWindStrength * flutterMask );`,
+          `  worldDispY += ( leafRustle * 0.35 - abs( leafWave ) * 0.25 ) * ( ${flutStr} * uWindStrength * flutterMask );`,
         );
+      }
+      vertexLines.push(
+        '  vec3 worldSway = vec3( worldDispXZ.x, worldDispY, worldDispXZ.y );',
+        '  vec3 instCol0 = instanceMatrix[0].xyz;',
+        '  vec3 instCol1 = instanceMatrix[1].xyz;',
+        '  vec3 instCol2 = instanceMatrix[2].xyz;',
+        '  transformed.x += dot( worldSway, instCol0 ) / max( dot( instCol0, instCol0 ), 0.0001 );',
+        '  transformed.y += dot( worldSway, instCol1 ) / max( dot( instCol1, instCol1 ), 0.0001 );',
+        '  transformed.z += dot( worldSway, instCol2 ) / max( dot( instCol2, instCol2 ), 0.0001 );',
+        '  vec4 floraWp = modelMatrix * instanceMatrix * vec4( transformed, 1.0 );',
+        '#else',
+        '  vec4 floraWp = modelMatrix * vec4( transformed, 1.0 );',
+        '#endif',
+        'vFloraWorldPos = floraWp.xyz;',
+      );
+
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', commonDecl.join('\n'))
+        .replace('#include <begin_vertex>', vertexLines.join('\n'));
 
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -1007,7 +1478,7 @@ export class TropicalFlora {
       mesh.computeBoundingBox();
       mesh.computeBoundingSphere();
       if (mesh.boundingSphere) {
-        mesh.boundingSphere.radius += 0.85;
+        mesh.boundingSphere.radius += 1.4;
       }
 
       this.instancedMeshes.push(mesh);

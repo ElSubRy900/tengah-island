@@ -1,9 +1,13 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  mergeGeometries,
+  mergeVertices,
+} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export interface SafeMergeOptions {
   keepUv?: boolean;
   keepColor?: boolean;
+  keepFlutter?: boolean;
 }
 
 export function safeMergeGeometries(
@@ -16,6 +20,7 @@ export function safeMergeGeometries(
 
   const keepUv = options.keepUv ?? false;
   const keepColor = options.keepColor ?? false;
+  const keepFlutter = options.keepFlutter ?? false;
   const normalized: THREE.BufferGeometry[] = [];
 
   try {
@@ -48,12 +53,24 @@ export function safeMergeGeometries(
         geo.deleteAttribute('color');
       }
 
+      if (keepFlutter) {
+        if (!geo.getAttribute('aFlutter')) {
+          geo.setAttribute(
+            'aFlutter',
+            new THREE.Float32BufferAttribute(new Float32Array(count), 1),
+          );
+        }
+      } else if (geo.getAttribute('aFlutter')) {
+        geo.deleteAttribute('aFlutter');
+      }
+
       for (const attrName of Object.keys(geo.attributes)) {
         if (
           attrName !== 'position' &&
           attrName !== 'normal' &&
           !(keepUv && attrName === 'uv') &&
-          !(keepColor && attrName === 'color')
+          !(keepColor && attrName === 'color') &&
+          !(keepFlutter && attrName === 'aFlutter')
         ) {
           geo.deleteAttribute(attrName);
         }
@@ -119,6 +136,219 @@ export function applyConstantVertexColor(
 
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return geometry;
+}
+
+export function applyConstantFlutter(
+  geometry: THREE.BufferGeometry,
+  value: number,
+): THREE.BufferGeometry {
+  const posAttr = geometry.getAttribute('position');
+  const flutter = new Float32Array(posAttr.count);
+  flutter.fill(value);
+  geometry.setAttribute('aFlutter', new THREE.Float32BufferAttribute(flutter, 1));
+  return geometry;
+}
+
+function hash3D(ix: number, iy: number, iz: number): number {
+  const n = Math.sin(ix * 127.1 + iy * 311.7 + iz * 74.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function noise3D(x: number, y: number, z: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fy = y - iy;
+  const fz = z - iz;
+
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const uz = fz * fz * (3 - 2 * fz);
+
+  const n000 = hash3D(ix, iy, iz);
+  const n100 = hash3D(ix + 1, iy, iz);
+  const n010 = hash3D(ix, iy + 1, iz);
+  const n110 = hash3D(ix + 1, iy + 1, iz);
+  const n001 = hash3D(ix, iy, iz + 1);
+  const n101 = hash3D(ix + 1, iy, iz + 1);
+  const n011 = hash3D(ix, iy + 1, iz + 1);
+  const n111 = hash3D(ix + 1, iy + 1, iz + 1);
+
+  const nx00 = n000 + (n100 - n000) * ux;
+  const nx10 = n010 + (n110 - n010) * ux;
+  const nx01 = n001 + (n101 - n001) * ux;
+  const nx11 = n011 + (n111 - n011) * ux;
+
+  const nxy0 = nx00 + (nx10 - nx00) * uy;
+  const nxy1 = nx01 + (nx11 - nx01) * uy;
+
+  return nxy0 + (nxy1 - nxy0) * uz;
+}
+
+function fbm3D(x: number, y: number, z: number, octaves: number): number {
+  let sum = 0;
+  let amp = 0.5;
+  let norm = 0;
+  let freq = 1;
+  for (let i = 0; i < octaves; i += 1) {
+    sum += amp * noise3D(x * freq, y * freq, z * freq);
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.04;
+  }
+  return sum / norm;
+}
+
+function smoothstepScalar(edge0: number, edge1: number, x: number): number {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Sculpted subdivided granite boulder with smooth continuous vertex normals,
+ * multi-octave 3D rock noise & terraced strata, seamless dominant-axis UVs,
+ * and vertex colors blending dark wet base -> warm granite -> upward moss (normal.y > 0.55).
+ */
+export function createSculptedMossyBoulderGeometry(options?: {
+  seed?: number;
+  mossStrength?: number;
+}): THREE.BufferGeometry {
+  const seed = options?.seed ?? 1.7;
+  const mossStrength = options?.mossStrength ?? 0.9;
+
+  const raw = new THREE.IcosahedronGeometry(1, 3);
+  raw.deleteAttribute('uv');
+  raw.deleteAttribute('normal');
+
+  const welded = mergeVertices(raw, 1e-4);
+  raw.dispose();
+
+  const wPos = welded.getAttribute('position') as THREE.BufferAttribute;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (let i = 0; i < wPos.count; i += 1) {
+    const vx = wPos.getX(i);
+    const vy = wPos.getY(i);
+    const vz = wPos.getZ(i);
+    const len = Math.hypot(vx, vy, vz) || 1;
+    const ux = vx / len;
+    const uy = vy / len;
+    const uz = vz / len;
+
+    const oct1 = fbm3D(ux * 1.45 + seed, uy * 1.45, uz * 1.45, 3) * 2 - 1;
+    const oct2 = fbm3D(ux * 3.1 - seed * 0.7, uy * 3.6 + 4.1, uz * 3.1, 2) * 2 - 1;
+    const ridge = 1.0 - Math.abs(oct2);
+    const strataPhase = uy * 3.4 + oct1 * 0.85;
+    const terrace =
+      Math.sin(strataPhase * Math.PI) * 0.048 +
+      Math.sin(strataPhase * Math.PI * 2.0) * 0.018;
+    const bottomCompress =
+      uy < -0.35 ? 1.0 - Math.min(0.28, (-0.35 - uy) * 0.42) : 1.0;
+
+    const r = THREE.MathUtils.clamp(
+      0.88 + oct1 * 0.22 + (ridge - 0.5) * 0.14 + terrace,
+      0.62,
+      1.24,
+    );
+
+    const px = ux * r * 1.06;
+    const py = uy * r * 0.88 * bottomCompress;
+    const pz = uz * r * 0.96;
+
+    wPos.setXYZ(i, px, py, pz);
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+  }
+
+  welded.computeVertexNormals();
+  const geo = welded.toNonIndexed();
+  welded.dispose();
+
+  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+  const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const vCount = posAttr.count;
+
+  const uvs = new Float32Array(vCount * 2);
+  const colors = new Float32Array(vCount * 3);
+
+  const uvScale = 0.78;
+  for (let i = 0; i + 2 < vCount; i += 3) {
+    const anx = Math.abs(
+      (normAttr.getX(i) + normAttr.getX(i + 1) + normAttr.getX(i + 2)) / 3,
+    );
+    const any = Math.abs(
+      (normAttr.getY(i) + normAttr.getY(i + 1) + normAttr.getY(i + 2)) / 3,
+    );
+    const anz = Math.abs(
+      (normAttr.getZ(i) + normAttr.getZ(i + 1) + normAttr.getZ(i + 2)) / 3,
+    );
+
+    for (let k = 0; k < 3; k += 1) {
+      const idx = i + k;
+      const x = posAttr.getX(idx);
+      const y = posAttr.getY(idx);
+      const z = posAttr.getZ(idx);
+
+      if (any >= anx && any >= anz) {
+        uvs[idx * 2] = x * uvScale + 0.5;
+        uvs[idx * 2 + 1] = z * uvScale + 0.5;
+      } else if (anx >= anz) {
+        uvs[idx * 2] = z * uvScale + 0.5;
+        uvs[idx * 2 + 1] = y * uvScale + 0.5;
+      } else {
+        uvs[idx * 2] = x * uvScale + 0.5;
+        uvs[idx * 2 + 1] = y * uvScale + 0.5;
+      }
+    }
+  }
+
+  const invSpanY = 1 / Math.max(1e-4, maxY - minY);
+  const cWetBase = new THREE.Color(0x3c3f3c);
+  const cGraniteMid = new THREE.Color(0x827d75);
+  const cGraniteLight = new THREE.Color(0x9e978a);
+  const cMossDeep = new THREE.Color(0x355429);
+  const cMossLush = new THREE.Color(0x4d7335);
+  const col = new THREE.Color();
+  const mossCol = new THREE.Color();
+
+  for (let i = 0; i < vCount; i += 1) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    const ny = normAttr.getY(i);
+
+    const rad = Math.hypot(x, y, z);
+    const hNorm = THREE.MathUtils.clamp((y - minY) * invSpanY, 0, 1);
+    const patch = fbm3D(x * 2.2 + 7.3 + seed, y * 2.2, z * 2.2 - 3.1, 2);
+    const ao = THREE.MathUtils.clamp(0.8 + (rad - 0.72) * 0.52, 0.78, 1.06);
+
+    col.copy(cWetBase).lerp(cGraniteMid, smoothstepScalar(0.06, 0.42, hNorm));
+    col.lerp(
+      cGraniteLight,
+      smoothstepScalar(0.45, 0.88, patch * 0.65 + hNorm * 0.35) * 0.48,
+    );
+    col.multiplyScalar(ao);
+
+    const mossUp = smoothstepScalar(0.55, 0.84, ny);
+    const mossAboveWater = smoothstepScalar(0.24, 0.5, hNorm);
+    const mossPatch = smoothstepScalar(0.26, 0.72, patch + (ny - 0.55) * 0.55);
+    const mossMask = mossUp * mossAboveWater * mossPatch * mossStrength;
+
+    if (mossMask > 0.001) {
+      mossCol.copy(cMossDeep).lerp(cMossLush, patch);
+      col.lerp(mossCol, mossMask);
+    }
+
+    colors[i * 3] = col.r;
+    colors[i * 3 + 1] = col.g;
+    colors[i * 3 + 2] = col.b;
+  }
+
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return geo;
 }
 
 /**

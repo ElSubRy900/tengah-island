@@ -34,6 +34,11 @@ export interface WeatherAtmosphereInput {
   wetness?: number;
 }
 
+export interface FloraWindUniforms {
+  uTime: { value: number };
+  uWindStrength: { value: number };
+}
+
 export interface WeatherState extends WeatherAtmosphereInput {
   mode: WeatherMode;
   activePhase: ActiveWeatherPhase;
@@ -81,28 +86,28 @@ const PHASE_TARGETS: Record<ActiveWeatherPhase, PhaseTargets> = {
     rainIntensity: 0.0,
     stormIntensity: 0.0,
     wetnessTarget: 0.0,
-    windStrength: 1.0,
+    windStrength: 0.35,
   },
   overcast: {
     cloudCover: 0.68,
     rainIntensity: 0.0,
     stormIntensity: 0.0,
     wetnessTarget: 0.06,
-    windStrength: 1.25,
+    windStrength: 0.6,
   },
   rain: {
     cloudCover: 0.86,
     rainIntensity: 0.68,
     stormIntensity: 0.0,
     wetnessTarget: 0.92,
-    windStrength: 1.65,
+    windStrength: 1.1,
   },
   storm: {
     cloudCover: 1.0,
     rainIntensity: 1.0,
     stormIntensity: 1.0,
     wetnessTarget: 1.0,
-    windStrength: 2.35,
+    windStrength: 1.75,
   },
 };
 
@@ -176,7 +181,7 @@ export class WeatherSystem {
       rainIntensity: 0,
       stormIntensity: 0,
       wetness: 0,
-      windStrength: 1,
+      windStrength: 0.35,
       lightningFlash: 0,
       isRaining: false,
       isSheltered: false,
