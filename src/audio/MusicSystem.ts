@@ -107,28 +107,19 @@ function resolvePublicPath(pathOrUrl: string): string {
 }
 
 const AUDIO_LOOKAHEAD_SEC = 0.065;
-const MAX_ACTIVE_VOICES = 8;
+const MAX_ACTIVE_VOICES = 10;
 
 export class MusicSystem {
   private ctx: AudioContext | null = null;
   private musicMasterGain: GainNode | null = null;
   private musicCompressor: DynamicsCompressorNode | null = null;
   private synthBusGain: GainNode | null = null;
+  private musicHighpass: BiquadFilterNode | null = null;
   private fileBusGain: GainNode | null = null;
   private dryGain: GainNode | null = null;
   private wetConvolver: ConvolverNode | null = null;
   private wetFilter: BiquadFilterNode | null = null;
   private wetGain: GainNode | null = null;
-
-  // Continuous ambient pad/drone foundation (zero silence between phrases)
-  private padFilter: BiquadFilterNode | null = null;
-  private padBreathGain: GainNode | null = null;
-  private padGain: GainNode | null = null;
-  private padVoiceGains: GainNode[] = [];
-  private padOscs: OscillatorNode[] = [];
-  private padLfo: OscillatorNode | null = null;
-  private padLfoFilterGain: GainNode | null = null;
-  private padLfoAmpGain: GainNode | null = null;
 
   private volumeValue = 0.7;
   private mutedValue = false;
@@ -145,7 +136,7 @@ export class MusicSystem {
   private lastCustomTrackIndex = -1;
   private failedTrackCount = 0;
 
-  // Continuous felt-piano & ambient harmonic progression state machine (Web Audio clock scheduled)
+  // Pure felt-piano & harp harmonic progression scheduler (Web Audio lookahead, zero continuous drone)
   private synthStarted = false;
   private schedulerRunning = false;
   private lastWantsNightMood = false;
@@ -222,28 +213,34 @@ export class MusicSystem {
     this.schedulerRunning = false;
 
     this.musicCompressor = ctx.createDynamicsCompressor();
-    this.musicCompressor.threshold.value = -8;
-    this.musicCompressor.knee.value = 12;
-    this.musicCompressor.ratio.value = 10;
-    this.musicCompressor.attack.value = 0.003;
-    this.musicCompressor.release.value = 0.25;
+    this.musicCompressor.threshold.value = -2;
+    this.musicCompressor.knee.value = 8;
+    this.musicCompressor.ratio.value = 3;
+    this.musicCompressor.attack.value = 0.005;
+    this.musicCompressor.release.value = 0.2;
 
     this.musicMasterGain = ctx.createGain();
-    this.musicMasterGain.gain.value = this.mutedValue ? 0 : 0.5 * this.volumeValue;
+    this.musicMasterGain.gain.value = this.mutedValue ? 0 : 0.16 * this.volumeValue;
     this.musicMasterGain.connect(this.musicCompressor);
     this.musicCompressor.connect(masterGain);
 
     this.synthBusGain = ctx.createGain();
     this.synthBusGain.gain.value = 1.0;
 
+    this.musicHighpass = ctx.createBiquadFilter();
+    this.musicHighpass.type = 'highpass';
+    this.musicHighpass.frequency.value = 190;
+    this.musicHighpass.Q.value = 0.7;
+    this.synthBusGain.connect(this.musicHighpass);
+
     this.dryGain = ctx.createGain();
-    this.dryGain.gain.value = 0.72;
-    this.synthBusGain.connect(this.dryGain);
+    this.dryGain.gain.value = 0.82;
+    this.musicHighpass.connect(this.dryGain);
     this.dryGain.connect(this.musicMasterGain);
 
     this.wetConvolver = ctx.createConvolver();
     this.wetConvolver.normalize = true;
-    this.wetConvolver.buffer = this.createImpulseResponse(ctx, 2.6);
+    this.wetConvolver.buffer = this.createImpulseResponse(ctx, 2.4);
 
     this.wetFilter = ctx.createBiquadFilter();
     this.wetFilter.type = 'lowpass';
@@ -251,14 +248,12 @@ export class MusicSystem {
     this.wetFilter.Q.value = 0.7;
 
     this.wetGain = ctx.createGain();
-    this.wetGain.gain.value = 0.13;
+    this.wetGain.gain.value = 0.12;
 
-    this.synthBusGain.connect(this.wetConvolver);
+    this.musicHighpass.connect(this.wetConvolver);
     this.wetConvolver.connect(this.wetFilter);
     this.wetFilter.connect(this.wetGain);
     this.wetGain.connect(this.musicMasterGain);
-
-    this.setupContinuousPadBed(ctx);
 
     this.fileBusGain = ctx.createGain();
     this.fileBusGain.gain.value = 0.0;
@@ -300,7 +295,7 @@ export class MusicSystem {
       return;
     }
 
-    // 2. Continuous Felt Piano, Acoustic Pluck & Ambient Pad Soundtrack Engine (single-instance lookahead)
+    // 2. Pure Felt Piano & Harp Arpeggio Soundtrack Engine (single-instance lookahead, zero drone)
     const now = this.ctx.currentTime;
     if (!this.synthStarted) {
       this.synthStarted = true;
@@ -322,7 +317,7 @@ export class MusicSystem {
     if (now + AUDIO_LOOKAHEAD_SEC >= this.nextNoteAudioTime) {
       const noteAt = Math.max(now + AUDIO_LOOKAHEAD_SEC, this.nextNoteAudioTime);
       this.playRandomMelodyNote(wantsNightMood, noteAt);
-      this.nextNoteAudioTime = noteAt + 1.35 + Math.random() * 1.45;
+      this.nextNoteAudioTime = noteAt + 1.85 + Math.random() * 1.65;
     }
 
     if (now + AUDIO_LOOKAHEAD_SEC >= this.nextChordAudioTime) {
@@ -355,24 +350,10 @@ export class MusicSystem {
     }
 
     try {
-      for (let i = 0; i < this.padOscs.length; i += 1) {
-        this.padOscs[i].stop();
-        this.padOscs[i].disconnect();
-      }
-      for (let i = 0; i < this.padVoiceGains.length; i += 1) {
-        this.padVoiceGains[i].disconnect();
-      }
-      this.padLfo?.stop();
-      this.padLfo?.disconnect();
-      this.padLfoFilterGain?.disconnect();
-      this.padLfoAmpGain?.disconnect();
-      this.padFilter?.disconnect();
-      this.padBreathGain?.disconnect();
-      this.padGain?.disconnect();
-
       this.customMediaSource?.disconnect();
       this.fileBusGain?.disconnect();
       this.synthBusGain?.disconnect();
+      this.musicHighpass?.disconnect();
       this.dryGain?.disconnect();
       this.wetConvolver?.disconnect();
       this.wetFilter?.disconnect();
@@ -383,18 +364,10 @@ export class MusicSystem {
       // Ignore already disconnected audio nodes
     }
 
-    this.padOscs = [];
-    this.padVoiceGains = [];
-    this.padLfo = null;
-    this.padLfoFilterGain = null;
-    this.padLfoAmpGain = null;
-    this.padFilter = null;
-    this.padBreathGain = null;
-    this.padGain = null;
-
     this.customMediaSource = null;
     this.fileBusGain = null;
     this.synthBusGain = null;
+    this.musicHighpass = null;
     this.dryGain = null;
     this.wetConvolver = null;
     this.wetFilter = null;
@@ -405,76 +378,10 @@ export class MusicSystem {
     this.customTracks = [];
   }
 
-  private setupContinuousPadBed(ctx: AudioContext): void {
-    if (!this.synthBusGain || this.padFilter) {
-      return;
-    }
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 720;
-    filter.Q.value = 0.55;
-
-    const breathGain = ctx.createGain();
-    breathGain.gain.value = 1.0;
-
-    const gain = ctx.createGain();
-    gain.gain.value = 0.0001;
-
-    filter.connect(breathGain);
-    breathGain.connect(gain);
-    gain.connect(this.synthBusGain);
-
-    const initialFreqs = DAY_PROGRESSIONS[0].chords[0];
-    const voiceWeights = [0.42, 0.34, 0.26];
-    const detunes = [-3.5, 2.5, 6.0];
-
-    for (let i = 0; i < initialFreqs.length; i += 1) {
-      const osc = ctx.createOscillator();
-      osc.type = i === 0 ? 'triangle' : 'sine';
-      osc.frequency.value = initialFreqs[i];
-      osc.detune.value = detunes[i];
-
-      const vGain = ctx.createGain();
-      vGain.gain.value = voiceWeights[i];
-
-      osc.connect(vGain);
-      vGain.connect(filter);
-      osc.start();
-
-      this.padOscs.push(osc);
-      this.padVoiceGains.push(vGain);
-    }
-
-    // Gentle 0.065 Hz breathing LFO for warm undulating coastal drone texture
-    const lfo = ctx.createOscillator();
-    lfo.type = 'sine';
-    lfo.frequency.value = 0.065;
-
-    const lfoFilterGain = ctx.createGain();
-    lfoFilterGain.gain.value = 110;
-
-    const lfoAmpGain = ctx.createGain();
-    lfoAmpGain.gain.value = 0.1;
-
-    lfo.connect(lfoFilterGain);
-    lfoFilterGain.connect(filter.frequency);
-    lfo.connect(lfoAmpGain);
-    lfoAmpGain.connect(breathGain.gain);
-    lfo.start();
-
-    this.padFilter = filter;
-    this.padBreathGain = breathGain;
-    this.padGain = gain;
-    this.padLfo = lfo;
-    this.padLfoFilterGain = lfoFilterGain;
-    this.padLfoAmpGain = lfoAmpGain;
-  }
-
   private syncMasterGain(): void {
     const active = !this.mutedValue && this.volumeValue > 0.001;
     if (this.ctx && this.musicMasterGain) {
-      const target = active ? 0.5 * this.volumeValue : 0;
+      const target = active ? 0.16 * this.volumeValue : 0;
       this.musicMasterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.06);
     }
 
@@ -657,7 +564,7 @@ export class MusicSystem {
     this.chordIndex = 0;
     this.lastMelodyFreq = 0;
     this.triggerCurrentChord(wantsNightMood, scheduleTime);
-    this.nextNoteAudioTime = scheduleTime + 0.75 + Math.random() * 0.85;
+    this.nextNoteAudioTime = scheduleTime + 1.05 + Math.random() * 0.9;
   }
 
   private triggerCurrentChord(wantsNightMood: boolean, scheduleTime: number): void {
@@ -666,36 +573,37 @@ export class MusicSystem {
     }
 
     const chord = this.activeProgression.chords[this.chordIndex];
-    const chordDur = 6.2 + Math.random() * 2.2;
+    const chordDur = 2.2 + Math.random() * 1.0;
     this.nextChordAudioTime = scheduleTime + chordDur;
 
-    // Glide continuous pad/drone voices seamlessly into the new chord
-    const glideAt = Math.max(this.ctx.currentTime, scheduleTime - 0.01);
-    for (let i = 0; i < this.padOscs.length && i < chord.length; i += 1) {
-      this.padOscs[i].frequency.setTargetAtTime(chord[i], glideAt, 0.95);
-    }
-    if (this.padFilter) {
-      this.padFilter.frequency.setTargetAtTime(wantsNightMood ? 500 : 720, glideAt, 1.3);
-    }
-    if (this.padGain) {
-      this.padGain.gain.setTargetAtTime(wantsNightMood ? 0.036 : 0.042, glideAt, 1.2);
+    // Lift low roots/intervals cleanly above the 190 Hz mobile high-pass filter
+    let f0 = chord[0];
+    while (f0 < 195) f0 *= 2;
+    let f1 = chord[1];
+    while (f1 < 210) f1 *= 2;
+    let f2 = chord[2];
+    while (f2 < 240) f2 *= 2;
+
+    const basePan = (Math.random() - 0.5) * 0.34;
+    const g0 = wantsNightMood ? 0.13 : 0.15;
+    const g1 = wantsNightMood ? 0.11 : 0.125;
+    const g2 = wantsNightMood ? 0.095 : 0.11;
+
+    // Gentle overlapping felt-piano & soft harp arpeggio notes (long warm decay covers next chord)
+    this.triggerFeltPianoNote(f0, scheduleTime, 3.9, g0, basePan);
+
+    const t1 = scheduleTime + 0.24 + Math.random() * 0.12;
+    if (Math.random() < 0.35) {
+      this.triggerAcousticPluck(f1, t1, 3.6, g1 * 0.88, -basePan * 0.5);
+    } else {
+      this.triggerFeltPianoNote(f1, t1, 3.6, g1, -basePan * 0.5);
     }
 
-    // Soft overlapping harmonic bloom layer across chord boundary
-    const padCutoff = wantsNightMood ? 620 : 840;
-    this.triggerPadBloom(chord, scheduleTime, chordDur + 2.0, padCutoff, wantsNightMood);
-
-    // Warm felt-piano root + gentle fifth harmonic motion
-    const pan = (Math.random() - 0.5) * 0.35;
-    this.triggerFeltPianoNote(chord[0], scheduleTime + 0.02, 3.8, 0.095, pan);
-    if (Math.random() < 0.72) {
-      this.triggerFeltPianoNote(
-        chord[1],
-        scheduleTime + 0.4 + Math.random() * 0.35,
-        3.2,
-        0.068,
-        -pan * 0.6,
-      );
+    const t2 = scheduleTime + 0.52 + Math.random() * 0.16;
+    if (Math.random() < 0.65) {
+      this.triggerAcousticPluck(f2, t2, 3.4, g2 * 0.9, basePan * 0.7);
+    } else {
+      this.triggerFeltPianoNote(f2, t2, 3.4, g2, basePan * 0.7);
     }
   }
 
@@ -708,25 +616,25 @@ export class MusicSystem {
     }
     this.lastMelodyFreq = freq;
 
-    const gain = (wantsNightMood ? 0.072 : 0.088) * (0.78 + Math.random() * 0.32);
-    const dur = 2.6 + Math.random() * 1.4;
-    const pan = (Math.random() - 0.5) * 0.55;
+    const gain = (wantsNightMood ? 0.095 : 0.115) * (0.82 + Math.random() * 0.25);
+    const dur = 2.8 + Math.random() * 1.2;
+    const pan = (Math.random() - 0.5) * 0.5;
 
-    if (Math.random() < 0.32) {
-      this.triggerAcousticPluck(freq, scheduleTime, dur * 0.85, gain * 0.8, pan);
+    if (Math.random() < 0.35) {
+      this.triggerAcousticPluck(freq, scheduleTime, dur * 0.9, gain * 0.84, pan);
     } else {
       this.triggerFeltPianoNote(freq, scheduleTime, dur, gain, pan);
     }
 
     // Occasional delicate high-register grace reply
-    if (Math.random() < 0.34) {
+    if (Math.random() < 0.22) {
       const replyFreq = pool[Math.floor(Math.random() * pool.length)];
       this.triggerFeltPianoNote(
         replyFreq,
-        scheduleTime + 0.5 + Math.random() * 0.38,
-        2.5,
+        scheduleTime + 0.52 + Math.random() * 0.36,
+        2.6,
         gain * 0.58,
-        -pan * 0.7,
+        -pan * 0.65,
       );
     }
   }
@@ -900,67 +808,6 @@ export class MusicSystem {
     oscHarm.start(start);
     oscMain.stop(stopAt);
     oscHarm.stop(stopAt);
-  }
-
-  private triggerPadBloom(
-    freqs: readonly [number, number, number],
-    scheduleTime: number,
-    durationSec: number,
-    cutoffHz: number,
-    wantsNightMood: boolean,
-  ): void {
-    if (!this.ctx || !this.synthBusGain || this.activeVoices >= MAX_ACTIVE_VOICES) {
-      return;
-    }
-
-    const ctx = this.ctx;
-    const start = Math.max(ctx.currentTime + AUDIO_LOOKAHEAD_SEC, scheduleTime);
-    const attackEnd = start + Math.min(3.4, durationSec * 0.36);
-    const holdEnd = Math.max(attackEnd + 0.2, start + durationSec - 3.6);
-    const fadeEnd = start + durationSec;
-    const stopAt = fadeEnd + 0.08;
-    this.activeVoices += 1;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(cutoffHz, start);
-    filter.Q.value = 0.55;
-
-    const env = ctx.createGain();
-    const peak = wantsNightMood ? 0.022 : 0.026;
-    env.gain.setValueAtTime(0.0001, start);
-    env.gain.linearRampToValueAtTime(peak, attackEnd);
-    env.gain.setValueAtTime(peak, holdEnd);
-    env.gain.exponentialRampToValueAtTime(0.0001, fadeEnd);
-    env.gain.setValueAtTime(0.0001, stopAt);
-
-    filter.connect(env);
-    env.connect(this.synthBusGain);
-
-    const oscs: OscillatorNode[] = [];
-    for (let i = 0; i < freqs.length; i += 1) {
-      const osc = ctx.createOscillator();
-      osc.type = i === 0 ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(freqs[i], start);
-      osc.detune.setValueAtTime((i - 1) * 4.5, start);
-      osc.connect(filter);
-      osc.start(start);
-      osc.stop(stopAt);
-      oscs.push(osc);
-    }
-
-    let released = false;
-    oscs[0].onended = () => {
-      if (!released) {
-        released = true;
-        this.activeVoices = Math.max(0, this.activeVoices - 1);
-      }
-      for (let i = 0; i < oscs.length; i += 1) {
-        oscs[i].disconnect();
-      }
-      filter.disconnect();
-      env.disconnect();
-    };
   }
 
   private createImpulseResponse(ctx: AudioContext, durationSec: number): AudioBuffer {
