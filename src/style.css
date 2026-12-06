@@ -713,6 +713,104 @@ canvas,
   transform: scale(0.92);
 }
 
+.hud-settings-fab[hidden] {
+  display: none;
+}
+
+.hud-settings-fab.is-active {
+  background: rgba(255, 208, 126, 0.24);
+  border-color: rgba(255, 218, 150, 0.68);
+  color: #fff5df;
+}
+
+.hud-binoc-fab.is-active {
+  background: rgba(112, 224, 218, 0.24);
+  border-color: rgba(138, 240, 234, 0.72);
+  color: #e6fffd;
+}
+
+/* Clean 1st-Person Binoculars Vignette Ring */
+.hud-binocular-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+  background: radial-gradient(
+    circle at 50% 50%,
+    transparent 34%,
+    rgba(7, 10, 15, 0.26) 54%,
+    rgba(5, 7, 12, 0.62) 86%
+  );
+}
+
+.hud-binocular-overlay.is-visible {
+  opacity: 1;
+}
+
+.hud-binocular-overlay.is-hud-hidden {
+  opacity: 0 !important;
+}
+
+.hud-binocular-ring {
+  position: relative;
+  width: min(76vmin, 540px);
+  height: min(76vmin, 540px);
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 232, 196, 0.34);
+  box-shadow:
+    0 0 0 9999px rgba(6, 9, 14, 0.36),
+    inset 0 0 42px rgba(0, 0, 0, 0.42);
+}
+
+.hud-binocular-reticle {
+  position: absolute;
+  inset: 0;
+}
+
+.hud-binocular-reticle::before,
+.hud-binocular-reticle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.hud-binocular-reticle::before {
+  width: 24px;
+  height: 1px;
+  background: rgba(255, 236, 200, 0.34);
+}
+
+.hud-binocular-reticle::after {
+  width: 1px;
+  height: 24px;
+  background: rgba(255, 236, 200, 0.34);
+}
+
+.hud-binocular-badge {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(12, 15, 22, 0.56);
+  border: 1px solid rgba(255, 224, 178, 0.24);
+  color: rgba(255, 238, 208, 0.92);
+  font-family: 'JetBrains Mono', 'Roboto Mono', ui-monospace, SFMono-Regular, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
 /* Multi-Touch Controls Layer */
 .touch-controls-layer {
   position: absolute;

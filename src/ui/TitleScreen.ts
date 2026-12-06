@@ -1,4 +1,5 @@
 import type { FxMode } from '../core/Engine';
+import type { CameraViewMode } from '../player/ThirdPersonCamera';
 import type { TimePreset } from '../world/AtmosphereSystem';
 import type { ZoneName } from '../world/Terrain';
 import type { WeatherMode } from '../world/WeatherSystem';
@@ -20,6 +21,7 @@ export interface SettingsSnapshot {
   timePreset: TimePreset;
   weatherMode: WeatherMode;
   showFps: boolean;
+  cameraMode: CameraViewMode;
 }
 
 export interface TitleScreenCallbacks {
@@ -36,6 +38,7 @@ export interface TitleScreenCallbacks {
   onSelectTimePreset: (preset: TimePreset) => void;
   onSelectWeatherMode: (mode: WeatherMode) => void;
   onToggleShowFps: () => void;
+  onToggleCameraMode: () => void;
   onEnterPhotoMode: () => void;
   onReturnToTitle: () => void;
   onSettingsPauseChange: (open: boolean) => void;
@@ -94,6 +97,7 @@ export class TitleScreen {
   private readonly weatherButtons = new Map<WeatherMode, HTMLButtonElement>();
   private readonly fxButtons = new Map<FxMode, HTMLButtonElement>();
   private readonly showFpsBtn: HTMLButtonElement;
+  private readonly cameraModeBtn: HTMLButtonElement;
   private readonly sensitivitySlider: HTMLInputElement;
   private readonly sensitivityValueEl: HTMLSpanElement;
   private readonly settingsMuteBtn: HTMLButtonElement;
@@ -137,7 +141,7 @@ export class TitleScreen {
 
     const versionPill = document.createElement('span');
     versionPill.className = 'title-version-pill';
-    versionPill.textContent = 'TENGAH ISLAND • v1.3.0';
+    versionPill.textContent = 'TENGAH ISLAND • v1.4.0';
 
     const actions = document.createElement('div');
     actions.className = 'title-actions';
@@ -200,7 +204,7 @@ export class TitleScreen {
 
     const versionTag = document.createElement('span');
     versionTag.className = 'settings-version-tag';
-    versionTag.textContent = 'TENGAH ISLAND • v1.3.0';
+    versionTag.textContent = 'TENGAH ISLAND • v1.4.0';
 
     headerTitleWrap.append(headerTitle, versionTag);
 
@@ -323,6 +327,23 @@ export class TitleScreen {
     this.showFpsBtn.setAttribute('aria-pressed', 'false');
 
     fpsGroup.append(fpsLabel, this.showFpsBtn);
+
+    // Camera Perspective Toggle (3rd-Person / 1st-Person)
+    const cameraModeGroup = document.createElement('div');
+    cameraModeGroup.className = 'settings-group settings-row-between';
+
+    const cameraModeLabel = document.createElement('span');
+    cameraModeLabel.className = 'settings-label';
+    cameraModeLabel.textContent = 'Camera Perspective';
+
+    this.cameraModeBtn = document.createElement('button');
+    this.cameraModeBtn.id = 'settings-camera-mode-btn';
+    this.cameraModeBtn.type = 'button';
+    this.cameraModeBtn.className = 'settings-toggle-btn is-muted touch-control-interactive';
+    this.cameraModeBtn.textContent = '🎥 3rd-Person';
+    this.cameraModeBtn.setAttribute('aria-pressed', 'false');
+
+    cameraModeGroup.append(cameraModeLabel, this.cameraModeBtn);
 
     // Touch Look Sensitivity Slider (0.5x – 2.0x)
     const sensGroup = document.createElement('div');
@@ -479,6 +500,7 @@ export class TitleScreen {
       weatherGroup,
       fxGroup,
       fpsGroup,
+      cameraModeGroup,
       sensGroup,
       audioGroup,
       musicGroup,
@@ -506,6 +528,7 @@ export class TitleScreen {
     weatherSegmented.addEventListener('click', this.onWeatherSegmentClick);
     fxSegmented.addEventListener('click', this.onFxSegmentClick);
     this.showFpsBtn.addEventListener('click', this.onShowFpsClick);
+    this.cameraModeBtn.addEventListener('click', this.onCameraModeClick);
     this.sensitivitySlider.addEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.addEventListener('click', this.onSettingsMuteClick);
     this.musicSlider.addEventListener('input', this.onMusicInput);
@@ -626,6 +649,11 @@ export class TitleScreen {
     this.showFpsBtn.classList.toggle('is-muted', !snapshot.showFps);
     this.showFpsBtn.setAttribute('aria-pressed', snapshot.showFps ? 'true' : 'false');
 
+    const isFirstPerson = snapshot.cameraMode === 'first';
+    this.cameraModeBtn.textContent = isFirstPerson ? '👁️ 1st-Person' : '🎥 3rd-Person';
+    this.cameraModeBtn.classList.toggle('is-muted', !isFirstPerson);
+    this.cameraModeBtn.setAttribute('aria-pressed', isFirstPerson ? 'true' : 'false');
+
     for (const [preset, btn] of this.timeButtons.entries()) {
       const active = preset === snapshot.timePreset;
       btn.classList.toggle('is-active', active);
@@ -669,6 +697,7 @@ export class TitleScreen {
     this.weatherSegmentedRef.removeEventListener('click', this.onWeatherSegmentClick);
     this.fxSegmentedRef.removeEventListener('click', this.onFxSegmentClick);
     this.showFpsBtn.removeEventListener('click', this.onShowFpsClick);
+    this.cameraModeBtn.removeEventListener('click', this.onCameraModeClick);
     this.sensitivitySlider.removeEventListener('input', this.onSensitivityInput);
     this.settingsMuteBtn.removeEventListener('click', this.onSettingsMuteClick);
     this.musicSlider.removeEventListener('input', this.onMusicInput);
@@ -823,6 +852,11 @@ export class TitleScreen {
   private readonly onShowFpsClick = (e: MouseEvent): void => {
     e.stopPropagation();
     this.callbacks.onToggleShowFps();
+  };
+
+  private readonly onCameraModeClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.callbacks.onToggleCameraMode();
   };
 
   private readonly onSensitivityInput = (): void => {

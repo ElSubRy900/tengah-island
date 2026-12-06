@@ -1,4 +1,5 @@
 import type { FxMode } from '../core/Engine';
+import type { CameraViewMode } from '../player/ThirdPersonCamera';
 import type { TimePreset } from '../world/AtmosphereSystem';
 import type { WeatherMode } from '../world/WeatherSystem';
 import type { ConsumableType, CraftingMaterialType } from './SurvivalTypes';
@@ -41,6 +42,7 @@ export interface GameSettingsData {
   sfxVolume: number;
   fxMode: FxMode;
   showFps: boolean;
+  cameraMode: CameraViewMode;
 }
 
 export interface SavedGameData {
@@ -400,6 +402,7 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
     sfxVolume: 0.85,
     fxMode: '120hz',
     showFps: false,
+    cameraMode: 'third',
   };
 
   try {
@@ -439,7 +442,10 @@ export function loadGameSettings(fallbackAudioMuted = false): GameSettingsData {
     const showFps =
       typeof record.showFps === 'boolean' ? record.showFps : defaults.showFps;
 
-    return { lookSensitivity, audioMuted, musicVolume, sfxVolume, fxMode, showFps };
+    const cameraMode: CameraViewMode =
+      record.cameraMode === 'first' ? 'first' : defaults.cameraMode;
+
+    return { lookSensitivity, audioMuted, musicVolume, sfxVolume, fxMode, showFps, cameraMode };
   } catch {
     return defaults;
   }
@@ -457,6 +463,7 @@ export function writeGameSettings(settings: GameSettingsData): void {
       sfxVolume: Math.max(0, Math.min(1, Math.round(settings.sfxVolume * 100) / 100)),
       fxMode: VALID_FX_MODES.has(settings.fxMode) ? settings.fxMode : '120hz',
       showFps: settings.showFps === true,
+      cameraMode: settings.cameraMode === 'first' ? 'first' : 'third',
     };
     window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
   } catch {

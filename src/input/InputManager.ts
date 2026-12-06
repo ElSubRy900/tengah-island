@@ -7,6 +7,8 @@ export interface InputCallbacks {
   onToggleMute?: () => void;
   onTogglePhotoMode?: () => void;
   onPhotoModeTapExit?: () => void;
+  onToggleCameraView?: () => void;
+  onToggleBinoculars?: () => void;
   onEscape?: () => void;
 }
 
@@ -362,6 +364,19 @@ export class InputManager {
 
     if (this.gameplayPaused || this.photoModeActive) {
       return;
+    }
+
+    if (!e.repeat) {
+      if (e.code === 'KeyV') {
+        e.preventDefault();
+        this.callbacks.onToggleCameraView?.();
+        return;
+      }
+      if (e.code === 'KeyZ') {
+        e.preventDefault();
+        this.callbacks.onToggleBinoculars?.();
+        return;
+      }
     }
 
     if (

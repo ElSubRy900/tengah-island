@@ -103,6 +103,7 @@ export class SurvivorMesh {
   private activeGlbState: SurvivorAnimState | null = null;
   private activeGlbAction: THREE.AnimationAction | null = null;
   private glbActionsByState: Partial<Record<SurvivorAnimState, THREE.AnimationAction>> = {};
+  private bodyVisible = true;
 
   constructor() {
     this.root.name = 'SurvivorCharacter';
@@ -509,6 +510,7 @@ export class SurvivorMesh {
     asset.scene.rotation.set(0, yawOffset, 0);
 
     this.proceduralGroup.visible = false;
+    asset.scene.visible = this.bodyVisible;
     this.root.add(asset.scene);
 
     const handBone = findRightHandBone(asset.scene);
@@ -520,6 +522,18 @@ export class SurvivorMesh {
       this.torchMount.position.set(-0.22, 1.15, 0.24);
       this.torchMount.rotation.set(0, 0, 0);
       asset.scene.add(this.torchMount);
+    }
+  }
+
+  public setBodyVisible(visible: boolean): void {
+    if (this.bodyVisible === visible) {
+      return;
+    }
+    this.bodyVisible = visible;
+    if (this.glbAsset) {
+      this.glbAsset.scene.visible = visible;
+    } else {
+      this.proceduralGroup.visible = visible;
     }
   }
 

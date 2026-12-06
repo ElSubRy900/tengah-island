@@ -4,10 +4,13 @@ import {
   mergeAndDisposeParts,
 } from './GeometryUtils';
 import {
+  LIGHTHOUSE_POS,
+  RADIO_TOWER_POS,
   SHIPWRECK_POS,
   STREAM_SAMPLES,
   WATER_LEVEL,
   getTerrainHeight,
+  isInStreamChannel,
   isOnPier,
   sampleStreamChannel,
 } from './Terrain';
@@ -64,10 +67,58 @@ interface FishAgent {
   yaw: number;
 }
 
+interface TurtleAgent {
+  centerX: number;
+  centerZ: number;
+  radiusX: number;
+  radiusZ: number;
+  baseDepthY: number;
+  speed: number;
+  phase: number;
+  scale: number;
+  fleeBoost: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+}
+
+interface DeerAgent {
+  homeX: number;
+  homeZ: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  moveDirX: number;
+  moveDirZ: number;
+  state: 'idle' | 'graze' | 'wander' | 'trot';
+  stateTimer: number;
+  gaitPhase: number;
+  neckPitch: number;
+  neckYaw: number;
+  scale: number;
+  phase: number;
+  hasAntlers: boolean;
+}
+
 const CRAB_FLEE_DIST_SQ = 3.5 * 3.5;
 const CRAB_UPDATE_RADIUS_SQ = 75 * 75;
 const BUTTERFLY_UPDATE_RADIUS_SQ = 70 * 70;
 const FISH_UPDATE_RADIUS_SQ = 80 * 80;
+const TURTLE_FLEE_DIST_SQ = 5.0 * 5.0;
+const TURTLE_UPDATE_RADIUS_SQ = 155 * 155;
+const DEER_FLEE_DIST_SQ = 7.0 * 7.0;
+const DEER_UPDATE_RADIUS_SQ = 175 * 175;
+
+const DEER_LEG_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
+  [0.135, 0.82, 0.305], // Front-left
+  [-0.135, 0.82, 0.305], // Front-right
+  [0.125, 0.82, -0.315], // Rear-left
+  [-0.125, 0.82, -0.315], // Rear-right
+];
 
 function seededRand(seed: number): number {
   const v = Math.sin(seed * 91.731 + 47.19) * 43758.5453123;
@@ -199,6 +250,231 @@ function createFishGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+function createTurtleBodyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const push = (geo: THREE.BufferGeometry, colorHex: number): void => {
+    applyConstantVertexColor(geo, colorHex);
+    parts.push(geo);
+  };
+
+  // Sculpted domed olive-emerald carapace aligned along +Z
+  const carapace = new THREE.SphereGeometry(0.24, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  carapace.scale(1.08, 0.56, 1.38);
+  carapace.translate(0, 0.015, 0);
+  push(carapace, 0x3b6e44);
+
+  // Warm carapace rim & dorsal scute ridge
+  const rim = new THREE.CylinderGeometry(0.265, 0.275, 0.04, 10);
+  rim.scale(1.06, 1.0, 1.34);
+  rim.translate(0, 0.015, 0);
+  push(rim, 0x627c44);
+
+  const crest = new THREE.BoxGeometry(0.11, 0.045, 0.34);
+  crest.translate(0, 0.132, -0.01);
+  push(crest, 0x2c5634);
+
+  // Sand-cream plastron underside
+  const plastron = new THREE.SphereGeometry(0.22, 8, 5);
+  plastron.scale(1.0, 0.24, 1.24);
+  plastron.translate(0, -0.015, 0);
+  push(plastron, 0xd4c295);
+
+  // Neck + rounded sea-turtle head + dark eye beads (+Z forward)
+  const neck = new THREE.CylinderGeometry(0.05, 0.062, 0.14, 7);
+  neck.rotateX(Math.PI / 2 - 0.12);
+  neck.translate(0, 0.02, 0.32);
+  push(neck, 0x527a4d);
+
+  const head = new THREE.SphereGeometry(0.068, 7, 6);
+  head.scale(0.88, 0.78, 1.18);
+  head.translate(0, 0.032, 0.41);
+  push(head, 0x4d7649);
+
+  for (const side of [-1, 1] as const) {
+    const eye = new THREE.SphereGeometry(0.014, 5, 4);
+    eye.translate(side * 0.046, 0.046, 0.435);
+    push(eye, 0x181b1f);
+
+    // Trailing hind flippers
+    const hind = new THREE.BoxGeometry(0.1, 0.02, 0.15);
+    hind.rotateY(side * -0.45);
+    hind.translate(side * 0.15, -0.012, -0.32);
+    push(hind, 0x436b43);
+  }
+
+  const tail = new THREE.ConeGeometry(0.026, 0.09, 5);
+  tail.rotateX(-Math.PI / 2);
+  tail.translate(0, 0.0, -0.34);
+  push(tail, 0x436b43);
+
+  const merged = mergeAndDisposeParts(parts, { keepUv: false, keepColor: true });
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function createTurtleFlipperGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const push = (geo: THREE.BufferGeometry, colorHex: number): void => {
+    applyConstantVertexColor(geo, colorHex);
+    parts.push(geo);
+  };
+
+  // Hinged cleanly at (0, 0, 0) shoulder joint
+  const blade = new THREE.BoxGeometry(0.28, 0.022, 0.105);
+  blade.translate(side * 0.14, 0, -0.02);
+  blade.rotateY(side * -0.34);
+  push(blade, 0x446d44);
+
+  const tip = new THREE.ConeGeometry(0.042, 0.13, 5);
+  tip.rotateZ(side * -Math.PI * 0.5);
+  tip.scale(1.0, 0.35, 1.0);
+  tip.translate(side * 0.28, 0, -0.095);
+  push(tip, 0x5c8557);
+
+  const merged = mergeAndDisposeParts(parts, { keepUv: false, keepColor: true });
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function createDeerBodyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const push = (geo: THREE.BufferGeometry, colorHex: number): void => {
+    applyConstantVertexColor(geo, colorHex);
+    parts.push(geo);
+  };
+
+  // Sculpted tawny-russet torso centered around y = 0.88 (legs from y = 0.82 down to 0)
+  const barrel = new THREE.CapsuleGeometry(0.18, 0.58, 6, 10);
+  barrel.rotateX(Math.PI / 2);
+  barrel.scale(0.92, 1.04, 1.0);
+  barrel.translate(0, 0.89, 0.0);
+  push(barrel, 0xa26a40);
+
+  // Warm darker dorsal stripe
+  const backRidge = new THREE.CapsuleGeometry(0.11, 0.52, 5, 8);
+  backRidge.rotateX(Math.PI / 2);
+  backRidge.scale(0.9, 0.65, 1.0);
+  backRidge.translate(0, 1.01, -0.02);
+  push(backRidge, 0x875431);
+
+  // Cream chest & soft underbelly
+  const belly = new THREE.CapsuleGeometry(0.13, 0.48, 5, 8);
+  belly.rotateX(Math.PI / 2);
+  belly.scale(0.84, 0.72, 1.0);
+  belly.translate(0, 0.78, 0.04);
+  push(belly, 0xe8dac3);
+
+  // Sculpted haunches & shoulders
+  const chest = new THREE.SphereGeometry(0.175, 8, 6);
+  chest.scale(0.88, 1.06, 1.0);
+  chest.translate(0, 0.9, 0.28);
+  push(chest, 0xa87045);
+
+  const rump = new THREE.SphereGeometry(0.18, 8, 6);
+  rump.scale(0.9, 1.02, 1.04);
+  rump.translate(0, 0.9, -0.29);
+  push(rump, 0x9b633b);
+
+  // White-trimmed short tail
+  const tail = new THREE.ConeGeometry(0.046, 0.16, 6);
+  tail.rotateX(-Math.PI * 0.74);
+  tail.translate(0, 0.95, -0.49);
+  push(tail, 0xf2ece1);
+
+  const merged = mergeAndDisposeParts(parts, { keepUv: false, keepColor: true });
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function createDeerHeadNeckGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const push = (geo: THREE.BufferGeometry, colorHex: number): void => {
+    applyConstantVertexColor(geo, colorHex);
+    parts.push(geo);
+  };
+
+  // Hinged at chest/neck base (0, 0, 0) so pitching positive dips head smoothly to graze!
+  const neck = new THREE.CylinderGeometry(0.078, 0.115, 0.42, 8);
+  neck.rotateX(0.32);
+  neck.translate(0, 0.2, 0.08);
+  push(neck, 0xa46c42);
+
+  const throat = new THREE.CylinderGeometry(0.056, 0.082, 0.36, 7);
+  throat.rotateX(0.32);
+  throat.translate(0, 0.18, 0.125);
+  push(throat, 0xe8dac3);
+
+  // Head & tapered muzzle
+  const skull = new THREE.SphereGeometry(0.094, 8, 6);
+  skull.scale(0.84, 0.88, 1.15);
+  skull.translate(0, 0.41, 0.19);
+  push(skull, 0xa66e43);
+
+  const muzzle = new THREE.CylinderGeometry(0.042, 0.066, 0.16, 7);
+  muzzle.rotateX(Math.PI / 2 + 0.18);
+  muzzle.translate(0, 0.38, 0.31);
+  push(muzzle, 0xb0784d);
+
+  const nose = new THREE.SphereGeometry(0.028, 6, 5);
+  nose.translate(0, 0.368, 0.39);
+  push(nose, 0x1d1816);
+
+  for (const side of [-1, 1] as const) {
+    const eye = new THREE.SphereGeometry(0.017, 5, 4);
+    eye.translate(side * 0.066, 0.432, 0.23);
+    push(eye, 0x181412);
+
+    // Tall alert ears
+    const ear = new THREE.ConeGeometry(0.036, 0.145, 5);
+    ear.rotateZ(side * -0.48);
+    ear.rotateX(-0.22);
+    ear.translate(side * 0.095, 0.505, 0.13);
+    push(ear, 0xa66f45);
+
+    // Graceful forked tropical antlers
+    const beam = new THREE.CylinderGeometry(0.011, 0.016, 0.24, 5);
+    beam.rotateZ(side * -0.24);
+    beam.rotateX(-0.18);
+    beam.translate(side * 0.072, 0.58, 0.145);
+    push(beam, 0x5c4430);
+
+    const tine = new THREE.CylinderGeometry(0.008, 0.012, 0.11, 5);
+    tine.rotateZ(side * -0.1);
+    tine.rotateX(0.45);
+    tine.translate(side * 0.095, 0.62, 0.195);
+    push(tine, 0x6b513b);
+  }
+
+  const merged = mergeAndDisposeParts(parts, { keepUv: false, keepColor: true });
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function createDeerLegGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const push = (geo: THREE.BufferGeometry, colorHex: number): void => {
+    applyConstantVertexColor(geo, colorHex);
+    parts.push(geo);
+  };
+
+  // Hinged at hip/shoulder (0, 0, 0), extending down -0.82m to touch ground cleanly
+  const upperLeg = new THREE.CylinderGeometry(0.056, 0.042, 0.34, 7);
+  upperLeg.translate(0, -0.17, 0);
+  push(upperLeg, 0x9b653c);
+
+  const lowerLeg = new THREE.CylinderGeometry(0.034, 0.025, 0.42, 7);
+  lowerLeg.translate(0, -0.55, 0);
+  push(lowerLeg, 0x855331);
+
+  const hoof = new THREE.CylinderGeometry(0.028, 0.032, 0.06, 6);
+  hoof.translate(0, -0.79, 0.01);
+  push(hoof, 0x25201d);
+
+  const merged = mergeAndDisposeParts(parts, { keepUv: false, keepColor: true });
+  merged.computeBoundingSphere();
+  return merged;
+}
+
 export class WildlifeSystem {
   public readonly group = new THREE.Group();
 
@@ -206,6 +482,12 @@ export class WildlifeSystem {
   private readonly leftWingsMesh: THREE.InstancedMesh;
   private readonly rightWingsMesh: THREE.InstancedMesh;
   private readonly fishMesh: THREE.InstancedMesh;
+  private readonly turtleBodiesMesh: THREE.InstancedMesh;
+  private readonly turtleLeftFlippersMesh: THREE.InstancedMesh;
+  private readonly turtleRightFlippersMesh: THREE.InstancedMesh;
+  private readonly deerBodiesMesh: THREE.InstancedMesh;
+  private readonly deerHeadNecksMesh: THREE.InstancedMesh;
+  private readonly deerLegsMesh: THREE.InstancedMesh;
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -213,11 +495,18 @@ export class WildlifeSystem {
   private readonly crabs: CrabAgent[] = [];
   private readonly butterflies: ButterflyAgent[] = [];
   private readonly fishes: FishAgent[] = [];
+  private readonly turtles: TurtleAgent[] = [];
+  private readonly deer: DeerAgent[] = [];
 
   private butterflyVisibility = 1.0;
 
   private readonly dummy = new THREE.Object3D();
   private readonly streamPosScratch = new THREE.Vector3();
+  private readonly attachOffsetScratch = new THREE.Vector3();
+  private readonly bodyEulerScratch = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly bodyQuatScratch = new THREE.Quaternion();
+  private readonly localEulerScratch = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly localQuatScratch = new THREE.Quaternion();
 
   constructor() {
     this.group.name = 'TengahAmbientWildlife';
@@ -360,6 +649,125 @@ export class WildlifeSystem {
       this.fishMesh.instanceColor.needsUpdate = true;
     }
     this.group.add(this.fishMesh);
+
+    // 4. Coastal Sea Turtles (~7, carapace + animated left/right paddling flippers)
+    this.spawnTurtles();
+    const turtleBodyGeo = this.trackGeo(createTurtleBodyGeometry());
+    const turtleLeftFlipperGeo = this.trackGeo(createTurtleFlipperGeometry(1));
+    const turtleRightFlipperGeo = this.trackGeo(createTurtleFlipperGeometry(-1));
+    const turtleMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.42,
+        flatShading: true,
+      }),
+    );
+
+    const turtleCount = Math.max(1, this.turtles.length);
+    this.turtleBodiesMesh = new THREE.InstancedMesh(turtleBodyGeo, turtleMat, turtleCount);
+    this.turtleBodiesMesh.name = 'InstancedCoastalSeaTurtles';
+    this.turtleBodiesMesh.castShadow = false;
+    this.turtleBodiesMesh.receiveShadow = false;
+    this.turtleBodiesMesh.frustumCulled = false;
+    this.turtleBodiesMesh.renderOrder = 0;
+    this.turtleBodiesMesh.userData.ignoreCameraOcclusion = true;
+
+    this.turtleLeftFlippersMesh = new THREE.InstancedMesh(
+      turtleLeftFlipperGeo,
+      turtleMat,
+      turtleCount,
+    );
+    this.turtleLeftFlippersMesh.name = 'InstancedTurtleLeftFlippers';
+    this.turtleLeftFlippersMesh.castShadow = false;
+    this.turtleLeftFlippersMesh.receiveShadow = false;
+    this.turtleLeftFlippersMesh.frustumCulled = false;
+    this.turtleLeftFlippersMesh.renderOrder = 0;
+    this.turtleLeftFlippersMesh.userData.ignoreCameraOcclusion = true;
+
+    this.turtleRightFlippersMesh = new THREE.InstancedMesh(
+      turtleRightFlipperGeo,
+      turtleMat,
+      turtleCount,
+    );
+    this.turtleRightFlippersMesh.name = 'InstancedTurtleRightFlippers';
+    this.turtleRightFlippersMesh.castShadow = false;
+    this.turtleRightFlippersMesh.receiveShadow = false;
+    this.turtleRightFlippersMesh.frustumCulled = false;
+    this.turtleRightFlippersMesh.renderOrder = 0;
+    this.turtleRightFlippersMesh.userData.ignoreCameraOcclusion = true;
+
+    for (let i = 0; i < this.turtles.length; i += 1) {
+      const shade = 0.9 + seededRand(i * 19 + 5) * 0.14;
+      tint.setRGB(shade, Math.min(1, shade * 1.03), shade * 0.94);
+      this.turtleBodiesMesh.setColorAt(i, tint);
+      this.turtleLeftFlippersMesh.setColorAt(i, tint);
+      this.turtleRightFlippersMesh.setColorAt(i, tint);
+    }
+    this.applyInitialTurtleMatrices();
+    if (this.turtleBodiesMesh.instanceColor) this.turtleBodiesMesh.instanceColor.needsUpdate = true;
+    if (this.turtleLeftFlippersMesh.instanceColor) {
+      this.turtleLeftFlippersMesh.instanceColor.needsUpdate = true;
+    }
+    if (this.turtleRightFlippersMesh.instanceColor) {
+      this.turtleRightFlippersMesh.instanceColor.needsUpdate = true;
+    }
+    this.group.add(
+      this.turtleBodiesMesh,
+      this.turtleLeftFlippersMesh,
+      this.turtleRightFlippersMesh,
+    );
+
+    // 5. Shy Forest Deer (~7, body + articulated grazing head/neck + 4 trotting legs)
+    this.spawnDeer();
+    const deerBodyGeo = this.trackGeo(createDeerBodyGeometry());
+    const deerHeadNeckGeo = this.trackGeo(createDeerHeadNeckGeometry());
+    const deerLegGeo = this.trackGeo(createDeerLegGeometry());
+    const deerMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.72,
+        flatShading: true,
+      }),
+    );
+
+    const deerCount = Math.max(1, this.deer.length);
+    this.deerBodiesMesh = new THREE.InstancedMesh(deerBodyGeo, deerMat, deerCount);
+    this.deerBodiesMesh.name = 'InstancedForestDeerBodies';
+    this.deerBodiesMesh.castShadow = false;
+    this.deerBodiesMesh.receiveShadow = true;
+    this.deerBodiesMesh.frustumCulled = false;
+    this.deerBodiesMesh.userData.ignoreCameraOcclusion = true;
+
+    this.deerHeadNecksMesh = new THREE.InstancedMesh(deerHeadNeckGeo, deerMat, deerCount);
+    this.deerHeadNecksMesh.name = 'InstancedForestDeerHeads';
+    this.deerHeadNecksMesh.castShadow = false;
+    this.deerHeadNecksMesh.receiveShadow = true;
+    this.deerHeadNecksMesh.frustumCulled = false;
+    this.deerHeadNecksMesh.userData.ignoreCameraOcclusion = true;
+
+    this.deerLegsMesh = new THREE.InstancedMesh(deerLegGeo, deerMat, deerCount * 4);
+    this.deerLegsMesh.name = 'InstancedForestDeerLegs';
+    this.deerLegsMesh.castShadow = false;
+    this.deerLegsMesh.receiveShadow = true;
+    this.deerLegsMesh.frustumCulled = false;
+    this.deerLegsMesh.userData.ignoreCameraOcclusion = true;
+
+    for (let i = 0; i < this.deer.length; i += 1) {
+      const coatShift = 0.88 + seededRand(i * 23 + 7) * 0.16;
+      tint.setRGB(Math.min(1, coatShift * 1.04), coatShift, coatShift * 0.93);
+      this.deerBodiesMesh.setColorAt(i, tint);
+      this.deerHeadNecksMesh.setColorAt(i, tint);
+      for (let l = 0; l < 4; l += 1) {
+        this.deerLegsMesh.setColorAt(i * 4 + l, tint);
+      }
+    }
+    this.applyInitialDeerMatrices();
+    if (this.deerBodiesMesh.instanceColor) this.deerBodiesMesh.instanceColor.needsUpdate = true;
+    if (this.deerHeadNecksMesh.instanceColor) {
+      this.deerHeadNecksMesh.instanceColor.needsUpdate = true;
+    }
+    if (this.deerLegsMesh.instanceColor) this.deerLegsMesh.instanceColor.needsUpdate = true;
+    this.group.add(this.deerBodiesMesh, this.deerHeadNecksMesh, this.deerLegsMesh);
   }
 
   public update(
@@ -375,6 +783,8 @@ export class WildlifeSystem {
     this.updateCrabs(dt, elapsedSeconds, px, pz);
     this.updateButterflies(dt, elapsedSeconds, px, pz, rainIntensity);
     this.updateFish(dt, elapsedSeconds, px, pz);
+    this.updateTurtles(dt, elapsedSeconds, px, pz);
+    this.updateDeer(dt, elapsedSeconds, px, pz);
   }
 
   public dispose(): void {
@@ -383,6 +793,12 @@ export class WildlifeSystem {
     this.leftWingsMesh.dispose();
     this.rightWingsMesh.dispose();
     this.fishMesh.dispose();
+    this.turtleBodiesMesh.dispose();
+    this.turtleLeftFlippersMesh.dispose();
+    this.turtleRightFlippersMesh.dispose();
+    this.deerBodiesMesh.dispose();
+    this.deerHeadNecksMesh.dispose();
+    this.deerLegsMesh.dispose();
 
     for (let i = 0; i < this.geometries.length; i += 1) {
       this.geometries[i].dispose();
@@ -395,6 +811,8 @@ export class WildlifeSystem {
     this.crabs.length = 0;
     this.butterflies.length = 0;
     this.fishes.length = 0;
+    this.turtles.length = 0;
+    this.deer.length = 0;
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -422,6 +840,67 @@ export class WildlifeSystem {
         }
         const y = getTerrainHeight(x, z);
         if (y >= 0.16 && y <= 1.18) {
+          return { x, y, z };
+        }
+      }
+    }
+    return null;
+  }
+
+  private findShallowWaterSpot(
+    seedX: number,
+    seedZ: number,
+  ): { x: number; bedY: number; z: number } | null {
+    for (let r = 0; r <= 18; r += 3) {
+      const steps = r === 0 ? 1 : 8;
+      for (let s = 0; s < steps; s += 1) {
+        const a = (s / steps) * Math.PI * 2;
+        const x = seedX + Math.cos(a) * r;
+        const z = seedZ + Math.sin(a) * r;
+        if (isOnPier(x, z)) {
+          continue;
+        }
+        if (Math.hypot(x - SHIPWRECK_POS.x, z - SHIPWRECK_POS.z) < 13.0) {
+          continue;
+        }
+        const bedY = getTerrainHeight(x, z);
+        if (bedY <= -0.58 && bedY >= -3.4) {
+          return { x, bedY, z };
+        }
+      }
+    }
+    return null;
+  }
+
+  private findDeerClearingSpot(
+    seedX: number,
+    seedZ: number,
+  ): { x: number; y: number; z: number } | null {
+    for (let r = 0; r <= 18; r += 3) {
+      const steps = r === 0 ? 1 : 8;
+      for (let s = 0; s < steps; s += 1) {
+        const a = (s / steps) * Math.PI * 2;
+        const x = seedX + Math.cos(a) * r;
+        const z = seedZ + Math.sin(a) * r;
+        if (Math.abs(x) < 58 && Math.abs(z) < 62) {
+          continue;
+        }
+        if (isInStreamChannel(x, z, 7.5)) {
+          continue;
+        }
+        if (Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z) < 18) {
+          continue;
+        }
+        if (Math.hypot(x - RADIO_TOWER_POS.x, z - RADIO_TOWER_POS.z) < 18) {
+          continue;
+        }
+        const y = getTerrainHeight(x, z);
+        if (y < 2.1 || y > 22.0) {
+          continue;
+        }
+        const slopeX = Math.abs(getTerrainHeight(x + 2, z) - y) * 0.5;
+        const slopeZ = Math.abs(getTerrainHeight(x, z + 2) - y) * 0.5;
+        if (Math.max(slopeX, slopeZ) <= 0.36) {
           return { x, y, z };
         }
       }
@@ -594,6 +1073,219 @@ export class WildlifeSystem {
         z: s.z + s.nz * lane,
         yaw: 0,
       });
+    }
+  }
+
+  private spawnTurtles(): void {
+    const seeds: Array<[number, number, number, number]> = [
+      // Harbor Pier shallow bay
+      [-18, 102, 4.4, 3.8],
+      [20, 104, 4.8, 3.8],
+      [-22, 108, 4.2, 3.6],
+      // Shipwreck Cove clear shallows
+      [-136, 114, 5.2, 4.0],
+      [-106, 118, 4.6, 3.8],
+      // Coastal Shoreline coves
+      [142, 142, 4.8, 4.0],
+      [152, 112, 4.8, 4.0],
+    ];
+
+    for (let i = 0; i < seeds.length; i += 1) {
+      const [sx, sz, rx, rz] = seeds[i];
+      const spot = this.findShallowWaterSpot(sx, sz);
+      if (!spot) {
+        continue;
+      }
+      const phase = seededRand(i * 29 + 1) * Math.PI * 2;
+      const depthY = Math.max(spot.bedY + 0.24, WATER_LEVEL - 0.26 - seededRand(i * 29 + 2) * 0.22);
+      const startX = spot.x + Math.cos(phase) * rx * 0.5;
+      const startZ = spot.z + Math.sin(phase) * rz * 0.5;
+      this.turtles.push({
+        centerX: spot.x,
+        centerZ: spot.z,
+        radiusX: rx,
+        radiusZ: rz,
+        baseDepthY: depthY,
+        speed: 0.32 + seededRand(i * 29 + 3) * 0.16,
+        phase,
+        scale: 0.92 + seededRand(i * 29 + 4) * 0.28,
+        fleeBoost: 0,
+        x: startX,
+        y: depthY,
+        z: startZ,
+        yaw: phase + Math.PI * 0.5,
+        pitch: 0,
+        roll: 0,
+      });
+    }
+  }
+
+  private spawnDeer(): void {
+    const seeds: Array<[number, number]> = [
+      // Rainforest Valley & adjacent glades
+      [84, -44],
+      [136, -18],
+      [92, 28],
+      [108, -72],
+      // Inland hillside clearings
+      [46, -98],
+      [-68, -86],
+      [-96, -16],
+    ];
+
+    for (let i = 0; i < seeds.length; i += 1) {
+      const [sx, sz] = seeds[i];
+      const spot = this.findDeerClearingSpot(sx, sz);
+      if (!spot) {
+        continue;
+      }
+      const yaw = seededRand(i * 31 + 1) * Math.PI * 2;
+      this.deer.push({
+        homeX: spot.x,
+        homeZ: spot.z,
+        x: spot.x,
+        y: spot.y,
+        z: spot.z,
+        yaw,
+        moveDirX: Math.sin(yaw),
+        moveDirZ: Math.cos(yaw),
+        state: i % 2 === 0 ? 'graze' : 'idle',
+        stateTimer: 1.5 + seededRand(i * 31 + 2) * 3.0,
+        gaitPhase: seededRand(i * 31 + 3) * Math.PI * 2,
+        neckPitch: i % 2 === 0 ? 1.05 : 0,
+        neckYaw: 0,
+        scale: 0.9 + seededRand(i * 31 + 4) * 0.22,
+        phase: seededRand(i * 31 + 5) * Math.PI * 2,
+        hasAntlers: i % 2 === 0,
+      });
+    }
+  }
+
+  private applyInitialTurtleMatrices(): void {
+    for (let i = 0; i < this.turtles.length; i += 1) {
+      this.writeTurtleInstanceMatrices(i, this.turtles[i], 0);
+    }
+    this.turtleBodiesMesh.instanceMatrix.needsUpdate = true;
+    this.turtleLeftFlippersMesh.instanceMatrix.needsUpdate = true;
+    this.turtleRightFlippersMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private writeTurtleInstanceMatrices(
+    index: number,
+    t: TurtleAgent,
+    elapsedSeconds: number,
+  ): void {
+    this.bodyEulerScratch.set(t.pitch, t.yaw, t.roll);
+    this.bodyQuatScratch.setFromEuler(this.bodyEulerScratch);
+
+    this.dummy.position.set(t.x, t.y, t.z);
+    this.dummy.quaternion.copy(this.bodyQuatScratch);
+    this.dummy.scale.setScalar(t.scale);
+    this.dummy.updateMatrix();
+    this.turtleBodiesMesh.setMatrixAt(index, this.dummy.matrix);
+
+    const strokePhase = elapsedSeconds * (3.1 + t.fleeBoost * 3.8) + t.phase;
+    const flapPitch = Math.sin(strokePhase) * 0.42;
+    const sweepYaw = Math.cos(strokePhase) * 0.36;
+
+    // Left front flipper (+X shoulder)
+    this.attachOffsetScratch
+      .set(0.21 * t.scale, 0.015 * t.scale, 0.14 * t.scale)
+      .applyQuaternion(this.bodyQuatScratch);
+    this.localEulerScratch.set(-0.08 + flapPitch * 0.4, sweepYaw, flapPitch);
+    this.localQuatScratch.setFromEuler(this.localEulerScratch);
+    this.dummy.position.set(
+      t.x + this.attachOffsetScratch.x,
+      t.y + this.attachOffsetScratch.y,
+      t.z + this.attachOffsetScratch.z,
+    );
+    this.dummy.quaternion.copy(this.bodyQuatScratch).multiply(this.localQuatScratch);
+    this.dummy.scale.setScalar(t.scale);
+    this.dummy.updateMatrix();
+    this.turtleLeftFlippersMesh.setMatrixAt(index, this.dummy.matrix);
+
+    // Right front flipper (-X shoulder)
+    this.attachOffsetScratch
+      .set(-0.21 * t.scale, 0.015 * t.scale, 0.14 * t.scale)
+      .applyQuaternion(this.bodyQuatScratch);
+    this.localEulerScratch.set(-0.08 + flapPitch * 0.4, -sweepYaw, -flapPitch);
+    this.localQuatScratch.setFromEuler(this.localEulerScratch);
+    this.dummy.position.set(
+      t.x + this.attachOffsetScratch.x,
+      t.y + this.attachOffsetScratch.y,
+      t.z + this.attachOffsetScratch.z,
+    );
+    this.dummy.quaternion.copy(this.bodyQuatScratch).multiply(this.localQuatScratch);
+    this.dummy.scale.setScalar(t.scale);
+    this.dummy.updateMatrix();
+    this.turtleRightFlippersMesh.setMatrixAt(index, this.dummy.matrix);
+  }
+
+  private applyInitialDeerMatrices(): void {
+    for (let i = 0; i < this.deer.length; i += 1) {
+      this.writeDeerInstanceMatrices(i, this.deer[i], 0);
+    }
+    this.deerBodiesMesh.instanceMatrix.needsUpdate = true;
+    this.deerHeadNecksMesh.instanceMatrix.needsUpdate = true;
+    this.deerLegsMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private writeDeerInstanceMatrices(index: number, d: DeerAgent, strideBounce: number): void {
+    const s = d.scale;
+    const bodyY = d.y + strideBounce;
+
+    this.bodyEulerScratch.set(0, d.yaw, 0);
+    this.bodyQuatScratch.setFromEuler(this.bodyEulerScratch);
+
+    // 1. Torso
+    this.dummy.position.set(d.x, bodyY, d.z);
+    this.dummy.quaternion.copy(this.bodyQuatScratch);
+    this.dummy.scale.setScalar(s);
+    this.dummy.updateMatrix();
+    this.deerBodiesMesh.setMatrixAt(index, this.dummy.matrix);
+
+    // 2. Articulated Neck & Head (chest hinge at (0, 1.0, 0.35))
+    this.attachOffsetScratch.set(0, 1.0 * s, 0.35 * s).applyQuaternion(this.bodyQuatScratch);
+    this.localEulerScratch.set(d.neckPitch, d.neckYaw, 0);
+    this.localQuatScratch.setFromEuler(this.localEulerScratch);
+    this.dummy.position.set(
+      d.x + this.attachOffsetScratch.x,
+      bodyY + this.attachOffsetScratch.y,
+      d.z + this.attachOffsetScratch.z,
+    );
+    this.dummy.quaternion.copy(this.bodyQuatScratch).multiply(this.localQuatScratch);
+    this.dummy.scale.set(
+      d.hasAntlers ? s : s * 0.94,
+      s,
+      s,
+    );
+    this.dummy.updateMatrix();
+    this.deerHeadNecksMesh.setMatrixAt(index, this.dummy.matrix);
+
+    // 3. Four Animated Legs (diagonal trotting phase pairs: FL+RR and FR+RL)
+    const swingAmp = d.state === 'trot' ? 0.56 : d.state === 'wander' ? 0.28 : 0;
+    const phaseA = Math.sin(d.gaitPhase) * swingAmp;
+    const phaseB = -phaseA;
+
+    for (let l = 0; l < 4; l += 1) {
+      const [ox, oy, oz] = DEER_LEG_OFFSETS[l];
+      const legSwing = l === 0 || l === 3 ? phaseA : phaseB;
+
+      this.attachOffsetScratch
+        .set(ox * s, oy * s, oz * s)
+        .applyQuaternion(this.bodyQuatScratch);
+      this.localEulerScratch.set(legSwing, 0, 0);
+      this.localQuatScratch.setFromEuler(this.localEulerScratch);
+
+      this.dummy.position.set(
+        d.x + this.attachOffsetScratch.x,
+        bodyY + this.attachOffsetScratch.y,
+        d.z + this.attachOffsetScratch.z,
+      );
+      this.dummy.quaternion.copy(this.bodyQuatScratch).multiply(this.localQuatScratch);
+      this.dummy.scale.setScalar(s);
+      this.dummy.updateMatrix();
+      this.deerLegsMesh.setMatrixAt(index * 4 + l, this.dummy.matrix);
     }
   }
 
@@ -885,6 +1577,213 @@ export class WildlifeSystem {
 
     if (anyUpdated) {
       this.fishMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private updateTurtles(
+    dt: number,
+    elapsedSeconds: number,
+    px: number,
+    pz: number,
+  ): void {
+    if (this.turtles.length === 0) {
+      return;
+    }
+
+    let anyUpdated = false;
+    for (let i = 0; i < this.turtles.length; i += 1) {
+      const t = this.turtles[i];
+      const dx = t.x - px;
+      const dz = t.z - pz;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > TURTLE_UPDATE_RADIUS_SQ) {
+        continue;
+      }
+      anyUpdated = true;
+
+      if (distSq < TURTLE_FLEE_DIST_SQ) {
+        t.fleeBoost = 1.05;
+      } else {
+        t.fleeBoost = Math.max(0, t.fleeBoost - dt * 0.7);
+      }
+
+      t.phase += t.speed * (1 + t.fleeBoost) * dt;
+      const nextX = t.centerX + Math.cos(t.phase) * t.radiusX;
+      const nextZ = t.centerZ + Math.sin(t.phase * 1.18 + 0.4) * t.radiusZ;
+
+      const bedY = getTerrainHeight(nextX, nextZ);
+      let targetX = nextX;
+      let targetZ = nextZ;
+      if (bedY > -0.45 || isOnPier(nextX, nextZ)) {
+        t.phase += 0.3;
+        targetX = t.x;
+        targetZ = t.z;
+      }
+
+      const surfaceRise = Math.sin(elapsedSeconds * 0.42 + t.phase) * 0.16;
+      const targetY = Math.max(
+        bedY + 0.22,
+        Math.min(WATER_LEVEL - 0.12, t.baseDepthY + surfaceRise),
+      );
+
+      const vx = targetX - t.x;
+      const vz = targetZ - t.z;
+      if (vx * vx + vz * vz > 1e-6) {
+        const targetYaw = Math.atan2(vx, vz);
+        let diff = targetYaw - t.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        t.yaw += diff * Math.min(1, dt * 4.5);
+        t.roll = THREE.MathUtils.damp(t.roll, THREE.MathUtils.clamp(-diff * 0.28, -0.22, 0.22), 5, dt);
+      } else {
+        t.roll = THREE.MathUtils.damp(t.roll, 0, 5, dt);
+      }
+
+      const targetPitch = -Math.sin(elapsedSeconds * 0.8 + t.phase) * 0.08;
+      t.pitch = THREE.MathUtils.damp(t.pitch, targetPitch, 5, dt);
+
+      t.x = targetX;
+      t.y = THREE.MathUtils.damp(t.y, targetY, 5, dt);
+      t.z = targetZ;
+
+      this.writeTurtleInstanceMatrices(i, t, elapsedSeconds);
+    }
+
+    if (anyUpdated) {
+      this.turtleBodiesMesh.instanceMatrix.needsUpdate = true;
+      this.turtleLeftFlippersMesh.instanceMatrix.needsUpdate = true;
+      this.turtleRightFlippersMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private updateDeer(
+    dt: number,
+    elapsedSeconds: number,
+    px: number,
+    pz: number,
+  ): void {
+    if (this.deer.length === 0) {
+      return;
+    }
+
+    let anyUpdated = false;
+    for (let i = 0; i < this.deer.length; i += 1) {
+      const d = this.deer[i];
+      const dxToPlayer = d.x - px;
+      const dzToPlayer = d.z - pz;
+      const distSq = dxToPlayer * dxToPlayer + dzToPlayer * dzToPlayer;
+
+      if (distSq > DEER_UPDATE_RADIUS_SQ) {
+        continue;
+      }
+      anyUpdated = true;
+
+      if (distSq < DEER_FLEE_DIST_SQ) {
+        const dist = Math.sqrt(distSq) || 0.001;
+        d.moveDirX = dxToPlayer / dist;
+        d.moveDirZ = dzToPlayer / dist;
+        d.state = 'trot';
+        d.stateTimer = 2.6;
+      } else {
+        d.stateTimer -= dt;
+        if (d.stateTimer <= 0) {
+          if (d.state === 'trot') {
+            d.state = 'idle';
+            d.stateTimer = 2.4 + seededRand(elapsedSeconds * 1.3 + i) * 2.2;
+          } else if (d.state === 'idle') {
+            const roll = seededRand(elapsedSeconds * 2.1 + i * 7);
+            if (roll < 0.55) {
+              d.state = 'graze';
+              d.stateTimer = 3.2 + seededRand(elapsedSeconds * 1.7 + i) * 2.6;
+            } else {
+              d.state = 'wander';
+              d.stateTimer = 2.8 + seededRand(elapsedSeconds * 2.7 + i) * 2.0;
+              const toHomeX = d.homeX - d.x;
+              const toHomeZ = d.homeZ - d.z;
+              const homeDist = Math.hypot(toHomeX, toHomeZ);
+              if (homeDist > 11.0) {
+                d.moveDirX = toHomeX / homeDist;
+                d.moveDirZ = toHomeZ / homeDist;
+              } else {
+                const randAngle = seededRand(elapsedSeconds * 3.7 + i * 5) * Math.PI * 2;
+                d.moveDirX = Math.sin(randAngle);
+                d.moveDirZ = Math.cos(randAngle);
+              }
+            }
+          } else {
+            d.state = 'idle';
+            d.stateTimer = 2.2 + seededRand(elapsedSeconds * 1.9 + i * 3) * 2.4;
+          }
+        }
+      }
+
+      let strideBounce = 0;
+      if (d.state === 'wander' || d.state === 'trot') {
+        const speed = d.state === 'trot' ? 3.75 : 1.15;
+        const stepX = d.x + d.moveDirX * speed * dt;
+        const stepZ = d.z + d.moveDirZ * speed * dt;
+        const stepY = getTerrainHeight(stepX, stepZ);
+        const insideTown = Math.abs(stepX) < 56 && Math.abs(stepZ) < 58;
+        const slope = Math.abs(stepY - d.y) / Math.max(0.05, speed * dt);
+
+        if (
+          stepY >= 1.35 &&
+          stepY <= 25.5 &&
+          !insideTown &&
+          !isInStreamChannel(stepX, stepZ, 5.5) &&
+          slope < 0.85
+        ) {
+          d.x = stepX;
+          d.z = stepZ;
+          d.y = stepY;
+        } else {
+          // Turn gently inward toward clearing center or reflect away from obstacle
+          const toHomeX = d.homeX - d.x;
+          const toHomeZ = d.homeZ - d.z;
+          const homeLen = Math.hypot(toHomeX, toHomeZ);
+          if (homeLen > 2.0) {
+            d.moveDirX = toHomeX / homeLen;
+            d.moveDirZ = toHomeZ / homeLen;
+          } else {
+            const rotX = -d.moveDirZ;
+            const rotZ = d.moveDirX;
+            d.moveDirX = rotX;
+            d.moveDirZ = rotZ;
+          }
+        }
+
+        const targetYaw = Math.atan2(d.moveDirX, d.moveDirZ);
+        let diff = targetYaw - d.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        d.yaw += diff * Math.min(1, dt * (d.state === 'trot' ? 9.5 : 5.0));
+
+        const gaitRate = d.state === 'trot' ? 11.2 : 5.4;
+        d.gaitPhase = (d.gaitPhase + dt * gaitRate) % (Math.PI * 2);
+        strideBounce = Math.abs(Math.sin(d.gaitPhase)) * (d.state === 'trot' ? 0.065 : 0.024);
+      } else {
+        d.gaitPhase = THREE.MathUtils.damp(d.gaitPhase, 0, 8, dt);
+      }
+
+      const targetNeckPitch =
+        d.state === 'graze'
+          ? 1.08 + Math.sin(elapsedSeconds * 3.4 + d.phase) * 0.09
+          : d.state === 'trot'
+            ? -0.08
+            : Math.sin(elapsedSeconds * 0.9 + d.phase) * 0.05;
+      const targetNeckYaw =
+        d.state === 'idle' ? Math.sin(elapsedSeconds * 0.85 + d.phase) * 0.34 : 0;
+
+      d.neckPitch = THREE.MathUtils.damp(d.neckPitch, targetNeckPitch, 6.5, dt);
+      d.neckYaw = THREE.MathUtils.damp(d.neckYaw, targetNeckYaw, 5.5, dt);
+
+      this.writeDeerInstanceMatrices(i, d, strideBounce);
+    }
+
+    if (anyUpdated) {
+      this.deerBodiesMesh.instanceMatrix.needsUpdate = true;
+      this.deerHeadNecksMesh.instanceMatrix.needsUpdate = true;
+      this.deerLegsMesh.instanceMatrix.needsUpdate = true;
     }
   }
 }

@@ -246,6 +246,18 @@ export class PlayerController {
     return this.seatedState;
   }
 
+  public get isGroundedState(): boolean {
+    return this.isGrounded;
+  }
+
+  public setBodyVisible(visible: boolean): void {
+    this.mesh.setBodyVisible(visible);
+  }
+
+  public getSeatedEyeY(): number {
+    return this.activeSeat ? this.activeSeat.y + 0.72 : this.position.y + 1.18;
+  }
+
   public sitAt(seat: SeatAnchor): void {
     if (this.isInVehicle) {
       return;
@@ -507,6 +519,7 @@ export class PlayerController {
     collisionWorld: CollisionWorld,
     canSprint = true,
     torchBatteryNorm = 1,
+    isFirstPerson = false,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
 
@@ -538,7 +551,10 @@ export class PlayerController {
             clampedTorchYaw,
             torchAimPitch,
           );
-          this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor, torchBatteryNorm);
+          if (!isFirstPerson) {
+            this.torch.setFirstPersonMeshVisible(false);
+            this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor, torchBatteryNorm);
+          }
           return;
         }
       } else {
@@ -632,8 +648,11 @@ export class PlayerController {
     this.velocity.x += (targetVx - this.velocity.x) * horizBlend;
     this.velocity.z += (targetVz - this.velocity.z) * horizBlend;
 
-    // Smooth shortest-angle yaw interpolation toward movement vector
-    if (wishLen > 1e-4 && clampedMag > 0.06) {
+    // In 1st-person align survivor yaw directly to camera gaze for true strafing & accurate map arrow;
+    // in 3rd-person smoothly interpolate yaw toward movement vector
+    if (isFirstPerson) {
+      this.yaw = Math.atan2(-sinCam, -cosCam);
+    } else if (wishLen > 1e-4 && clampedMag > 0.06) {
       const targetYaw = Math.atan2(wishX, wishZ);
       let diff = targetYaw - this.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -687,11 +706,13 @@ export class PlayerController {
       this.position.x += inwardX * (1.2 + excess * 3.2) * dt;
       this.position.z += inwardZ * (1.2 + excess * 3.2) * dt;
 
-      const inwardYaw = Math.atan2(inwardX, inwardZ);
-      let yawDiff = inwardYaw - this.yaw;
-      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
-      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-      this.yaw += yawDiff * Math.min(1, (1.8 + excess * 2.5) * dt);
+      if (!isFirstPerson) {
+        const inwardYaw = Math.atan2(inwardX, inwardZ);
+        let yawDiff = inwardYaw - this.yaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        this.yaw += yawDiff * Math.min(1, (1.8 + excess * 2.5) * dt);
+      }
       this.offshoreCurrentTriggered = true;
     }
 
@@ -874,6 +895,11 @@ export class PlayerController {
       torchAimPitch,
     );
 
+    if (isFirstPerson) {
+      return;
+    }
+
+    this.torch.setFirstPersonMeshVisible(false);
     if (this.isSwimmingState && horizSpeed > 0.4) {
       this.steadyTorchOriginScratch.set(
         this.position.x + Math.sin(this.yaw) * 0.42,
@@ -892,6 +918,31 @@ export class PlayerController {
     } else {
       this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor, torchBatteryNorm);
     }
+  }
+
+  public updateFirstPersonTorch(
+    deltaSeconds: number,
+    elapsedSeconds: number,
+    camera: THREE.PerspectiveCamera,
+    nightFactor: number,
+    batteryLevel: number,
+    binocularsActive: boolean,
+  ): void {
+    if (this.seatedState || this.isInVehicle) {
+      this.torch.setFirstPersonMeshVisible(false);
+      return;
+    }
+    const showHandheldMesh = !this.isSwimmingState && !binocularsActive;
+    this.torch.updateFirstPerson(
+      deltaSeconds,
+      elapsedSeconds,
+      camera,
+      nightFactor,
+      batteryLevel,
+      showHandheldMesh,
+      this.lastHorizSpeed,
+      this.actuallySprinting,
+    );
   }
 
   public dispose(): void {

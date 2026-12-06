@@ -1,9 +1,12 @@
+import type { CameraViewMode } from '../player/ThirdPersonCamera';
 import type { ZoneName } from '../world/Terrain';
 
 export interface HudCallbacks {
   onOpenBackpack?: () => void;
   onOpenMap?: () => void;
   onOpenSettings?: () => void;
+  onToggleCameraView?: () => void;
+  onToggleBinoculars?: () => void;
   onZoneDiscovered?: (zone: ZoneName) => void;
 }
 
@@ -39,8 +42,11 @@ export class HudOverlay {
 
   private readonly topRightContainer: HTMLDivElement;
   private readonly fpsElement: HTMLSpanElement;
+  private readonly binocularsButton: HTMLButtonElement;
+  private readonly cameraModeButton: HTMLButtonElement;
   private readonly settingsButton: HTMLButtonElement;
 
+  private readonly binocularOverlay: HTMLDivElement;
   private readonly hintElement: HTMLElement;
   private readonly photoHintElement: HTMLElement;
   private readonly zoneBannerElement: HTMLElement;
@@ -62,6 +68,8 @@ export class HudOverlay {
   private lastBagNotesRead = 0;
   private lastBagNotesTotal = 6;
   private lastNotesComplete = false;
+  private lastCameraMode: CameraViewMode = 'third';
+  private lastBinocularsActive = false;
   private lastStatsUpdateSec = -1;
   private hintStarted = false;
   private hintFadeTimeoutId: number | null = null;
@@ -158,7 +166,7 @@ export class HudOverlay {
 
     this.topLeftContainer.append(this.survivalPanel, bagRow, this.objectiveBar);
 
-    // 2. Ultra-Minimal Top-Right Corner: optional FPS pill + single compact ⚙️ icon button
+    // 2. Ultra-Minimal Top-Right Corner: optional FPS pill + 🔭 Binoculars (1st-person only) + 👁️ View Mode + ⚙️ Settings
     this.topRightContainer = document.createElement('div');
     this.topRightContainer.className = 'hud-top-right';
 
@@ -169,6 +177,23 @@ export class HudOverlay {
     this.fpsElement.textContent = '-- FPS';
     this.fpsElement.hidden = true;
 
+    this.binocularsButton = document.createElement('button');
+    this.binocularsButton.id = 'hud-binoculars-btn';
+    this.binocularsButton.type = 'button';
+    this.binocularsButton.className = 'hud-settings-fab hud-binoc-fab touch-control-interactive';
+    this.binocularsButton.setAttribute('aria-label', 'Toggle binoculars zoom (Z)');
+    this.binocularsButton.setAttribute('aria-pressed', 'false');
+    this.binocularsButton.textContent = '🔭';
+    this.binocularsButton.hidden = true;
+
+    this.cameraModeButton = document.createElement('button');
+    this.cameraModeButton.id = 'hud-camera-mode-btn';
+    this.cameraModeButton.type = 'button';
+    this.cameraModeButton.className = 'hud-settings-fab hud-cam-fab touch-control-interactive';
+    this.cameraModeButton.setAttribute('aria-label', 'Switch to 1st-Person view (V)');
+    this.cameraModeButton.setAttribute('aria-pressed', 'false');
+    this.cameraModeButton.textContent = '👁️';
+
     this.settingsButton = document.createElement('button');
     this.settingsButton.id = 'hud-settings-btn';
     this.settingsButton.type = 'button';
@@ -176,7 +201,31 @@ export class HudOverlay {
     this.settingsButton.setAttribute('aria-label', 'Open quick settings');
     this.settingsButton.textContent = '⚙️';
 
-    this.topRightContainer.append(this.fpsElement, this.settingsButton);
+    this.topRightContainer.append(
+      this.fpsElement,
+      this.binocularsButton,
+      this.cameraModeButton,
+      this.settingsButton,
+    );
+
+    // Sleek Binoculars Vignette Ring Overlay (visible only during 1st-person 🔭 optical zoom)
+    this.binocularOverlay = document.createElement('div');
+    this.binocularOverlay.id = 'hud-binocular-overlay';
+    this.binocularOverlay.className = 'hud-binocular-overlay';
+    this.binocularOverlay.setAttribute('aria-hidden', 'true');
+
+    const binoRing = document.createElement('div');
+    binoRing.className = 'hud-binocular-ring';
+
+    const binoReticle = document.createElement('div');
+    binoReticle.className = 'hud-binocular-reticle';
+
+    const binoBadge = document.createElement('span');
+    binoBadge.className = 'hud-binocular-badge';
+    binoBadge.textContent = '🔭 2.8×';
+
+    binoRing.append(binoReticle, binoBadge);
+    this.binocularOverlay.append(binoRing);
 
     // 3. First-visit zone discovery banner
     this.zoneBannerElement = document.createElement('div');
@@ -203,7 +252,7 @@ export class HudOverlay {
     this.hintElement.id = 'hud-controls-hint';
     this.hintElement.className = 'hud-controls-hint';
     this.hintElement.textContent =
-      'WASD Move • Drag Look • E Interact • M Map • B Bag • F Torch • P Photo';
+      'WASD Move • Drag Look • E Interact • V View • Z Zoom • M Map • B Bag • F Torch • P Photo';
     if (this.isTouchPrimary) {
       this.hintElement.hidden = true;
     }
@@ -215,6 +264,7 @@ export class HudOverlay {
     this.photoHintElement.textContent = 'Tap anywhere to exit Photo Mode';
 
     root.append(
+      this.binocularOverlay,
       this.topLeftContainer,
       this.topRightContainer,
       this.zoneBannerElement,
@@ -222,6 +272,10 @@ export class HudOverlay {
       this.photoHintElement,
     );
 
+    this.binocularsButton.addEventListener('pointerdown', this.onBinocularsPointerDown);
+    this.binocularsButton.addEventListener('keydown', this.onBinocularsKeyDown);
+    this.cameraModeButton.addEventListener('pointerdown', this.onCameraModePointerDown);
+    this.cameraModeButton.addEventListener('keydown', this.onCameraModeKeyDown);
     this.settingsButton.addEventListener('pointerdown', this.onSettingsPointerDown);
     this.settingsButton.addEventListener('keydown', this.onSettingsKeyDown);
     this.bagButton.addEventListener('pointerdown', this.onBagPointerDown);
@@ -235,6 +289,7 @@ export class HudOverlay {
     this.topLeftContainer.classList.toggle('is-hud-hidden', hidden);
     this.topRightContainer.classList.toggle('is-hud-hidden', hidden);
     this.zoneBannerElement.classList.toggle('is-hud-hidden', hidden);
+    this.binocularOverlay.classList.toggle('is-hud-hidden', hidden);
     this.hintElement.classList.toggle('is-hud-hidden', hidden || this.isTouchPrimary);
 
     if (hidden) {
@@ -245,6 +300,34 @@ export class HudOverlay {
     } else {
       this.wakeObjectiveHint();
     }
+  }
+
+  public setCameraMode(mode: CameraViewMode): void {
+    if (mode !== this.lastCameraMode) {
+      this.lastCameraMode = mode;
+      const isFirst = mode === 'first';
+      this.cameraModeButton.classList.toggle('is-active', isFirst);
+      this.cameraModeButton.setAttribute('aria-pressed', isFirst ? 'true' : 'false');
+      this.cameraModeButton.setAttribute(
+        'aria-label',
+        isFirst ? 'Switch to 3rd-Person view (V)' : 'Switch to 1st-Person view (V)',
+      );
+      this.binocularsButton.hidden = !isFirst;
+      if (!isFirst) {
+        this.setBinocularsActive(false);
+      }
+    }
+  }
+
+  public setBinocularsActive(active: boolean): void {
+    const effective = active && this.lastCameraMode === 'first';
+    if (effective === this.lastBinocularsActive) {
+      return;
+    }
+    this.lastBinocularsActive = effective;
+    this.binocularsButton.classList.toggle('is-active', effective);
+    this.binocularsButton.setAttribute('aria-pressed', effective ? 'true' : 'false');
+    this.binocularOverlay.classList.toggle('is-visible', effective);
   }
 
   public setShowFps(visible: boolean): void {
@@ -422,6 +505,10 @@ export class HudOverlay {
       this.zoneBannerTimeoutId = null;
     }
 
+    this.binocularsButton.removeEventListener('pointerdown', this.onBinocularsPointerDown);
+    this.binocularsButton.removeEventListener('keydown', this.onBinocularsKeyDown);
+    this.cameraModeButton.removeEventListener('pointerdown', this.onCameraModePointerDown);
+    this.cameraModeButton.removeEventListener('keydown', this.onCameraModeKeyDown);
     this.settingsButton.removeEventListener('pointerdown', this.onSettingsPointerDown);
     this.settingsButton.removeEventListener('keydown', this.onSettingsKeyDown);
     this.bagButton.removeEventListener('pointerdown', this.onBagPointerDown);
@@ -429,6 +516,7 @@ export class HudOverlay {
     this.mapButton.removeEventListener('pointerdown', this.onMapPointerDown);
     this.mapButton.removeEventListener('keydown', this.onMapKeyDown);
 
+    this.binocularOverlay.remove();
     this.topLeftContainer.remove();
     this.topRightContainer.remove();
     this.zoneBannerElement.remove();
@@ -506,6 +594,34 @@ export class HudOverlay {
       this.zoneBannerTimeoutId = null;
     }, ZONE_BANNER_HOLD_MS);
   }
+
+  private readonly onBinocularsPointerDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.callbacks.onToggleBinoculars?.();
+  };
+
+  private readonly onBinocularsKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onToggleBinoculars?.();
+    }
+  };
+
+  private readonly onCameraModePointerDown = (e: PointerEvent): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.callbacks.onToggleCameraView?.();
+  };
+
+  private readonly onCameraModeKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onToggleCameraView?.();
+    }
+  };
 
   private readonly onSettingsPointerDown = (e: PointerEvent): void => {
     e.preventDefault();
