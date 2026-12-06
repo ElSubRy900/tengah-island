@@ -4,11 +4,17 @@ import { MusicSystem } from './audio/MusicSystem';
 import { SoundSystem } from './audio/SoundSystem';
 import { Engine, type FxMode, type WorldScene } from './core/Engine';
 import {
+  CampfireSystem,
+  type CampfireInteractCandidate,
+} from './gameplay/CampfireSystem';
+import {
   MissionSystem,
   type MissionInteractCandidate,
 } from './gameplay/MissionSystem';
 import {
   type GameSettingsData,
+  MAX_PLACED_CAMPFIRES,
+  type SavedCampfireCoords,
   loadGameSettings,
   writeGameSettings,
 } from './gameplay/SaveSystem';
@@ -19,6 +25,7 @@ import {
 } from './gameplay/SurvivalState';
 import {
   CONSUMABLE_META,
+  CRAFTING_MATERIAL_META,
   LORE_NOTES,
   type PickupPlacement,
   TOTAL_SUPPLY_PICKUPS,
@@ -30,6 +37,7 @@ import {
   type BoatFollowOptions,
   ThirdPersonCamera,
 } from './player/ThirdPersonCamera';
+import { CampfireModal } from './ui/CampfireModal';
 import { CompassOverlay } from './ui/CompassOverlay';
 import { HudOverlay } from './ui/HudOverlay';
 import { RescueModal } from './ui/RescueModal';
@@ -91,6 +99,7 @@ const player = new PlayerController();
 const survivalState = new SurvivalState();
 const scavengeSystem = new ScavengeSystem();
 const missionSystem = new MissionSystem();
+const campfireSystem = new CampfireSystem();
 const soundSystem = new SoundSystem();
 const musicSystem = new MusicSystem();
 
@@ -128,6 +137,7 @@ let lastElapsedSeconds = 0;
 let offshoreToastCooldown = 0;
 let nearestInteractable: PickupPlacement | null = null;
 let nearestMissionInteract: MissionInteractCandidate | null = null;
+let nearestCampfireInteract: CampfireInteractCandidate | null = null;
 let nearestBoatBoardReady = false;
 let lastPromptIdSent: string | null = null;
 let lastPromptTextSent: string | null = null;
@@ -147,6 +157,8 @@ const boatSeatScratch = new THREE.Vector3();
 const boatBowOriginScratch = new THREE.Vector3();
 const boatBowForwardScratch = new THREE.Vector3();
 const disembarkScratch = new THREE.Vector3();
+
+const activeCampfiresScratch: SavedCampfireCoords[] = [];
 
 const ferryMapPoseScratch: FerryMapPose = {
   x: 0,
@@ -189,6 +201,7 @@ const interactPromptScratch = {
   isNote: false,
   isMission: false,
   isBoat: false,
+  isCampfire: false,
 };
 
 const survivalUpdateScratch: SurvivalUpdateOptions = {
@@ -217,10 +230,12 @@ const worldMapDataScratch: WorldMapData = {
   objectiveText: missionSystem.getObjectiveText(false),
   ferryPos: null,
   boatPos: null,
+  campfires: activeCampfiresScratch,
 };
 
 const populateWorldMapScratch = (): WorldMapData => {
   const ferryDocked = islandWorld.isRescueFerryDocked();
+  campfireSystem.fillActiveCampfireCoords(activeCampfiresScratch);
   worldMapDataScratch.playerX = player.position.x;
   worldMapDataScratch.playerZ = player.position.z;
   worldMapDataScratch.playerYaw = player.getYaw();
@@ -235,6 +250,7 @@ const populateWorldMapScratch = (): WorldMapData => {
   worldMapDataScratch.boatPos = coastalBoat
     ? coastalBoat.copyMapPose(boatMapPoseScratch, isPilotingBoat)
     : null;
+  worldMapDataScratch.campfires = activeCampfiresScratch;
   return worldMapDataScratch;
 };
 
@@ -270,7 +286,7 @@ const syncTorchUi = (enabled: boolean): void => {
 
 const syncBagHud = (): void => {
   hud?.setBagCounts(
-    survivalState.getTotalSupplyCount(),
+    survivalState.getTotalBagItemCount(),
     survivalState.getReadNoteCount(),
     LORE_NOTES.length,
   );
@@ -351,6 +367,13 @@ let titleScreen!: TitleScreen;
 let survivalModal!: SurvivalModalOverlay;
 let worldMapModal!: WorldMapModal;
 let rescueModal!: RescueModal;
+let campfireModal!: CampfireModal;
+
+const syncCampfireUi = (): void => {
+  campfireSystem.fillActiveCampfireCoords(activeCampfiresScratch);
+  compass.setCampfires(activeCampfiresScratch);
+  worldMapModal.refreshIfOpen(populateWorldMapScratch());
+};
 
 const syncMissionUi = (): void => {
   const ferryDocked = islandWorld.isRescueFerryDocked();
@@ -367,7 +390,9 @@ const syncGameplayPaused = (): void => {
     titleScreen.isSettingsOpen ||
     survivalModal.isOpen ||
     worldMapModal.isOpen ||
-    rescueModal.isOpen;
+    rescueModal.isOpen ||
+    campfireModal.isOpen ||
+    campfireModal.isSleeping;
   inputManager?.setGameplayPaused(paused);
 };
 
@@ -379,6 +404,7 @@ const boardBoat = (): void => {
   nearestBoatBoardReady = false;
   nearestInteractable = null;
   nearestMissionInteract = null;
+  nearestCampfireInteract = null;
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   player.setPilotingBoat(true);
@@ -448,24 +474,32 @@ const resetRunState = (): void => {
 
   nearestInteractable = null;
   nearestMissionInteract = null;
+  nearestCampfireInteract = null;
   nearestBoatBoardReady = false;
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   touchControls.setInteractPrompt(null);
 
   scavengeSystem.syncCollectedIds(survivalState.collectedIds);
+  campfireSystem.syncFromState(
+    survivalState.gatheredMaterialIds,
+    survivalState.placedCampfires,
+    survivalState.shipwreckPitLit,
+  );
   missionSystem.syncFromState(
     survivalState.missionStage,
     survivalState.collectedFuseIds,
     survivalState.rescueCompleted,
   );
   rescueModal.close();
+  campfireModal.close();
   hud?.setDiscoveredZones(survivalState.discoveredZones);
   hud?.setSheltered(false);
   hud?.setZone(getZoneName(player.position.x, player.position.z));
   syncWaypointUi();
   syncBagHud();
   syncHudSurvivalBars(true);
+  syncCampfireUi();
   syncMissionUi();
 };
 
@@ -512,17 +546,19 @@ const enterGameplay = (isNewVoyage: boolean): void => {
   touchControls.setPilotingBoat(isPilotingBoat);
   hud?.startControlsHint();
   syncWaypointUi();
+  syncCampfireUi();
   syncMissionUi();
   syncGameplayPaused();
 };
 
 const enterPhotoMode = (): void => {
-  if (appMode !== 'playing' || photoModeActive) {
+  if (appMode !== 'playing' || photoModeActive || campfireModal.isSleeping) {
     return;
   }
   survivalModal.closeAll();
   worldMapModal.close();
   rescueModal.close();
+  campfireModal.close();
   titleScreen.closeSettings();
   photoModeActive = true;
   hud?.setVisible(false);
@@ -557,9 +593,11 @@ const returnToTitleScreen = (): void => {
   survivalModal.closeAll();
   worldMapModal.close();
   rescueModal.close();
+  campfireModal.close();
   titleScreen.closeSettings();
   nearestInteractable = null;
   nearestMissionInteract = null;
+  nearestCampfireInteract = null;
   nearestBoatBoardReady = false;
   lastPromptIdSent = null;
   lastPromptTextSent = null;
@@ -610,10 +648,102 @@ survivalModal = new SurvivalModalOverlay(hudRoot, {
     }
     survivalModal.showToast(result.feedback);
   },
+  getCampfireCraftStatus: () => {
+    const weatherState = islandWorld.getWeatherState();
+    return campfireSystem.evaluateCampfirePlacement(
+      player.position,
+      player.getYaw(),
+      player.isSwimming,
+      isPilotingBoat,
+      weatherState?.isSheltered ?? false,
+      (x, y, z) => islandWorld.isPointSheltered(x, y, z),
+      survivalState.placedCampfires.length,
+      survivalState.materials.driftwood,
+      survivalState.materials.flint,
+    );
+  },
+  onCraftCampfire: () => {
+    const weatherState = islandWorld.getWeatherState();
+    const check = campfireSystem.evaluateCampfirePlacement(
+      player.position,
+      player.getYaw(),
+      player.isSwimming,
+      isPilotingBoat,
+      weatherState?.isSheltered ?? false,
+      (x, y, z) => islandWorld.isPointSheltered(x, y, z),
+      survivalState.placedCampfires.length,
+      survivalState.materials.driftwood,
+      survivalState.materials.flint,
+    );
+    if (!check.canPlace) {
+      survivalModal.showToast(check.reason);
+      survivalModal.refreshIfOpen(survivalState);
+      return;
+    }
+    if (survivalState.placeCampfire(check.x, check.z)) {
+      campfireSystem.syncFromState(
+        survivalState.gatheredMaterialIds,
+        survivalState.placedCampfires,
+        survivalState.shipwreckPitLit,
+      );
+      soundSystem.playCampfireIgnite();
+      survivalModal.closeAll();
+      syncBagHud();
+      syncCampfireUi();
+      syncGameplayPaused();
+      survivalModal.showToast(
+        `🔥 Campfire Built & Lit! (${survivalState.placedCampfires.length}/${MAX_PLACED_CAMPFIRES})`,
+        { celebration: true, durationMs: 2800 },
+      );
+    }
+  },
   onResetProgress: () => {
     resetRunState();
     survivalModal.refreshIfOpen(survivalState);
     survivalModal.showToast('Progress reset to Harbor Pier.');
+  },
+  onPauseChange: () => {
+    syncGameplayPaused();
+  },
+});
+
+campfireModal = new CampfireModal(hudRoot, {
+  onCook: () => {
+    const result = survivalState.cookOrWarmAtCampfire();
+    if (result.ok) {
+      soundSystem.playCookSizzleChime();
+      syncBagHud();
+      syncHudSurvivalBars(true);
+      campfireModal.refresh(survivalState);
+    }
+    survivalModal.showToast(result.feedback, { durationMs: 2600 });
+  },
+  onSleep: () => {
+    campfireModal.startSleepTransition(
+      () => {
+        const nextPreset = islandWorld.getTimePreset() === 'auto' ? 'auto' : 'day';
+        islandWorld.setTimePreset(nextPreset, true, 0.14);
+        const nextWeather = islandWorld.getWeatherMode() === 'auto' ? 'auto' : 'clear';
+        islandWorld.setWeatherMode(nextWeather, true);
+        player.setTorchEnabled(false);
+        syncTorchUi(false);
+        wasStarryNight = false;
+        survivalState.applySleepUntilMorning();
+        flushSaveNow();
+        syncHudSurvivalBars(true);
+        titleScreen.syncSettings(buildSettingsSnapshot());
+      },
+      () => {
+        soundSystem.playMorningWakeChime();
+      },
+      () => {
+        syncGameplayPaused();
+        survivalModal.showToast(
+          '🌅 Golden Morning — Clear skies, Full Stamina & +40% Energy!',
+          { celebration: true, durationMs: 3200 },
+        );
+      },
+    );
   },
   onPauseChange: () => {
     syncGameplayPaused();
@@ -722,21 +852,23 @@ rescueModal = new RescueModal(hudRoot, {
 
 inputManager = new InputManager(canvasMount, touchControls, {
   onToggleBackpack: () => {
-    if (appMode === 'title' || photoModeActive) {
+    if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
     worldMapModal.close();
     rescueModal.close();
+    campfireModal.close();
     titleScreen.closeSettings();
     survivalModal.toggleBackpack(survivalState);
     syncGameplayPaused();
   },
   onToggleMap: () => {
-    if (appMode === 'title' || photoModeActive) {
+    if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
     survivalModal.closeAll();
     rescueModal.close();
+    campfireModal.close();
     titleScreen.closeSettings();
     worldMapModal.toggle(populateWorldMapScratch());
     syncGameplayPaused();
@@ -751,6 +883,9 @@ inputManager = new InputManager(canvasMount, touchControls, {
   },
   onPhotoModeTapExit: exitPhotoMode,
   onEscape: () => {
+    if (campfireModal.isSleeping) {
+      return;
+    }
     if (photoModeActive) {
       exitPhotoMode();
       return;
@@ -760,6 +895,10 @@ inputManager = new InputManager(canvasMount, touchControls, {
       return;
     }
     if (appMode === 'title') {
+      return;
+    }
+    if (campfireModal.close()) {
+      syncGameplayPaused();
       return;
     }
     if (rescueModal.close()) {
@@ -777,29 +916,35 @@ inputManager = new InputManager(canvasMount, touchControls, {
 
 hud = new HudOverlay(hudRoot, {
   onOpenBackpack: () => {
-    if (appMode === 'title' || photoModeActive) {
+    if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
     worldMapModal.close();
     rescueModal.close();
+    campfireModal.close();
     titleScreen.closeSettings();
     survivalModal.openBackpack(survivalState);
     syncGameplayPaused();
   },
   onOpenMap: () => {
-    if (appMode === 'title' || photoModeActive) {
+    if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
     survivalModal.closeAll();
     rescueModal.close();
+    campfireModal.close();
     titleScreen.closeSettings();
     worldMapModal.open(populateWorldMapScratch());
     syncGameplayPaused();
   },
   onOpenSettings: () => {
+    if (campfireModal.isSleeping) {
+      return;
+    }
     survivalModal.closeAll();
     worldMapModal.close();
     rescueModal.close();
+    campfireModal.close();
     titleScreen.openSettings(buildSettingsSnapshot(), appMode !== 'title');
     syncGameplayPaused();
   },
@@ -886,6 +1031,14 @@ const gameWorld: WorldScene = {
     const textures = islandWorld.getTextures();
     if (textures) {
       missionSystem.init(scene, islandWorld.collisionWorld, textures);
+      campfireSystem.init(
+        scene,
+        islandWorld.collisionWorld,
+        textures,
+        survivalState.gatheredMaterialIds,
+        survivalState.placedCampfires,
+        survivalState.shipwreckPitLit,
+      );
       coastalBoat = new CoastalBoat(textures);
       scene.add(coastalBoat.root);
       if (survivalState.hasSavedBoatPose) {
@@ -934,6 +1087,7 @@ const gameWorld: WorldScene = {
 
     titleScreen.syncSettings(buildSettingsSnapshot());
     hud?.setZone(getZoneName(player.position.x, player.position.z));
+    syncCampfireUi();
     syncMissionUi();
   },
 
@@ -978,6 +1132,12 @@ const gameWorld: WorldScene = {
       islandWorld.update(deltaSeconds, elapsedSeconds, titleFocusPos);
       const atmTitle = islandWorld.getAtmosphereState();
       const weatherTitle = islandWorld.getWeatherState();
+      campfireSystem.updateVisualsOnly(
+        deltaSeconds,
+        elapsedSeconds,
+        titleFocusPos,
+        atmTitle ? atmTitle.nightFactor : 0.08,
+      );
       musicSystem.update(
         deltaSeconds,
         atmTitle ? atmTitle.nightFactor : 0.08,
@@ -1034,6 +1194,12 @@ const gameWorld: WorldScene = {
 
         const atmTrans = islandWorld.getAtmosphereState();
         const weatherTrans = islandWorld.getWeatherState();
+        campfireSystem.updateVisualsOnly(
+          deltaSeconds,
+          elapsedSeconds,
+          player.position,
+          atmTrans ? atmTrans.nightFactor : 0.08,
+        );
         musicSystem.update(
           deltaSeconds,
           atmTrans ? atmTrans.nightFactor : 0.08,
@@ -1055,7 +1221,9 @@ const gameWorld: WorldScene = {
       survivalModal.isOpen ||
       worldMapModal.isOpen ||
       titleScreen.isSettingsOpen ||
-      rescueModal.isOpen;
+      rescueModal.isOpen ||
+      campfireModal.isOpen ||
+      campfireModal.isSleeping;
 
     if (frameInput.interactQueued && !anyModalOpen && !photoModeActive) {
       if (isPilotingBoat) {
@@ -1206,6 +1374,76 @@ const gameWorld: WorldScene = {
         lastPromptIdSent = null;
         lastPromptTextSent = null;
         touchControls.setInteractPrompt(null);
+      } else if (nearestCampfireInteract !== null) {
+        const campTarget = nearestCampfireInteract;
+        switch (campTarget.action) {
+          case 'gather_material': {
+            if (campTarget.materialId && campTarget.materialKind) {
+              if (
+                survivalState.collectCraftingMaterial(
+                  campTarget.materialId,
+                  campTarget.materialKind,
+                )
+              ) {
+                campfireSystem.markMaterialGathered(campTarget.materialId);
+                player.triggerInteractAnimation();
+                soundSystem.playPickupChime();
+                syncBagHud();
+                const meta = CRAFTING_MATERIAL_META[campTarget.materialKind];
+                survivalModal.showToast(`${meta.icon} +1 ${meta.name}`);
+              }
+            }
+            nearestCampfireInteract = null;
+            lastPromptIdSent = null;
+            lastPromptTextSent = null;
+            touchControls.setInteractPrompt(null);
+            break;
+          }
+          case 'light_firepit': {
+            if (survivalState.lightShipwreckPit()) {
+              campfireSystem.setShipwreckPitLit(true);
+              player.triggerInteractAnimation();
+              soundSystem.playCampfireIgnite();
+              syncBagHud();
+              syncCampfireUi();
+              survivalModal.showToast('🔥 Shipwreck Cove Firepit Lit!', {
+                celebration: true,
+                durationMs: 2600,
+              });
+            }
+            nearestCampfireInteract = null;
+            lastPromptIdSent = null;
+            lastPromptTextSent = null;
+            touchControls.setInteractPrompt(null);
+            break;
+          }
+          case 'inspect_unlit_firepit': {
+            soundSystem.playLockedBuzz();
+            survivalModal.showToast(
+              '🪵 Gather 1 Driftwood + 1 Flint Stone on the beach to light this firepit.',
+              { durationMs: 2800 },
+            );
+            break;
+          }
+          case 'open_campfire': {
+            campfireModal.open('campfire', survivalState);
+            syncGameplayPaused();
+            nearestCampfireInteract = null;
+            lastPromptIdSent = null;
+            lastPromptTextSent = null;
+            touchControls.setInteractPrompt(null);
+            break;
+          }
+          case 'open_cot': {
+            campfireModal.open('cot', survivalState);
+            syncGameplayPaused();
+            nearestCampfireInteract = null;
+            lastPromptIdSent = null;
+            lastPromptTextSent = null;
+            touchControls.setInteractPrompt(null);
+            break;
+          }
+        }
       } else if (nearestBoatBoardReady && coastalBoat) {
         boardBoat();
       }
@@ -1364,6 +1602,14 @@ const gameWorld: WorldScene = {
       player.position,
       ferryDocked,
     );
+    const nearbyCampfire = campfireSystem.update(
+      deltaSeconds,
+      elapsedSeconds,
+      player.position,
+      nightFactor,
+      survivalState.materials.driftwood,
+      survivalState.materials.flint,
+    );
     const inBoatBoardRange =
       !isPilotingBoat &&
       coastalBoat !== null &&
@@ -1372,28 +1618,44 @@ const gameWorld: WorldScene = {
     if (anyModalOpen || photoModeActive || isPilotingBoat) {
       nearestMissionInteract = null;
       nearestInteractable = null;
+      nearestCampfireInteract = null;
       nearestBoatBoardReady = false;
     } else if (nearbyMission !== null) {
       if (nearbyMission.action === 'inspect_locked' && nearbyScavenge !== null) {
         nearestMissionInteract = null;
         nearestInteractable = nearbyScavenge;
+        nearestCampfireInteract = null;
+        nearestBoatBoardReady = false;
+      } else if (nearbyMission.action === 'inspect_locked' && nearbyCampfire !== null) {
+        nearestMissionInteract = null;
+        nearestInteractable = null;
+        nearestCampfireInteract = nearbyCampfire;
         nearestBoatBoardReady = false;
       } else if (nearbyMission.action === 'inspect_locked' && inBoatBoardRange) {
         nearestMissionInteract = null;
         nearestInteractable = null;
+        nearestCampfireInteract = null;
         nearestBoatBoardReady = true;
       } else {
         nearestMissionInteract = nearbyMission;
         nearestInteractable = null;
+        nearestCampfireInteract = null;
         nearestBoatBoardReady = false;
       }
     } else if (nearbyScavenge !== null) {
       nearestMissionInteract = null;
       nearestInteractable = nearbyScavenge;
+      nearestCampfireInteract = null;
+      nearestBoatBoardReady = false;
+    } else if (nearbyCampfire !== null) {
+      nearestMissionInteract = null;
+      nearestInteractable = null;
+      nearestCampfireInteract = nearbyCampfire;
       nearestBoatBoardReady = false;
     } else {
       nearestMissionInteract = null;
       nearestInteractable = null;
+      nearestCampfireInteract = null;
       nearestBoatBoardReady = inBoatBoardRange;
     }
 
@@ -1406,9 +1668,11 @@ const gameWorld: WorldScene = {
             ? nearestMissionInteract.id
             : nearestInteractable
               ? nearestInteractable.id
-              : nearestBoatBoardReady
-                ? 'boat_board'
-                : null;
+              : nearestCampfireInteract
+                ? nearestCampfireInteract.id
+                : nearestBoatBoardReady
+                  ? 'boat_board'
+                  : null;
     const nextPromptText =
       anyModalOpen || photoModeActive
         ? null
@@ -1420,9 +1684,11 @@ const gameWorld: WorldScene = {
               ? nearestInteractable.kind === 'lore'
                 ? 'Read Note'
                 : nearestInteractable.label
-              : nearestBoatBoardReady
-                ? 'Board Skiff'
-                : null;
+              : nearestCampfireInteract
+                ? nearestCampfireInteract.promptText
+                : nearestBoatBoardReady
+                  ? 'Board Skiff'
+                  : null;
 
     if (nextPromptId !== lastPromptIdSent || nextPromptText !== lastPromptTextSent) {
       lastPromptIdSent = nextPromptId;
@@ -1432,6 +1698,7 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isNote = false;
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = true;
+        interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = nextPromptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestMissionInteract) {
@@ -1441,6 +1708,7 @@ const gameWorld: WorldScene = {
           nearestMissionInteract.isObjective ||
           nearestMissionInteract.action === 'board_ferry';
         interactPromptScratch.isBoat = false;
+        interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = nearestMissionInteract.promptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestInteractable) {
@@ -1448,15 +1716,25 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isNote = nearestInteractable.kind === 'lore';
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = false;
+        interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = interactPromptScratch.isNote
           ? 'Read Note'
           : nearestInteractable.label;
+        touchControls.setInteractPrompt(interactPromptScratch);
+      } else if (nearestCampfireInteract) {
+        interactPromptScratch.id = nearestCampfireInteract.id;
+        interactPromptScratch.isNote = false;
+        interactPromptScratch.isMission = false;
+        interactPromptScratch.isBoat = false;
+        interactPromptScratch.isCampfire = nearestCampfireInteract.isCampfire;
+        interactPromptScratch.text = nearestCampfireInteract.promptText;
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestBoatBoardReady) {
         interactPromptScratch.id = 'boat_board';
         interactPromptScratch.isNote = false;
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = true;
+        interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = 'Board Skiff';
         touchControls.setInteractPrompt(interactPromptScratch);
       } else {
@@ -1517,6 +1795,7 @@ const gameWorld: WorldScene = {
     }
 
     const activeNightFactor = atmAfter ? atmAfter.nightFactor : nightFactor;
+    const nearestCampfireDist = campfireSystem.getNearestActiveCampfireDistance(activePos);
     soundSystem.update(
       deltaSeconds,
       elapsedSeconds,
@@ -1524,6 +1803,7 @@ const gameWorld: WorldScene = {
       activeNightFactor,
       isPilotingBoat ? null : player.consumeFootstep(),
       weatherState ?? undefined,
+      nearestCampfireDist,
     );
     musicSystem.update(
       deltaSeconds,
@@ -1537,6 +1817,7 @@ const gameWorld: WorldScene = {
     coastalBoat = null;
     player.dispose();
     scavengeSystem.dispose();
+    campfireSystem.dispose();
     missionSystem.dispose();
     islandWorld.dispose();
     thirdPersonCamera = null;
@@ -1588,6 +1869,7 @@ if (import.meta.hot) {
     inputManager?.dispose();
     titleScreen.dispose();
     rescueModal.dispose();
+    campfireModal.dispose();
     worldMapModal.dispose();
     survivalModal.dispose();
     compass.dispose();

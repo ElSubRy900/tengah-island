@@ -15,6 +15,27 @@ export interface ConsumableMeta {
   batteryDelta: number;
 }
 
+export type CraftingMaterialType = 'driftwood' | 'flint';
+
+export interface CraftingMaterialMeta {
+  type: CraftingMaterialType;
+  name: string;
+  icon: string;
+}
+
+export const CRAFTING_MATERIAL_META: Record<CraftingMaterialType, CraftingMaterialMeta> = {
+  driftwood: {
+    type: 'driftwood',
+    name: 'Driftwood',
+    icon: '🪵',
+  },
+  flint: {
+    type: 'flint',
+    name: 'Flint Stone',
+    icon: '🪨',
+  },
+};
+
 export interface LoreNoteDef {
   id: string;
   index: number;

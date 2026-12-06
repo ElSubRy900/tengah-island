@@ -188,8 +188,8 @@
 
 ---
 
-### 🚧 Current — `v1.1.0`: Seamless PWA Auto-Updater, 3D Ocean Swimming & Driveable Coastal Motorboat
-*In progress on branch `feat/v1.1-swimming-motorboat`*
+### ✅ Completed — `v1.1.0`: Seamless PWA Auto-Updater, 3D Ocean Swimming & Driveable Coastal Motorboat
+*Merged via [PR #11](https://github.com/ElSubRy900/tengah-island/pull/11)*
 - **Single-Identity Auto-Updating PWA (`public/manifest.webmanifest`, `public/sw.js`, `src/main.ts`)**:
   - Explicit `"id": "/"`, `"start_url": "/"`, and `"scope": "/"` with root-relative icons so Android Chrome WebAPK keeps a single installed launcher identity without duplicate icons.
   - Network-first (`{ cache: 'no-store' }`) HTML navigation and JS/CSS asset fetches in `public/sw.js` (`tengah-v1.1` cache key purging older caches on `activate`), paired with startup and background-resume `registration.update()` checks and automatic `controllerchange` reload.
@@ -202,8 +202,20 @@
 
 ---
 
+### 🚧 Current — `v1.2.0`: Survival Crafting, Crackling Campfires & Sleeping Till Sunrise
+*In progress on branch `feat/v1.2-campfire-crafting-sleep`*
+- **Driftwood & Flint Gathering (`src/gameplay/CampfireSystem.ts`, `src/gameplay/SurvivalTypes.ts`, `src/gameplay/SaveSystem.ts`)**:
+  - Scattered 16 gatherable `Driftwood` bundles and `Flint Stone` pickups along coastal beaches, `Shipwreck Cove`, and `Rainforest Valley` banks, collected via the contextual `✋` Interact button and persisted in `localStorage`.
+- **Buildable 3D Crackling Campfires, Shipwreck Firepit & Watchtower Sleeping Cot (`src/gameplay/CampfireSystem.ts`, `src/ui/`)**:
+  - Added **`🔥 Craft & Place Campfire (2 Driftwood + 1 Flint)`** inside the `🎒` Bag modal (enabled strictly outdoors on dry ground/beach; stores up to 3 placed campfires `{ x, z }` in `SaveSystem`, resetting on `New Voyage`), plus a pre-built stone firepit ring at `Shipwreck Cove` (`1 Driftwood + 1 Flint` to ignite) and a sheltered **Sleeping Cot** beneath the `Radio Watchtower` bunker storm porch.
+  - **120 FPS Zero-Light Campfire Visuals**: Pre-allocated stone rings, crossed logs, layered emissive/additive 3D flame cones, rising ember `Points`, and flickering `polygonOffset` ground glow decals with zero new `PointLight` shaders, tracked via `🔥` markers on `WorldMapModal` and `CompassOverlay`.
+- **Campfire Interaction Card, Hot Cooking, Crackling Audio & Sleep-Until-Sunrise (`src/ui/CampfireModal.ts`, `src/audio/SoundSystem.ts`)**:
+  - Added proximity-modulated Web Audio wood-fire crackling, ignition sparks, and cooking sizzle chimes in `SoundSystem`.
+  - Pressing `✋` near an active campfire or the Watchtower Sleeping Cot opens a glassmorphism **Campfire / Rest Modal** (closable explicitly via `CLOSE` / `✕` / `Escape`) with **`🍲 Warm & Cook Ration`** (+65% Energy, +50% Hydration, Full Stamina when consuming ration/water, or free warming) and **`🌅 Sleep Until Morning`** (1.4s cinematic fade-to-black advancing `AtmosphereSystem` to crisp Golden Morning rising into Tropical Day, clearing `Rain`/`Storm` to `Clear`, restoring 100% Stamina + 40% Energy, and auto-saving).
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.2.0` — Expanded Draco/KTX2 GLB Asset Pack, Distance LOD Streaming & Survival Campfire Crafting
+#### `v1.3.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.
-- Interactive coastal campfire checkpoints and simple survival crafting.

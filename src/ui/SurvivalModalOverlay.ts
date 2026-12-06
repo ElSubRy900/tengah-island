@@ -3,12 +3,22 @@ import {
   CONSUMABLE_META,
   CONSUMABLE_ORDER,
   type ConsumableType,
+  CRAFTING_MATERIAL_META,
   LORE_NOTES,
   type LoreNoteDef,
 } from '../gameplay/SurvivalTypes';
 
+export interface CampfireCraftStatus {
+  canPlace: boolean;
+  reason: string;
+  placedCount: number;
+  maxPlaced: number;
+}
+
 export interface SurvivalModalCallbacks {
   onUseConsumable: (type: ConsumableType) => void;
+  onCraftCampfire?: () => void;
+  getCampfireCraftStatus?: () => CampfireCraftStatus;
   onResetProgress: () => void;
   onPauseChange: (paused: boolean) => void;
 }
@@ -29,6 +39,10 @@ export class SurvivalModalOverlay {
   private readonly notesPane: HTMLDivElement;
   private readonly statusPillsEl: HTMLDivElement;
   private readonly supplyRowsEl: HTMLDivElement;
+  private readonly craftingPlacedBadgeEl: HTMLSpanElement;
+  private readonly craftingMatsEl: HTMLDivElement;
+  private readonly craftCampfireBtn: HTMLButtonElement;
+  private readonly craftHintEl: HTMLSpanElement;
   private readonly resetButton: HTMLButtonElement;
   private readonly closeBagBtn: HTMLButtonElement;
 
@@ -117,7 +131,43 @@ export class SurvivalModalOverlay {
     this.supplyRowsEl = document.createElement('div');
     this.supplyRowsEl.className = 'supply-list';
 
-    this.suppliesPane.append(this.statusPillsEl, this.supplyRowsEl);
+    const craftSection = document.createElement('div');
+    craftSection.className = 'crafting-section';
+
+    const craftHeader = document.createElement('div');
+    craftHeader.className = 'crafting-header';
+
+    const craftTitle = document.createElement('span');
+    craftTitle.className = 'crafting-title';
+    craftTitle.textContent = '🔥 FIELD CRAFTING';
+
+    this.craftingPlacedBadgeEl = document.createElement('span');
+    this.craftingPlacedBadgeEl.className = 'crafting-placed-badge';
+    this.craftingPlacedBadgeEl.textContent = '0/3 placed';
+
+    craftHeader.append(craftTitle, this.craftingPlacedBadgeEl);
+
+    this.craftingMatsEl = document.createElement('div');
+    this.craftingMatsEl.className = 'crafting-materials-row';
+
+    this.craftCampfireBtn = document.createElement('button');
+    this.craftCampfireBtn.id = 'bag-craft-campfire-btn';
+    this.craftCampfireBtn.type = 'button';
+    this.craftCampfireBtn.className = 'craft-campfire-btn touch-control-interactive';
+    this.craftCampfireBtn.textContent = '🔥 Craft & Place Campfire (2 Driftwood + 1 Flint)';
+
+    this.craftHintEl = document.createElement('span');
+    this.craftHintEl.className = 'craft-status-hint';
+    this.craftHintEl.textContent = 'Gather Driftwood & Flint along beaches and valley banks.';
+
+    craftSection.append(
+      craftHeader,
+      this.craftingMatsEl,
+      this.craftCampfireBtn,
+      this.craftHintEl,
+    );
+
+    this.suppliesPane.append(this.statusPillsEl, this.supplyRowsEl, craftSection);
 
     this.notesPane = document.createElement('div');
     this.notesPane.className = 'modal-pane note-list';
@@ -205,6 +255,7 @@ export class SurvivalModalOverlay {
     this.tabNotesBtn.addEventListener('click', this.onTabNotesClick);
     this.resetButton.addEventListener('click', this.onResetClick);
     this.supplyRowsEl.addEventListener('click', this.onSupplyListClick);
+    this.craftCampfireBtn.addEventListener('click', this.onCraftCampfireClick);
     this.notesPane.addEventListener('click', this.onNotesListClick);
 
     this.closeLoreBtn.addEventListener('click', this.onCloseLoreClick);
@@ -335,6 +386,7 @@ export class SurvivalModalOverlay {
     this.tabNotesBtn.removeEventListener('click', this.onTabNotesClick);
     this.resetButton.removeEventListener('click', this.onResetClick);
     this.supplyRowsEl.removeEventListener('click', this.onSupplyListClick);
+    this.craftCampfireBtn.removeEventListener('click', this.onCraftCampfireClick);
     this.notesPane.removeEventListener('click', this.onNotesListClick);
     this.closeLoreBtn.removeEventListener('click', this.onCloseLoreClick);
     this.loreDoneBtnRef.removeEventListener('click', this.onCloseLoreClick);
@@ -414,6 +466,36 @@ export class SurvivalModalOverlay {
       row.append(info, useBtn);
       this.supplyRowsEl.append(row);
     }
+
+    // Field Crafting Materials & Campfire Placement
+    this.craftingMatsEl.replaceChildren();
+    const dwPill = document.createElement('span');
+    dwPill.className =
+      state.materials.driftwood >= 2 ? 'crafting-mat-pill is-ready' : 'crafting-mat-pill';
+    dwPill.textContent = `${CRAFTING_MATERIAL_META.driftwood.icon} ${CRAFTING_MATERIAL_META.driftwood.name} ×${state.materials.driftwood}`;
+
+    const flPill = document.createElement('span');
+    flPill.className =
+      state.materials.flint >= 1 ? 'crafting-mat-pill is-ready' : 'crafting-mat-pill';
+    flPill.textContent = `${CRAFTING_MATERIAL_META.flint.icon} ${CRAFTING_MATERIAL_META.flint.name} ×${state.materials.flint}`;
+
+    this.craftingMatsEl.append(dwPill, flPill);
+
+    const craftStatus: CampfireCraftStatus = this.callbacks.getCampfireCraftStatus
+      ? this.callbacks.getCampfireCraftStatus()
+      : {
+          canPlace: state.canCraftCampfire(),
+          reason: state.canCraftCampfire()
+            ? 'Ready to build campfire ahead.'
+            : 'Requires 2 Driftwood + 1 Flint Stone.',
+          placedCount: state.placedCampfires.length,
+          maxPlaced: 3,
+        };
+
+    this.craftingPlacedBadgeEl.textContent = `${craftStatus.placedCount}/${craftStatus.maxPlaced} placed`;
+    this.craftCampfireBtn.disabled = !craftStatus.canPlace;
+    this.craftHintEl.textContent = craftStatus.reason;
+    this.craftHintEl.classList.toggle('is-ready', craftStatus.canPlace);
 
     // Island lore notes list
     this.notesPane.replaceChildren();
@@ -556,6 +638,14 @@ export class SurvivalModalOverlay {
     if (rawType) {
       this.callbacks.onUseConsumable(rawType);
     }
+  };
+
+  private readonly onCraftCampfireClick = (e: MouseEvent): void => {
+    if (this.craftCampfireBtn.disabled) {
+      return;
+    }
+    e.stopPropagation();
+    this.callbacks.onCraftCampfire?.();
   };
 
   private readonly onNotesListClick = (e: MouseEvent): void => {

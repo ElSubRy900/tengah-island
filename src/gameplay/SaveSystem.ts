@@ -1,12 +1,18 @@
 import type { FxMode } from '../core/Engine';
 import type { TimePreset } from '../world/AtmosphereSystem';
 import type { WeatherMode } from '../world/WeatherSystem';
-import type { ConsumableType } from './SurvivalTypes';
+import type { ConsumableType, CraftingMaterialType } from './SurvivalTypes';
 
 export const SAVE_KEY = 'tengah_save_v06';
 export const SETTINGS_KEY = 'tengah_settings_v08';
+export const MAX_PLACED_CAMPFIRES = 3;
 
 export interface WaypointCoords {
+  x: number;
+  z: number;
+}
+
+export interface SavedCampfireCoords {
   x: number;
   z: number;
 }
@@ -51,6 +57,10 @@ export interface SavedGameData {
   weatherMode?: WeatherMode;
   waypoint?: WaypointCoords | null;
   mission?: SavedMissionData;
+  materials?: Record<CraftingMaterialType, number>;
+  gatheredMaterialIds?: string[];
+  campfires?: SavedCampfireCoords[];
+  shipwreckPitLit?: boolean;
 }
 
 const VALID_TIME_PRESETS: ReadonlySet<string> = new Set<TimePreset>([
@@ -242,6 +252,45 @@ export function loadSavedGame(): SavedGameData | null {
         rescueCompleted,
       };
     }
+
+    if (typeof record.materials === 'object' && record.materials !== null) {
+      const rawMat = record.materials as Record<string, unknown>;
+      data.materials = {
+        driftwood: clampCount(rawMat.driftwood),
+        flint: clampCount(rawMat.flint),
+      };
+    }
+
+    if (Array.isArray(record.gatheredMaterialIds)) {
+      data.gatheredMaterialIds = sanitizeStringArray(record.gatheredMaterialIds);
+    }
+
+    if (Array.isArray(record.campfires)) {
+      const campfires: SavedCampfireCoords[] = [];
+      for (let i = 0; i < record.campfires.length; i += 1) {
+        if (campfires.length >= MAX_PLACED_CAMPFIRES) {
+          break;
+        }
+        const entry = record.campfires[i];
+        if (typeof entry !== 'object' || entry === null) {
+          continue;
+        }
+        const cf = entry as Record<string, unknown>;
+        if (
+          typeof cf.x === 'number' &&
+          Number.isFinite(cf.x) &&
+          typeof cf.z === 'number' &&
+          Number.isFinite(cf.z) &&
+          Math.abs(cf.x) <= 245 &&
+          Math.abs(cf.z) <= 245
+        ) {
+          campfires.push({ x: cf.x, z: cf.z });
+        }
+      }
+      data.campfires = campfires;
+    }
+
+    data.shipwreckPitLit = record.shipwreckPitLit === true;
 
     return data;
   } catch {

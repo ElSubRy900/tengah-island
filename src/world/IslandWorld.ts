@@ -330,6 +330,10 @@ export class IslandWorld {
     return this.weather ? this.weather.state : null;
   }
 
+  public isPointSheltered(x: number, y: number, z: number): boolean {
+    return this.weather ? this.weather.isPointSheltered(x, y, z) : false;
+  }
+
   public consumeThunderEvent(): number | null {
     return this.weather ? this.weather.consumeThunderEvent() : null;
   }

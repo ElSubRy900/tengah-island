@@ -6,6 +6,7 @@ export interface InteractPromptInfo {
   isNote: boolean;
   isMission?: boolean;
   isBoat?: boolean;
+  isCampfire?: boolean;
 }
 
 export class TouchControlsOverlay {
@@ -231,9 +232,16 @@ export class TouchControlsOverlay {
         'is-note',
         'is-mission',
         'is-boat',
+        'is-campfire',
         'is-pressed',
       );
-      this.interactCaption.classList.remove('is-visible', 'is-note', 'is-mission', 'is-boat');
+      this.interactCaption.classList.remove(
+        'is-visible',
+        'is-note',
+        'is-mission',
+        'is-boat',
+        'is-campfire',
+      );
       this.interactCaption.setAttribute('aria-hidden', 'true');
       return;
     }
@@ -245,11 +253,13 @@ export class TouchControlsOverlay {
     this.interactButton.classList.toggle('is-note', prompt.isNote);
     this.interactButton.classList.toggle('is-mission', prompt.isMission === true);
     this.interactButton.classList.toggle('is-boat', prompt.isBoat === true);
+    this.interactButton.classList.toggle('is-campfire', prompt.isCampfire === true);
 
     this.interactCaption.textContent = prompt.text;
     this.interactCaption.classList.toggle('is-note', prompt.isNote);
     this.interactCaption.classList.toggle('is-mission', prompt.isMission === true);
     this.interactCaption.classList.toggle('is-boat', prompt.isBoat === true);
+    this.interactCaption.classList.toggle('is-campfire', prompt.isCampfire === true);
     this.interactCaption.classList.add('is-visible');
     this.interactCaption.setAttribute('aria-hidden', 'false');
   }
