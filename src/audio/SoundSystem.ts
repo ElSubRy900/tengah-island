@@ -731,6 +731,10 @@ export class SoundSystem {
     } else if (type === 'battery') {
       this.playTone(493.88, now, 0.1, 0.075, 'triangle');
       this.playTone(739.99, now + 0.05, 0.18, 0.08, 'sine');
+    } else if (type === 'grilled_fish') {
+      this.playTone(392.0, now, 0.13, 0.075, 'sine');
+      this.playTone(523.25, now + 0.06, 0.16, 0.08, 'sine');
+      this.playTone(659.25, now + 0.12, 0.24, 0.085, 'triangle');
     } else {
       this.playTone(392, now, 0.14, 0.08, 'sine');
       this.playTone(523.25, now + 0.07, 0.22, 0.085, 'sine');
@@ -1049,6 +1053,269 @@ export class SoundSystem {
     this.playTone(523.25, now + 0.06, 0.22, 0.07, 'sine');
     this.playTone(659.25, now + 0.15, 0.26, 0.08, 'sine');
     this.playTone(783.99, now + 0.24, 0.38, 0.085, 'triangle');
+  }
+
+  public playFishingCast(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const whooshStart = now + 0.16;
+
+    // 1. Soft rod whip whoosh synced with forward swing
+    if (this.whiteNoiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.whiteNoiseBuffer;
+      const offset = Math.random() * Math.max(0.1, NOISE_DURATION_SEC - 0.3);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = 1.25;
+      filter.frequency.setValueAtTime(1450, whooshStart);
+      filter.frequency.exponentialRampToValueAtTime(520, whooshStart + 0.18);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, whooshStart);
+      gain.gain.linearRampToValueAtTime(0.07, whooshStart + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, whooshStart + 0.19);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxBus);
+      src.onended = () => {
+        src.onended = null;
+        try {
+          src.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already disconnected audio nodes
+        }
+      };
+      src.start(whooshStart, offset, 0.2);
+    }
+
+    const whooshOsc = this.ctx.createOscillator();
+    const whooshGain = this.ctx.createGain();
+    whooshOsc.type = 'sine';
+    whooshOsc.frequency.setValueAtTime(480, whooshStart);
+    whooshOsc.frequency.exponentialRampToValueAtTime(240, whooshStart + 0.16);
+    whooshGain.gain.setValueAtTime(0.0001, whooshStart);
+    whooshGain.gain.linearRampToValueAtTime(0.045, whooshStart + 0.025);
+    whooshGain.gain.exponentialRampToValueAtTime(0.0001, whooshStart + 0.17);
+    whooshOsc.connect(whooshGain);
+    whooshGain.connect(this.sfxBus);
+    whooshOsc.onended = () => {
+      whooshOsc.onended = null;
+      try {
+        whooshOsc.disconnect();
+        whooshGain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    whooshOsc.start(whooshStart);
+    whooshOsc.stop(whooshStart + 0.18);
+
+    // 2. Delayed bobber water plop at +0.54s matching parabolic splashdown
+    const plopStart = now + 0.54;
+    const plopOsc = this.ctx.createOscillator();
+    const plopGain = this.ctx.createGain();
+    plopOsc.type = 'sine';
+    plopOsc.frequency.setValueAtTime(660, plopStart);
+    plopOsc.frequency.exponentialRampToValueAtTime(260, plopStart + 0.055);
+    plopGain.gain.setValueAtTime(0.0001, plopStart);
+    plopGain.gain.linearRampToValueAtTime(0.065, plopStart + 0.008);
+    plopGain.gain.exponentialRampToValueAtTime(0.0001, plopStart + 0.075);
+    plopOsc.connect(plopGain);
+    plopGain.connect(this.sfxBus);
+    plopOsc.onended = () => {
+      plopOsc.onended = null;
+      try {
+        plopOsc.disconnect();
+        plopGain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    plopOsc.start(plopStart);
+    plopOsc.stop(plopStart + 0.085);
+
+    this.playTone(480, plopStart + 0.03, 0.06, 0.04, 'sine');
+
+    if (this.pinkNoiseBuffer) {
+      const splashSrc = this.ctx.createBufferSource();
+      splashSrc.buffer = this.pinkNoiseBuffer;
+      const offset = Math.random() * Math.max(0.1, NOISE_DURATION_SEC - 0.2);
+
+      const splashFilter = this.ctx.createBiquadFilter();
+      splashFilter.type = 'bandpass';
+      splashFilter.frequency.value = 740;
+      splashFilter.Q.value = 1.0;
+
+      const splashGain = this.ctx.createGain();
+      splashGain.gain.setValueAtTime(0.0001, plopStart);
+      splashGain.gain.linearRampToValueAtTime(0.04, plopStart + 0.01);
+      splashGain.gain.exponentialRampToValueAtTime(0.0001, plopStart + 0.075);
+
+      splashSrc.connect(splashFilter);
+      splashFilter.connect(splashGain);
+      splashGain.connect(this.sfxBus);
+      splashSrc.onended = () => {
+        splashSrc.onended = null;
+        try {
+          splashSrc.disconnect();
+          splashFilter.disconnect();
+          splashGain.disconnect();
+        } catch {
+          // Ignore already disconnected audio nodes
+        }
+      };
+      splashSrc.start(plopStart, offset, 0.085);
+    }
+  }
+
+  public playFishingNibble(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(430, now);
+    osc.frequency.exponentialRampToValueAtTime(300, now + 0.065);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.032, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.onended = null;
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    osc.start(now);
+    osc.stop(now + 0.08);
+
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'bandpass', 900, 1.1, 0.022, 0.04);
+    }
+  }
+
+  public playFishingBiteAlert(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (this.whiteNoiseBuffer) {
+      this.playNoiseBurst(this.whiteNoiseBuffer, 'bandpass', 1650, 0.95, 0.088, 0.16);
+    }
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'lowpass', 520, 0.85, 0.078, 0.18);
+    }
+    this.playTone(880.0, now, 0.11, 0.095, 'sine');
+    this.playTone(1318.51, now + 0.065, 0.2, 0.095, 'triangle');
+  }
+
+  public playFishingReelStart(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (this.whiteNoiseBuffer) {
+      this.playNoiseBurst(this.whiteNoiseBuffer, 'bandpass', 1480, 0.95, 0.072, 0.14);
+    }
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'lowpass', 480, 0.85, 0.055, 0.15);
+    }
+
+    for (let i = 0; i < 5; i += 1) {
+      const clickAt = now + 0.06 + i * 0.11;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const startFreq = 860 + (i % 2) * 140;
+      osc.frequency.setValueAtTime(startFreq, clickAt);
+      osc.frequency.exponentialRampToValueAtTime(520, clickAt + 0.024);
+
+      gain.gain.setValueAtTime(0.0001, clickAt);
+      gain.gain.linearRampToValueAtTime(0.045, clickAt + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, clickAt + 0.028);
+
+      osc.connect(gain);
+      gain.connect(this.sfxBus);
+      osc.onended = () => {
+        osc.onended = null;
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Ignore already disconnected audio nodes
+        }
+      };
+      osc.start(clickAt);
+      osc.stop(clickAt + 0.032);
+    }
+  }
+
+  public playFishingCatchFanfare(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (this.whiteNoiseBuffer) {
+      this.playNoiseBurst(this.whiteNoiseBuffer, 'bandpass', 1400, 1.0, 0.06, 0.13);
+    }
+    this.playTone(523.25, now, 0.14, 0.08, 'sine');
+    this.playTone(659.25, now + 0.065, 0.16, 0.08, 'sine');
+    this.playTone(783.99, now + 0.13, 0.18, 0.08, 'triangle');
+    this.playTone(1046.5, now + 0.195, 0.3, 0.085, 'triangle');
+  }
+
+  public playFishingReelCancel(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (this.whiteNoiseBuffer) {
+      this.playNoiseBurst(this.whiteNoiseBuffer, 'bandpass', 1250, 1.3, 0.035, 0.085);
+    }
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(380, now);
+    osc.frequency.exponentialRampToValueAtTime(540, now + 0.07);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.03, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.onended = null;
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected audio nodes
+      }
+    };
+    osc.start(now);
+    osc.stop(now + 0.085);
+  }
+
+  public playCookSizzleTick(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus || !this.whiteNoiseBuffer) {
+      return;
+    }
+    this.playNoiseBurst(this.whiteNoiseBuffer, 'bandpass', 3800, 1.0, 0.032, 0.26);
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'bandpass', 2400, 1.2, 0.015, 0.14);
+    }
   }
 
   public playMorningWakeChime(): void {

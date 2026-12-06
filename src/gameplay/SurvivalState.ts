@@ -111,6 +111,7 @@ export class SurvivalState {
     ration: 0,
     battery: 0,
     medkit: 0,
+    grilled_fish: 0,
   };
 
   public readonly materials: Record<CraftingMaterialType, number> = {
@@ -133,6 +134,8 @@ export class SurvivalState {
   public bunkerUnlocked = false;
   public bunkerDiscovered = false;
   public bunkerArchiveRead = false;
+  public hasFishingRod = false;
+  public rawFishCount = 0;
 
   private dirty = false;
   private autoSaveTimer = 0;
@@ -156,6 +159,7 @@ export class SurvivalState {
       this.missionStage = 1;
       this.collectedFuseIds.clear();
       this.rescueCompleted = false;
+      this.inventory.grilled_fish = 0;
       this.materials.driftwood = 0;
       this.materials.flint = 0;
       this.gatheredMaterialIds.clear();
@@ -167,6 +171,8 @@ export class SurvivalState {
       this.bunkerUnlocked = false;
       this.bunkerDiscovered = false;
       this.bunkerArchiveRead = false;
+      this.hasFishingRod = false;
+      this.rawFishCount = 0;
       return;
     }
 
@@ -228,6 +234,7 @@ export class SurvivalState {
     this.inventory.ration = saved.inventory.ration;
     this.inventory.battery = saved.inventory.battery;
     this.inventory.medkit = saved.inventory.medkit;
+    this.inventory.grilled_fish = saved.inventory.grilled_fish;
 
     this.collectedIds.clear();
     for (let i = 0; i < saved.collectedIds.length; i += 1) {
@@ -299,6 +306,8 @@ export class SurvivalState {
     this.bunkerUnlocked = saved.bunkerUnlocked === true;
     this.bunkerDiscovered = saved.bunkerDiscovered === true || this.bunkerUnlocked;
     this.bunkerArchiveRead = saved.bunkerArchiveRead === true;
+    this.hasFishingRod = saved.hasFishingRod === true;
+    this.rawFishCount = saved.rawFishCount ?? 0;
 
     this.dirty = false;
     this.autoSaveTimer = 0;
@@ -317,6 +326,7 @@ export class SurvivalState {
         ration: this.inventory.ration,
         battery: this.inventory.battery,
         medkit: this.inventory.medkit,
+        grilled_fish: this.inventory.grilled_fish,
       },
       collectedIds: Array.from(this.collectedIds),
       readNoteIds: Array.from(this.readNoteIds),
@@ -380,6 +390,8 @@ export class SurvivalState {
       bunkerUnlocked: this.bunkerUnlocked,
       bunkerDiscovered: this.bunkerDiscovered,
       bunkerArchiveRead: this.bunkerArchiveRead,
+      hasFishingRod: this.hasFishingRod,
+      rawFishCount: this.rawFishCount,
     };
 
     writeSavedGame(payload);
@@ -559,12 +571,56 @@ export class SurvivalState {
       this.inventory.water +
       this.inventory.ration +
       this.inventory.battery +
-      this.inventory.medkit
+      this.inventory.medkit +
+      this.inventory.grilled_fish
     );
   }
 
   public getTotalBagItemCount(): number {
-    return this.getTotalSupplyCount() + this.materials.driftwood + this.materials.flint;
+    return (
+      this.getTotalSupplyCount() +
+      this.materials.driftwood +
+      this.materials.flint +
+      this.rawFishCount
+    );
+  }
+
+  public canCraftFishingRod(): boolean {
+    return !this.hasFishingRod && this.materials.driftwood >= 1;
+  }
+
+  public craftFishingRod(): boolean {
+    if (!this.canCraftFishingRod()) {
+      return false;
+    }
+    this.materials.driftwood -= 1;
+    this.hasFishingRod = true;
+    this.saveNow();
+    return true;
+  }
+
+  public addRawFish(count = 1): void {
+    if (count <= 0 || !Number.isFinite(count)) {
+      return;
+    }
+    this.rawFishCount += Math.floor(count);
+    this.saveNow();
+  }
+
+  public grillRawFish(): { ok: boolean; feedback: string } {
+    if (this.rawFishCount <= 0) {
+      return {
+        ok: false,
+        feedback: 'No Raw Island Fish in pack — catch fish near water first!',
+      };
+    }
+    this.rawFishCount -= 1;
+    this.inventory.grilled_fish += 1;
+    this.saveNow();
+    return {
+      ok: true,
+      feedback: '🍖 Grilled Fresh Island Fish! (+1 Grilled Island Fish in Supplies)',
+    };
   }
 
   public collectCraftingMaterial(id: string, kind: CraftingMaterialType): boolean {
@@ -941,6 +997,7 @@ export class SurvivalState {
     this.inventory.ration = 0;
     this.inventory.battery = 0;
     this.inventory.medkit = 0;
+    this.inventory.grilled_fish = 0;
 
     this.materials.driftwood = 0;
     this.materials.flint = 0;
@@ -961,6 +1018,8 @@ export class SurvivalState {
     this.bunkerUnlocked = false;
     this.bunkerDiscovered = false;
     this.bunkerArchiveRead = false;
+    this.hasFishingRod = false;
+    this.rawFishCount = 0;
 
     this.dirty = false;
     this.autoSaveTimer = 0;

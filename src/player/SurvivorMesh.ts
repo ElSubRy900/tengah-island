@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { LoadedGlbAsset } from '../core/AssetLoader';
+import type { FishingAnimPhase } from '../gameplay/FishingSystem';
 
 export type SurvivorAnimState =
   | 'idle'
@@ -552,6 +553,13 @@ export class SurvivorMesh {
     torchAimYawOffset = 0,
     torchAimPitch = 0,
     steerVisual = 0,
+    isFishing = false,
+    fishingPhase: FishingAnimPhase = 'idle',
+    fishingPhaseProgress = 0,
+    fishingBitePull = 0,
+    fishingRelativeYaw = 0,
+    isCooking = false,
+    cookingProgress = 0,
   ): void {
     if (this.glbAsset) {
       this.updateGlbAnimation(deltaSeconds, state);
@@ -571,6 +579,8 @@ export class SurvivorMesh {
     }
 
     const suppressTorchPose =
+      isFishing ||
+      isCooking ||
       state === 'swim' ||
       state === 'swim_sprint' ||
       state === 'boat_seated' ||
@@ -835,6 +845,8 @@ export class SurvivorMesh {
     // Brief crisp right-arm forward reach when player presses Interact
     if (
       this.interactReachTimer > 0 &&
+      !isFishing &&
+      !isCooking &&
       state !== 'boat_seated' &&
       state !== 'seated'
     ) {
@@ -845,6 +857,113 @@ export class SurvivorMesh {
       rightElbowX = THREE.MathUtils.lerp(rightElbowX, -0.34, reach);
       torsoPitch += reach * 0.14;
       torsoYaw += reach * 0.18;
+    }
+
+    // Full 4-phase fishing kinematics (standing, seated on log/bench, or boat-seated)
+    if (isFishing) {
+      const yawTwist = THREE.MathUtils.clamp(fishingRelativeYaw, -1.05, 1.05);
+      const idleBreath = Math.sin(elapsedSeconds * 1.8) * 0.018;
+      const p = THREE.MathUtils.clamp(fishingPhaseProgress, 0, 1);
+
+      if (fishingPhase === 'casting') {
+        if (p < 0.42) {
+          const wind = Math.sin((p / 0.42) * Math.PI * 0.5);
+          rightShoulderX = THREE.MathUtils.lerp(-0.64, -2.18, wind);
+          rightElbowX = THREE.MathUtils.lerp(-0.68, -1.18, wind);
+          rightShoulderY = 0.14 + yawTwist * 0.45;
+          rightShoulderZ = -0.06;
+          torsoPitch += -0.14 * wind;
+          torsoYaw += -0.2 * wind + yawTwist * 0.3;
+        } else {
+          const whipT = (p - 0.42) / 0.58;
+          const downPass = THREE.MathUtils.smoothstep(whipT, 0, 0.52);
+          const settlePass = THREE.MathUtils.smoothstep(whipT, 0.52, 1.0);
+          rightShoulderX =
+            -2.18 * (1 - downPass) +
+            (-0.42 * (1 - settlePass) + -0.64 * settlePass) * downPass;
+          rightElbowX =
+            -1.18 * (1 - downPass) +
+            (-0.42 * (1 - settlePass) + -0.68 * settlePass) * downPass;
+          rightShoulderY = 0.14 + yawTwist * 0.55;
+          rightShoulderZ = -0.06;
+          torsoPitch += -0.14 * (1 - downPass) + Math.sin(whipT * Math.PI) * 0.16;
+          torsoYaw += -0.2 * (1 - downPass) + Math.sin(whipT * Math.PI) * 0.1 + yawTwist * 0.32;
+        }
+      } else if (fishingPhase === 'biting') {
+        const biteOsc = Math.sin(elapsedSeconds * 24.0) * 0.11;
+        rightShoulderX = -0.5 + biteOsc + idleBreath;
+        rightShoulderY = 0.14 + yawTwist * 0.55;
+        rightShoulderZ = -0.06;
+        rightElbowX = -0.62 + biteOsc * 0.55;
+        torsoPitch += 0.08 + Math.abs(biteOsc) * 0.2;
+      } else if (fishingPhase === 'reeling') {
+        const haulLift = Math.sin(p * Math.PI * 0.85);
+        rightShoulderX = -0.64 - haulLift * 0.52 + Math.sin(elapsedSeconds * 12.0) * 0.035;
+        rightShoulderY = 0.14 + yawTwist * 0.52;
+        rightShoulderZ = -0.08;
+        rightElbowX = -0.78 - haulLift * 0.28;
+        torsoPitch += -0.08 * haulLift;
+      } else {
+        const waveNod = Math.sin(elapsedSeconds * 2.4) * 0.026;
+        const nibbleDip = fishingBitePull * 0.18;
+        rightShoulderX = -0.64 + idleBreath + waveNod + nibbleDip;
+        rightShoulderY = 0.14 + yawTwist * 0.55;
+        rightShoulderZ = -0.06;
+        rightElbowX = -0.68 + waveNod * 0.5 + nibbleDip * 0.4;
+      }
+
+      if (fishingPhase === 'reeling') {
+        // Left hand cranks fishing reel in circular path
+        const crankAngle = p * Math.PI * 8.0;
+        leftShoulderX = -0.64 + Math.sin(crankAngle) * 0.16;
+        leftShoulderY = -0.52 + Math.cos(crankAngle) * 0.08 + yawTwist * 0.42;
+        leftShoulderZ = 0.08;
+        leftElbowX = -0.92 + Math.cos(crankAngle) * 0.22;
+      } else if (state === 'seated') {
+        // Rest left hand comfortably on knee while seated fishing
+        leftShoulderX = -0.06 + idleBreath * 0.4;
+        leftShoulderY = -0.64;
+        leftShoulderZ = 0.05;
+        leftElbowX = -0.78;
+      } else {
+        leftShoulderX =
+          -0.52 +
+          idleBreath * 0.6 +
+          (fishingPhase === 'casting' ? 0.16 : fishingBitePull * 0.08);
+        leftShoulderY = -0.46 + yawTwist * 0.45;
+        leftShoulderZ = 0.08;
+        leftElbowX = -0.78 - fishingBitePull * 0.12;
+      }
+
+      if (state === 'boat_seated' || state === 'seated') {
+        torsoYaw += yawTwist * 0.42;
+        headYaw = yawTwist * 0.3;
+        headPitch = -0.03 + (fishingPhase === 'casting' && p < 0.42 ? -0.08 : 0);
+      } else {
+        torsoYaw += yawTwist * 0.28;
+        headYaw += yawTwist * 0.22;
+      }
+    } else if (isCooking) {
+      const turnOsc = Math.sin(elapsedSeconds * 2.9);
+      const turnCos = Math.cos(elapsedSeconds * 2.9);
+      const breath = Math.sin(elapsedSeconds * 1.5);
+      const endNod =
+        cookingProgress > 0.9 ? Math.sin((cookingProgress - 0.9) * Math.PI * 10) * 0.05 : 0;
+
+      torsoPitch += 0.22 + breath * 0.016;
+      torsoYaw += Math.sin(elapsedSeconds * 0.7) * 0.02;
+      headPitch = 0.11 + breath * 0.018 + endNod;
+      headYaw = Math.sin(elapsedSeconds * 0.8) * 0.05;
+
+      rightShoulderX = -0.78 + turnOsc * 0.045;
+      rightShoulderY = 0.26;
+      rightShoulderZ = -0.06 + turnCos * 0.03;
+      rightElbowX = -0.62 - turnOsc * 0.05;
+
+      leftShoulderX = -0.88 - turnOsc * 0.045;
+      leftShoulderY = -0.38;
+      leftShoulderZ = 0.06 - turnCos * 0.03;
+      leftElbowX = -0.52 + turnOsc * 0.05;
     }
 
     const blend = 14;

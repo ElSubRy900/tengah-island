@@ -249,8 +249,8 @@
 
 ---
 
-### 🚧 Current — `v1.5.0`: 2-Storey Personal Guesthouse Safehouse & Secret Hillside Signal Bunker
-*In progress on branch `feat/v1.5-safehouse-secret-bunker`*
+### ✅ Completed — `v1.5.0`: 2-Storey Personal Guesthouse Safehouse & Secret Hillside Signal Bunker
+*Merged via [PR #15](https://github.com/ElSubRy900/tengah-island/pull/15)*
 - **Enterable 2-Storey `WEST GUESTHOUSE` Personal Safehouse (`src/world/WestGuesthouseSafehouse.ts`, `src/world/TownProps.ts`, `src/world/WeatherSystem.ts`)**:
   - Converted the closed `WEST GUESTHOUSE` at `Town Crossroads` into a full 2-storey enterable survivor safehouse with clean segmented wall/railing `Box3` colliders, `ThirdPersonCamera` occluders, multi-floor `getSupportHeight(x, z, currentY)`, `🏠 Sheltered` roof coverage, and a separate `THREE.FrontSide` matte 1st-floor ceiling (`envMapIntensity = 0.03`) so 2nd-floor glow never bleeds downstairs.
   - **1st Floor**: Open front doorway, reception counter holding a collectible **`🔑 Bunker Keycard`**, cozy lounge chair (`✋ Sit`), starter supply shelf (`Mineral Water` + `Canned Ration`), and walkable interior wooden stairs leading upstairs.
@@ -264,7 +264,20 @@
 
 ---
 
+### 🚧 Current — `v1.6.0`: 3D Coastal & Boat Fishing + Campfire Fish Grilling
+*In progress on branch `feat/v1.6-fishing-campfire-grill`*
+- **Craftable `🎣 Bamboo Fishing Rod` (`src/gameplay/SaveSystem.ts`, `src/gameplay/SurvivalState.ts`, `src/ui/SurvivalModalOverlay.ts`)**:
+  - Added a permanent 1-time tool recipe inside `🎒 -> 🔨 Craft`: **`🎣 Bamboo Fishing Rod` (`1 Driftwood`)**, persisted as `hasFishingRod` in `SaveSystem` (`✓ Crafted` once owned).
+- **3D Shore, Pier, Bridge & `CoastalBoat` (`🚤`) Fishing Loop (`src/gameplay/FishingSystem.ts`, `src/player/`, `src/audio/SoundSystem.ts`)**:
+  - Clean contextual `✋` trigger (`🎣 Cast Line`) near fishable water (`Harbor Pier` edges, `Rainforest Wooden Bridge`, shallow ocean/stream shorelines facing water) or while idling (`speed < 0.8 m/s`) aboard the `CoastalBoat` (`🚤`).
+  - Arched 3D bamboo fishing rod attached to the survivor's right hand in 3rd-person and visible cleanly in the lower-right view in 1st-person (temporarily holstering the handheld flashlight mesh), curved `THREE.Line`, wave/stream-tracking 3D red-and-white **Floating Bobber**, and zero-light `polygonOffset` water-ripple rings (`depthWrite: false`).
+  - Synthesized cast whoosh + water plop, subtle nibble dips, crisp splash + bite alert chime pulsing `✋` gold (`🐟 Reel In!`) for a `2.8s` window, and environment-appropriate catches (*Coral Snapper* / *Silver Trevally* at sea/pier/boat, *Stream Tilapia* at the brook). Moving the joystick or pressing `Jump` cancels/reels in cleanly anytime.
+- **Campfire Fish Grilling & Grilled Supplies (`src/ui/CampfireModal.ts`, `src/gameplay/SurvivalTypes.ts`, `src/ui/SurvivalModalOverlay.ts`)**:
+  - Displays `Raw Island Fish` count in `🎒` Pack, adds **`🍳 Grill Fresh Fish (1 Raw Fish -> 1 Grilled Island Fish)`** with warm cooking chime inside the **Campfire & Rest Modal**, and adds **`🍖 Grilled Island Fish`** to `Supplies` (`USE` restores `+80% Energy`, `+25% Hydration`, and `100% Stamina`).
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.6.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
+#### `v1.7.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.

@@ -4,6 +4,7 @@ export type RestModalMode = 'campfire' | 'cot';
 
 export interface CampfireModalCallbacks {
   onCook: () => void;
+  onGrillFish?: () => void;
   onSleep: () => void;
   onSit?: () => void;
   onPackUp?: () => void;
@@ -26,6 +27,9 @@ export class CampfireModal {
   private readonly cookBtn: HTMLButtonElement;
   private readonly cookTitleEl: HTMLSpanElement;
   private readonly cookDescEl: HTMLSpanElement;
+  private readonly grillFishBtn: HTMLButtonElement;
+  private readonly grillFishTitleEl: HTMLSpanElement;
+  private readonly grillFishDescEl: HTMLSpanElement;
   private readonly sitBtn: HTMLButtonElement;
   private readonly sitTitleEl: HTMLSpanElement;
   private readonly sitDescEl: HTMLSpanElement;
@@ -109,10 +113,31 @@ export class CampfireModal {
     this.cookDescEl = document.createElement('span');
     this.cookDescEl.className = 'campfire-btn-desc';
     this.cookDescEl.textContent =
-      'Uses 1 Ration or Water (+65% Energy, +50% Hydration, Full Stamina)';
+      'Heat over flames (5s) — Uses 1 Ration/Water (+65% Energy, +50% Hydration, Full Stamina)';
 
     cookTextWrap.append(this.cookTitleEl, this.cookDescEl);
     this.cookBtn.append(cookTextWrap);
+
+    // 1b. Grill Fresh Fish Button
+    this.grillFishBtn = document.createElement('button');
+    this.grillFishBtn.id = 'campfire-grill-fish-btn';
+    this.grillFishBtn.type = 'button';
+    this.grillFishBtn.className = 'campfire-action-btn is-grill touch-control-interactive';
+
+    const grillTextWrap = document.createElement('span');
+    grillTextWrap.className = 'campfire-btn-text';
+
+    this.grillFishTitleEl = document.createElement('span');
+    this.grillFishTitleEl.className = 'campfire-btn-title';
+    this.grillFishTitleEl.textContent = '🍳 Grill Fresh Fish';
+
+    this.grillFishDescEl = document.createElement('span');
+    this.grillFishDescEl.className = 'campfire-btn-desc';
+    this.grillFishDescEl.textContent =
+      'Roast 1 Raw Fish over flames (5s) -> 1 🍖 Grilled Island Fish (+80% Energy, +25% Hydration)';
+
+    grillTextWrap.append(this.grillFishTitleEl, this.grillFishDescEl);
+    this.grillFishBtn.append(grillTextWrap);
 
     // 2. Sit by Fire / Rest on Cot Button
     this.sitBtn = document.createElement('button');
@@ -177,7 +202,7 @@ export class CampfireModal {
     packTextWrap.append(packTitleEl, packDescEl);
     this.packUpBtn.append(packTextWrap);
 
-    actions.append(this.cookBtn, this.sitBtn, this.sleepBtn, this.packUpBtn);
+    actions.append(this.cookBtn, this.grillFishBtn, this.sitBtn, this.sleepBtn, this.packUpBtn);
     body.append(this.statusPillsEl, actions);
 
     const footer = document.createElement('footer');
@@ -218,6 +243,7 @@ export class CampfireModal {
     this.closeHeaderBtn.addEventListener('click', this.onCloseClick);
     this.closeFooterBtn.addEventListener('click', this.onCloseClick);
     this.cookBtn.addEventListener('click', this.onCookClick);
+    this.grillFishBtn.addEventListener('click', this.onGrillFishClick);
     this.sitBtn.addEventListener('click', this.onSitClick);
     this.sleepBtn.addEventListener('click', this.onSleepClick);
     this.packUpBtn.addEventListener('click', this.onPackUpClick);
@@ -326,6 +352,7 @@ export class CampfireModal {
     this.closeHeaderBtn.removeEventListener('click', this.onCloseClick);
     this.closeFooterBtn.removeEventListener('click', this.onCloseClick);
     this.cookBtn.removeEventListener('click', this.onCookClick);
+    this.grillFishBtn.removeEventListener('click', this.onGrillFishClick);
     this.sitBtn.removeEventListener('click', this.onSitClick);
     this.sleepBtn.removeEventListener('click', this.onSleepClick);
     this.packUpBtn.removeEventListener('click', this.onPackUpClick);
@@ -341,6 +368,7 @@ export class CampfireModal {
       : '🔥 CRACKLING CAMPFIRE';
     this.titleEl.textContent = isCot ? 'WATCHTOWER SHELTER' : 'CAMPFIRE & REST';
     this.cookBtn.hidden = isCot;
+    this.grillFishBtn.hidden = isCot;
     this.sitBtn.hidden = !this.callbacks.onSit;
     this.packUpBtn.hidden = isCot || !this.canPackUpState || !this.callbacks.onPackUp;
     this.sitTitleEl.textContent = isCot ? '🪑 Sit on Cot' : '🪑 Sit by Fire';
@@ -368,21 +396,30 @@ export class CampfireModal {
       if (rations > 0) {
         this.cookTitleEl.textContent = `🍲 Warm & Cook Ration (${rations} in pack)`;
         this.cookDescEl.textContent =
-          'Consumes 1 Canned Ration -> +65% Energy, +50% Hydration, Full Stamina';
+          'Heat over flames (5s) — Consumes 1 Ration (+65% Energy, +50% Hydration, Full Stamina)';
       } else if (water > 0) {
         this.cookTitleEl.textContent = `🍲 Warm & Cook Ration (${water} Water)`;
         this.cookDescEl.textContent =
-          'Boils 1 Mineral Water -> +65% Energy, +50% Hydration, Full Stamina';
+          'Boil over flames (5s) — Uses 1 Water (+65% Energy, +50% Hydration, Full Stamina)';
       } else {
         this.cookTitleEl.textContent = '🍲 Warm by the Fire';
         this.cookDescEl.textContent =
-          'No rations/water in pack — warm up for +35% Energy, +20% Hydration, Full Stamina';
+          'Sit & warm by the flames (5s) — +35% Energy, +20% Hydration, Full Stamina';
       }
       this.cookBtn.disabled =
         state.energy >= 99.5 &&
         state.hydration >= 99.5 &&
         state.stamina >= 99.5 &&
         !state.isSprintExhausted;
+
+      const rawFish = state.rawFishCount;
+      this.grillFishTitleEl.textContent =
+        rawFish > 0
+          ? `🍳 Grill Fresh Fish (${rawFish} Raw Fish)`
+          : '🍳 Grill Fresh Fish (0 Raw Fish)';
+      this.grillFishDescEl.textContent =
+        'Roast 1 Raw Fish over flames (5s) -> 1 🍖 Grilled Island Fish (+80% Energy, +25% Hydration)';
+      this.grillFishBtn.disabled = rawFish <= 0 || this.isSleepingState;
     }
 
     this.sitBtn.disabled = this.isSleepingState;
@@ -425,6 +462,13 @@ export class CampfireModal {
   private readonly onCookClick = (e: MouseEvent): void => {
     e.stopPropagation();
     this.callbacks.onCook();
+  };
+
+  private readonly onGrillFishClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    if (!this.grillFishBtn.disabled) {
+      this.callbacks.onGrillFish?.();
+    }
   };
 
   private readonly onSitClick = (e: MouseEvent): void => {

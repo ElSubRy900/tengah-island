@@ -5,7 +5,7 @@ import {
   type ZoneName,
 } from '../world/Terrain';
 
-export type ConsumableType = 'water' | 'ration' | 'battery' | 'medkit';
+export type ConsumableType = 'water' | 'ration' | 'battery' | 'medkit' | 'grilled_fish';
 
 export type PickupKind = ConsumableType | 'lore';
 
@@ -67,6 +67,7 @@ export interface PickupPlacement {
 export const CONSUMABLE_ORDER: readonly ConsumableType[] = [
   'water',
   'ration',
+  'grilled_fish',
   'battery',
   'medkit',
 ];
@@ -90,6 +91,16 @@ export const CONSUMABLE_META: Record<ConsumableType, ConsumableMeta> = {
     hydrationDelta: 0,
     energyDelta: 38,
     staminaDelta: 10,
+    batteryDelta: 0,
+  },
+  grilled_fish: {
+    type: 'grilled_fish',
+    name: 'Grilled Island Fish',
+    shortEffect: '+80% Energy, +25% Hydration, Full Stamina',
+    icon: '🍖',
+    hydrationDelta: 25,
+    energyDelta: 80,
+    staminaDelta: 100,
     batteryDelta: 0,
   },
   battery: {

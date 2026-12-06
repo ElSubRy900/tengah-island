@@ -8,6 +8,8 @@ export interface InteractPromptInfo {
   isBoat?: boolean;
   isRover?: boolean;
   isCampfire?: boolean;
+  isFishing?: boolean;
+  isFishingBite?: boolean;
 }
 
 export class TouchControlsOverlay {
@@ -60,6 +62,15 @@ export class TouchControlsOverlay {
   private lastPlacementActive = false;
   private lastPlacementValid = false;
   private lastPlacementText = '';
+
+  private readonly cookingBar: HTMLDivElement;
+  private readonly cookingLabelEl: HTMLSpanElement;
+  private readonly cookingFillEl: HTMLDivElement;
+  private readonly cookingCancelBtn: HTMLButtonElement;
+  private onCookingCancel: (() => void) | null = null;
+  private lastCookingActive = false;
+  private lastCookingLabel = '';
+  private lastCookingPct = -1;
 
   constructor(root: HTMLElement) {
     this.container = document.createElement('div');
@@ -156,9 +167,39 @@ export class TouchControlsOverlay {
     placementBtnsRow.append(this.placementConfirmBtn, this.placementCancelBtn);
     this.placementBar.append(this.placementStatusPill, placementBtnsRow);
 
+    // Sleek bottom-center 5s Live Campfire Roasting Progress Pill
+    this.cookingBar = document.createElement('div');
+    this.cookingBar.id = 'cooking-progress-bar';
+    this.cookingBar.className = 'cooking-progress-bar touch-control-interactive';
+    this.cookingBar.hidden = true;
+    this.cookingBar.setAttribute('aria-hidden', 'true');
+
+    const cookHeaderRow = document.createElement('div');
+    cookHeaderRow.className = 'cooking-progress-header';
+
+    this.cookingLabelEl = document.createElement('span');
+    this.cookingLabelEl.className = 'cooking-progress-label';
+
+    this.cookingCancelBtn = document.createElement('button');
+    this.cookingCancelBtn.id = 'cooking-cancel-btn';
+    this.cookingCancelBtn.type = 'button';
+    this.cookingCancelBtn.className = 'cooking-cancel-btn touch-control-interactive';
+    this.cookingCancelBtn.textContent = '✕ Cancel';
+
+    cookHeaderRow.append(this.cookingLabelEl, this.cookingCancelBtn);
+
+    const cookTrack = document.createElement('div');
+    cookTrack.className = 'cooking-progress-track';
+    this.cookingFillEl = document.createElement('div');
+    this.cookingFillEl.className = 'cooking-progress-fill';
+    cookTrack.append(this.cookingFillEl);
+
+    this.cookingBar.append(cookHeaderRow, cookTrack);
+
     this.container.append(
       this.joystickZone,
       this.placementBar,
+      this.cookingBar,
       this.interactCaption,
       actionArc,
     );
@@ -279,6 +320,8 @@ export class TouchControlsOverlay {
         'is-boat',
         'is-rover',
         'is-campfire',
+        'is-fishing',
+        'is-fishing-bite',
         'is-pressed',
       );
       this.interactCaption.classList.remove(
@@ -288,6 +331,8 @@ export class TouchControlsOverlay {
         'is-boat',
         'is-rover',
         'is-campfire',
+        'is-fishing',
+        'is-fishing-bite',
       );
       this.interactCaption.setAttribute('aria-hidden', 'true');
       return;
@@ -302,6 +347,8 @@ export class TouchControlsOverlay {
     this.interactButton.classList.toggle('is-boat', prompt.isBoat === true);
     this.interactButton.classList.toggle('is-rover', prompt.isRover === true);
     this.interactButton.classList.toggle('is-campfire', prompt.isCampfire === true);
+    this.interactButton.classList.toggle('is-fishing', prompt.isFishing === true);
+    this.interactButton.classList.toggle('is-fishing-bite', prompt.isFishingBite === true);
 
     this.interactCaption.textContent = prompt.text;
     this.interactCaption.classList.toggle('is-note', prompt.isNote);
@@ -309,6 +356,8 @@ export class TouchControlsOverlay {
     this.interactCaption.classList.toggle('is-boat', prompt.isBoat === true);
     this.interactCaption.classList.toggle('is-rover', prompt.isRover === true);
     this.interactCaption.classList.toggle('is-campfire', prompt.isCampfire === true);
+    this.interactCaption.classList.toggle('is-fishing', prompt.isFishing === true);
+    this.interactCaption.classList.toggle('is-fishing-bite', prompt.isFishingBite === true);
     this.interactCaption.classList.add('is-visible');
     this.interactCaption.setAttribute('aria-hidden', 'false');
   }
@@ -367,6 +416,37 @@ export class TouchControlsOverlay {
   public setPlacementCallbacks(onConfirm: () => void, onCancel: () => void): void {
     this.onPlacementConfirm = onConfirm;
     this.onPlacementCancel = onCancel;
+  }
+
+  public setCookingCancelCallback(onCancel: () => void): void {
+    this.onCookingCancel = onCancel;
+  }
+
+  public setCookingBarState(active: boolean, label = '', progress = 0): void {
+    const clampedPct = active
+      ? Math.max(0, Math.min(100, Math.round(progress * 100)))
+      : -1;
+    if (
+      active === this.lastCookingActive &&
+      label === this.lastCookingLabel &&
+      clampedPct === this.lastCookingPct
+    ) {
+      return;
+    }
+
+    this.lastCookingActive = active;
+    this.lastCookingLabel = label;
+    this.lastCookingPct = clampedPct;
+
+    this.cookingBar.hidden = !active;
+    this.cookingBar.classList.toggle('is-open', active);
+    this.cookingBar.setAttribute('aria-hidden', active ? 'false' : 'true');
+    if (!active) {
+      return;
+    }
+
+    this.cookingLabelEl.textContent = label;
+    this.cookingFillEl.style.transform = `scaleX(${(clampedPct / 100).toFixed(3)})`;
   }
 
   public setPlacementBarState(
@@ -456,6 +536,9 @@ export class TouchControlsOverlay {
     this.placementConfirmBtn.removeEventListener('click', this.onPlacementConfirmClick);
     this.placementCancelBtn.removeEventListener('click', this.onPlacementCancelClick);
 
+    this.cookingBar.removeEventListener('pointerdown', this.stopPlacementPointer);
+    this.cookingCancelBtn.removeEventListener('click', this.onCookingCancelClick);
+
     this.container.remove();
   }
 
@@ -483,6 +566,9 @@ export class TouchControlsOverlay {
     this.placementBar.addEventListener('pointerdown', this.stopPlacementPointer);
     this.placementConfirmBtn.addEventListener('click', this.onPlacementConfirmClick);
     this.placementCancelBtn.addEventListener('click', this.onPlacementCancelClick);
+
+    this.cookingBar.addEventListener('pointerdown', this.stopPlacementPointer);
+    this.cookingCancelBtn.addEventListener('click', this.onCookingCancelClick);
   }
 
   private readonly stopPlacementPointer = (e: PointerEvent): void => {
@@ -499,6 +585,11 @@ export class TouchControlsOverlay {
   private readonly onPlacementCancelClick = (e: MouseEvent): void => {
     e.stopPropagation();
     this.onPlacementCancel?.();
+  };
+
+  private readonly onCookingCancelClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.onCookingCancel?.();
   };
 
   private readonly onInteractDown = (e: PointerEvent): void => {
