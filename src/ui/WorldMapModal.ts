@@ -1,3 +1,4 @@
+import type { MapResourceDot } from '../gameplay/CampfireSystem';
 import type { QuestMarker } from '../gameplay/MissionSystem';
 import type { SavedCampfireCoords, WaypointCoords } from '../gameplay/SaveSystem';
 import { LORE_NOTES } from '../gameplay/SurvivalTypes';
@@ -31,6 +32,7 @@ export interface WorldMapData {
   ferryPos: FerryMapPose | null;
   boatPos: BoatMapPose | null;
   campfires: readonly SavedCampfireCoords[];
+  materials?: readonly MapResourceDot[];
 }
 
 export interface WorldMapCallbacks {
@@ -179,6 +181,9 @@ export class WorldMapModal {
       ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
       boatPos: data.boatPos ? { ...data.boatPos } : null,
       campfires: data.campfires.map((cf) => ({ x: cf.x, z: cf.z })),
+      materials: data.materials
+        ? data.materials.map((m) => ({ x: m.x, z: m.z, kind: m.kind }))
+        : undefined,
     };
 
     this.isOpenState = true;
@@ -229,6 +234,9 @@ export class WorldMapModal {
       ferryPos: data.ferryPos ? { ...data.ferryPos } : null,
       boatPos: data.boatPos ? { ...data.boatPos } : null,
       campfires: data.campfires.map((cf) => ({ x: cf.x, z: cf.z })),
+      materials: data.materials
+        ? data.materials.map((m) => ({ x: m.x, z: m.z, kind: m.kind }))
+        : undefined,
     };
     this.syncHeaderAndFooter();
     this.redraw();
@@ -624,6 +632,24 @@ export class WorldMapModal {
     ctx.textAlign = 'left';
     ctx.fillText('100m', barX + 3, barY - 6);
     ctx.restore();
+
+    // 2.5 Uncollected Crafting Material Dots (Driftwood & Flint)
+    if (data.materials && data.materials.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(12, 10, 16, 0.72)';
+      ctx.lineWidth = 0.9;
+      for (let i = 0; i < data.materials.length; i += 1) {
+        const mat = data.materials[i];
+        const mx = clamp(toX(mat.x), 8, cssSize - 8);
+        const my = clamp(toY(mat.z), 8, cssSize - 8);
+        ctx.fillStyle = mat.kind === 'driftwood' ? '#ffbe5c' : '#8ceaff';
+        ctx.beginPath();
+        ctx.arc(mx, my, 2.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // 3. Zone POIs (discovered vs fogged + per-zone Lore Note indicator 📄 ✓ / 📄 ?)
     for (let i = 0; i < ISLAND_POIS.length; i += 1) {

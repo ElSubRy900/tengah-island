@@ -729,6 +729,36 @@ export class CollisionWorld {
     return dx * dx + dz * dz > 1e-6;
   }
 
+  public hasHorizontalObstacle(x: number, z: number, clearance: number): boolean {
+    for (let i = 0; i < this.circles.length; i += 1) {
+      const c = this.circles[i];
+      const dx = x - c.x;
+      const dz = z - c.z;
+      const minDist = c.radius + clearance;
+      if (dx * dx + dz * dz < minDist * minDist) {
+        return true;
+      }
+    }
+
+    const clearanceSq = clearance * clearance;
+    for (let i = 0; i < this.boxes.length; i += 1) {
+      const b = this.boxes[i];
+      const dx = x - b.cx;
+      const dz = z - b.cz;
+      const lx = dx * b.cosRot - dz * b.sinRot;
+      const lz = dx * b.sinRot + dz * b.cosRot;
+      const clampedX = THREE.MathUtils.clamp(lx, -b.halfW, b.halfW);
+      const clampedZ = THREE.MathUtils.clamp(lz, -b.halfD, b.halfD);
+      const diffX = lx - clampedX;
+      const diffZ = lz - clampedZ;
+      if (diffX * diffX + diffZ * diffZ < clearanceSq) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   private dampAndApplyFade(
     entry: FadeableOccluder,
     occluded: boolean,

@@ -98,6 +98,10 @@ export class SurvivorTorch {
     this.enabledValue = enabled;
   }
 
+  public setHandheldVisible(visible: boolean): void {
+    this.mountGroup.visible = visible;
+  }
+
   public toggle(): boolean {
     this.enabledValue = !this.enabledValue;
     return this.enabledValue;

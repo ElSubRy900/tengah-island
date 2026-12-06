@@ -184,6 +184,7 @@ export class PlayerController {
       return;
     }
     this.pilotingBoatState = piloting;
+    this.torch.setHandheldVisible(!piloting);
     this.velocity.set(0, 0, 0);
     this.isSwimmingState = false;
     this.isGrounded = !piloting;
@@ -211,6 +212,7 @@ export class PlayerController {
     }
     this.seatedState = true;
     this.activeSeat = seat;
+    this.torch.setHandheldVisible(false);
     this.isSwimmingState = false;
     this.isGrounded = true;
     this.velocity.set(0, 0, 0);
@@ -235,6 +237,7 @@ export class PlayerController {
     const seat = this.activeSeat;
     this.seatedState = false;
     this.activeSeat = null;
+    this.torch.setHandheldVisible(true);
     this.velocity.set(0, 0, 0);
     this.isSwimmingState = false;
     this.coyoteTimer = 0;
@@ -333,6 +336,7 @@ export class PlayerController {
     this.seatedState = false;
     this.activeSeat = null;
     this.hasPreSitPos = false;
+    this.torch.setHandheldVisible(true);
     this.velocity.set(0, 0, 0);
     this.yaw = yaw;
     this.coyoteTimer = 0;
@@ -478,6 +482,7 @@ export class PlayerController {
         if (input.torchToggleQueued) {
           this.torch.toggle();
         }
+        this.torch.setHandheldVisible(false);
         if (this.activeSeat) {
           this.position.set(this.activeSeat.x, this.activeSeat.y - 0.48, this.activeSeat.z);
           this.yaw = this.activeSeat.yaw;
@@ -491,27 +496,35 @@ export class PlayerController {
         this.mesh.root.rotation.order = 'XYZ';
         this.mesh.root.rotation.set(0, this.yaw, 0);
 
-        const sinCam = Math.sin(cameraYaw);
-        const cosCam = Math.cos(cameraYaw);
-        const camLookYaw = Math.atan2(-sinCam, -cosCam);
-        let torchYawDiff = camLookYaw - this.yaw;
-        while (torchYawDiff > Math.PI) torchYawDiff -= Math.PI * 2;
-        while (torchYawDiff < -Math.PI) torchYawDiff += Math.PI * 2;
-        const clampedTorchYaw = THREE.MathUtils.clamp(torchYawDiff, -0.88, 0.88);
-        const torchAimPitch = THREE.MathUtils.clamp(-cameraPitch * 0.55 - 0.04, -0.45, 0.32);
+        const seatedAnim: SurvivorAnimState = this.activeSeat?.warmHands
+          ? 'seated_fire'
+          : 'seated';
 
         this.mesh.updateAnimation(
           dt,
           elapsedSeconds,
-          'seated',
+          seatedAnim,
           0,
           0,
           false,
-          this.torch.isEnabled,
-          clampedTorchYaw,
-          torchAimPitch,
+          false,
+          0,
+          0,
         );
-        this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor, torchBatteryNorm);
+        this.steadyTorchOriginScratch.set(
+          this.position.x + Math.sin(this.yaw) * 0.24,
+          this.position.y + 1.05,
+          this.position.z + Math.cos(this.yaw) * 0.24,
+        );
+        this.torch.update(
+          dt,
+          this.yaw,
+          cameraYaw,
+          cameraPitch,
+          nightFactor,
+          torchBatteryNorm,
+          this.steadyTorchOriginScratch,
+        );
         return;
       }
     }

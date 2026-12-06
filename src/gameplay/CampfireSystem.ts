@@ -49,11 +49,20 @@ export interface CampfireInteractCandidate {
   distSq: number;
 }
 
+export type CraftPlacementKind = 'campfire' | 'torch';
+
+export interface MapResourceDot {
+  x: number;
+  z: number;
+  kind: CraftingMaterialType;
+}
+
 export interface CampfirePlacementCheck {
   canPlace: boolean;
   reason: string;
   x: number;
   z: number;
+  yaw: number;
   placedCount: number;
   maxPlaced: number;
 }
@@ -71,6 +80,7 @@ interface MaterialEntry {
   y: number;
   group: THREE.Group;
   visualGroup: THREE.Group;
+  ringMesh: THREE.Mesh;
   gathered: boolean;
   culledOut: boolean;
   phaseOffset: number;
@@ -124,39 +134,106 @@ interface TrailTorchVisualSlot {
 
 const TOTAL_CAMPFIRE_SLOTS = 1 + MAX_PLACED_CAMPFIRES; // Slot 0 = Shipwreck Firepit, Slots 1..10 = Craftable
 const EMBER_COUNT_PER_FIRE = 18;
-const MATERIAL_INTERACT_DIST_SQ = 2.45 * 2.45;
-const MATERIAL_HIGHLIGHT_DIST_SQ = 7.5 * 7.5;
-const MATERIAL_CULL_DIST_SQ = 52 * 52;
-const MATERIAL_ANIMATE_DIST_SQ = 18 * 18;
+const MATERIAL_INTERACT_DIST_SQ = 2.6 * 2.6;
+const MATERIAL_HIGHLIGHT_DIST_SQ = 18 * 18;
+const MATERIAL_CULL_DIST_SQ = 58 * 58;
+const MATERIAL_ANIMATE_DIST_SQ = 20 * 20;
 const FIRE_INTERACT_DIST_SQ = 2.65 * 2.65;
 const COT_INTERACT_DIST_SQ = 2.55 * 2.55;
 const FIRE_ANIMATE_DIST_SQ = 54 * 54;
 const FIRE_MIN_SPACING = 3.1;
 const TORCH_MIN_SPACING = 1.25;
 const CAMPFIRE_LOG_DISTANCE = 1.28;
+const PLACEMENT_PREVIEW_DIST = 2.2;
 
 const MATERIAL_PLACEMENTS: readonly MaterialPlacement[] = [
-  // 1–6. Coastal Beaches (Harbor West/East, South-West Headland, Estuary Shore)
+  // Harbor Pier Shore & South Beach (10 Driftwood, 7 Flint)
+  { id: 'dw_harbor_w1', kind: 'driftwood', x: -12.0, z: 83.0, yaw: 0.35 },
+  { id: 'dw_harbor_e1', kind: 'driftwood', x: 13.0, z: 83.5, yaw: -0.45 },
   { id: 'dw_beach_harbor_w', kind: 'driftwood', x: -18.0, z: 95.5, yaw: 0.42 },
-  { id: 'fl_beach_harbor_w', kind: 'flint', x: -34.0, z: 115.0, yaw: 1.1 },
-  { id: 'dw_beach_harbor_e', kind: 'driftwood', x: 22.0, z: 110.0, yaw: -0.55 },
-  { id: 'fl_beach_harbor_e', kind: 'flint', x: 44.0, z: 120.0, yaw: 0.72 },
-  { id: 'dw_beach_sw', kind: 'driftwood', x: -76.0, z: 142.0, yaw: 1.85 },
+  { id: 'dw_harbor_e2', kind: 'driftwood', x: 18.0, z: 94.0, yaw: 1.15 },
+  { id: 'dw_harbor_w2', kind: 'driftwood', x: -26.5, z: 101.0, yaw: -0.82 },
+  { id: 'dw_beach_harbor_e', kind: 'driftwood', x: 24.5, z: 104.0, yaw: -0.55 },
+  { id: 'dw_harbor_w3', kind: 'driftwood', x: -40.0, z: 108.0, yaw: 1.48 },
+  { id: 'dw_harbor_e3', kind: 'driftwood', x: 38.0, z: 105.0, yaw: 0.28 },
+  { id: 'dw_harbor_w4', kind: 'driftwood', x: -56.0, z: 118.0, yaw: -1.12 },
+  { id: 'dw_harbor_e4', kind: 'driftwood', x: 56.0, z: 114.0, yaw: 0.85 },
+
+  { id: 'fl_harbor_w1', kind: 'flint', x: -10.0, z: 79.0, yaw: 0.65 },
+  { id: 'fl_harbor_e1', kind: 'flint', x: 10.5, z: 80.0, yaw: -0.92 },
+  { id: 'fl_harbor_w2', kind: 'flint', x: -23.0, z: 90.0, yaw: 1.54 },
+  { id: 'fl_harbor_e2', kind: 'flint', x: 28.0, z: 92.0, yaw: 0.18 },
+  { id: 'fl_beach_harbor_w', kind: 'flint', x: -34.0, z: 111.0, yaw: 1.1 },
+  { id: 'fl_beach_harbor_e', kind: 'flint', x: 44.0, z: 115.0, yaw: 0.72 },
+  { id: 'fl_harbor_w3', kind: 'flint', x: -50.0, z: 122.0, yaw: 2.05 },
+
+  // Town Crossroads Trees, Planters & Verges (8 Driftwood, 6 Flint)
+  { id: 'dw_town_sw1', kind: 'driftwood', x: -8.5, z: 62.0, yaw: 0.15 },
+  { id: 'dw_town_se1', kind: 'driftwood', x: 8.5, z: 58.0, yaw: -0.62 },
+  { id: 'dw_town_sw2', kind: 'driftwood', x: -8.5, z: 38.0, yaw: 1.32 },
+  { id: 'dw_town_se2', kind: 'driftwood', x: 9.0, z: 42.0, yaw: -1.4 },
+  { id: 'dw_town_w1', kind: 'driftwood', x: -31.0, z: 5.0, yaw: 0.74 },
+  { id: 'dw_town_e1', kind: 'driftwood', x: 33.0, z: -8.5, yaw: 2.1 },
+  { id: 'dw_town_nw1', kind: 'driftwood', x: -5.2, z: -32.0, yaw: -0.32 },
+  { id: 'dw_town_ne1', kind: 'driftwood', x: 9.2, z: -30.0, yaw: 0.88 },
+
+  { id: 'fl_town_sw1', kind: 'flint', x: -9.0, z: 68.0, yaw: 1.2 },
+  { id: 'fl_town_se1', kind: 'flint', x: 9.2, z: 65.0, yaw: -0.45 },
+  { id: 'fl_town_w1', kind: 'flint', x: -31.5, z: -8.5, yaw: 0.55 },
+  { id: 'fl_town_e1', kind: 'flint', x: 34.0, z: 9.5, yaw: 1.85 },
+  { id: 'fl_town_nw1', kind: 'flint', x: -9.5, z: -26.0, yaw: -1.1 },
+  { id: 'fl_town_ne1', kind: 'flint', x: 5.2, z: -38.0, yaw: 0.3 },
+
+  // Void-Deck Park Edges (5 Driftwood, 4 Flint)
+  { id: 'dw_vd_w1', kind: 'driftwood', x: 10.5, z: 16.0, yaw: 0.25 },
+  { id: 'dw_vd_w2', kind: 'driftwood', x: 10.5, z: 26.0, yaw: 1.5 },
+  { id: 'dw_vd_s1', kind: 'driftwood', x: 16.0, z: 32.5, yaw: -0.8 },
+  { id: 'dw_vd_s2', kind: 'driftwood', x: 26.0, z: 32.5, yaw: 0.4 },
+  { id: 'dw_vd_e1', kind: 'driftwood', x: 32.5, z: 21.0, yaw: 1.95 },
+
+  { id: 'fl_vd_n1', kind: 'flint', x: 13.0, z: 10.5, yaw: 0.9 },
+  { id: 'fl_vd_n2', kind: 'flint', x: 28.0, z: 10.5, yaw: -0.35 },
+  { id: 'fl_vd_e1', kind: 'flint', x: 32.5, z: 14.0, yaw: 1.45 },
+  { id: 'fl_vd_e2', kind: 'flint', x: 32.5, z: 28.0, yaw: -1.2 },
+
+  // Rainforest Valley & Stream Banks (7 Driftwood, 5 Flint)
+  { id: 'dw_valley_entry', kind: 'driftwood', x: 84.0, z: -4.0, yaw: 0.55 },
+  { id: 'dw_valley_bridge_s', kind: 'driftwood', x: 96.0, z: 11.5, yaw: -0.95 },
+  { id: 'dw_valley_nw', kind: 'driftwood', x: 105.0, z: -24.0, yaw: 0.25 },
+  { id: 'dw_valley_sw', kind: 'driftwood', x: 106.0, z: 11.5, yaw: 1.4 },
+  { id: 'dw_valley_mid', kind: 'driftwood', x: 116.0, z: 44.0, yaw: -0.35 },
+  { id: 'dw_valley_lower', kind: 'driftwood', x: 126.0, z: 68.0, yaw: 1.1 },
   { id: 'dw_beach_estuary', kind: 'driftwood', x: 138.0, z: 96.0, yaw: -1.1 },
 
-  // 7–10. Shipwreck Cove Beaches & Sandbars
+  { id: 'fl_valley_entry', kind: 'flint', x: 88.0, z: 10.0, yaw: 0.42 },
+  { id: 'fl_valley_ne', kind: 'flint', x: 119.5, z: -22.0, yaw: -0.85 },
+  { id: 'fl_valley_se', kind: 'flint', x: 120.2, z: 14.0, yaw: 0.65 },
+  { id: 'fl_valley_upper', kind: 'flint', x: 114.5, z: -56.0, yaw: 1.95 },
+  { id: 'fl_valley_lower', kind: 'flint', x: 117.5, z: 52.0, yaw: -0.5 },
+
+  // Lighthouse Headland & Trail (5 Driftwood, 4 Flint)
+  { id: 'dw_lh_trail_1', kind: 'driftwood', x: -48.0, z: 8.0, yaw: 0.6 },
+  { id: 'dw_lh_trail_2', kind: 'driftwood', x: -64.0, z: -10.0, yaw: -0.4 },
+  { id: 'dw_lh_trail_3', kind: 'driftwood', x: -82.0, z: -24.0, yaw: 1.15 },
+  { id: 'dw_lh_trail_4', kind: 'driftwood', x: -100.0, z: -34.0, yaw: -0.85 },
+  { id: 'dw_lh_head_1', kind: 'driftwood', x: -114.0, z: -44.0, yaw: 0.25 },
+
+  { id: 'fl_lh_trail_1', kind: 'flint', x: -56.0, z: -4.0, yaw: 1.7 },
+  { id: 'fl_lh_trail_2', kind: 'flint', x: -74.0, z: -18.0, yaw: 0.15 },
+  { id: 'fl_lh_trail_3', kind: 'flint', x: -92.0, z: -30.0, yaw: -1.05 },
+  { id: 'fl_lh_head_1', kind: 'flint', x: -108.0, z: -38.0, yaw: 0.8 },
+
+  // Shipwreck Cove & Watchtower Ridge Trail (5 Driftwood, 4 Flint)
+  { id: 'dw_beach_sw', kind: 'driftwood', x: -76.0, z: 136.0, yaw: 1.85 },
   { id: 'dw_cove_1', kind: 'driftwood', x: -122.0, z: 94.0, yaw: 0.9 },
   { id: 'dw_cove_2', kind: 'driftwood', x: -107.2, z: 93.4, yaw: -0.68 },
+  { id: 'dw_wt_trail_1', kind: 'driftwood', x: -12.0, z: -86.0, yaw: 0.5 },
+  { id: 'dw_wt_trail_2', kind: 'driftwood', x: 9.0, z: -114.0, yaw: -0.9 },
+
   { id: 'fl_cove_1', kind: 'flint', x: -104.5, z: 83.2, yaw: 0.32 },
   { id: 'fl_cove_2', kind: 'flint', x: -132.0, z: 88.5, yaw: 2.15 },
-
-  // 11–16. Rainforest Valley Stream Banks
-  { id: 'dw_valley_nw', kind: 'driftwood', x: 105.0, z: -24.0, yaw: 0.25 },
-  { id: 'fl_valley_ne', kind: 'flint', x: 119.5, z: -22.0, yaw: -0.85 },
-  { id: 'dw_valley_sw', kind: 'driftwood', x: 106.0, z: 11.5, yaw: 1.4 },
-  { id: 'fl_valley_se', kind: 'flint', x: 120.2, z: 14.0, yaw: 0.65 },
-  { id: 'dw_valley_mid', kind: 'driftwood', x: 116.0, z: 44.0, yaw: -0.35 },
-  { id: 'fl_valley_upper', kind: 'flint', x: 114.5, z: -56.0, yaw: 1.95 },
+  { id: 'fl_wt_trail_1', kind: 'flint', x: -13.0, z: -102.0, yaw: 1.4 },
+  { id: 'fl_wt_trail_2', kind: 'flint', x: 7.0, z: -130.0, yaw: -0.25 },
 ];
 
 function createEmberTexture(): THREE.CanvasTexture {
@@ -224,9 +301,16 @@ export class CampfireSystem {
   private readonly torchSlots: TrailTorchVisualSlot[] = [];
 
   private collisionWorldRef: CollisionWorld | null = null;
-  private highlightRing: THREE.Mesh | null = null;
-  private highlightRingMat: THREE.MeshBasicMaterial | null = null;
+  private pickupRingGeo: THREE.BufferGeometry | null = null;
+  private driftwoodRingMat: THREE.MeshBasicMaterial | null = null;
+  private flintRingMat: THREE.MeshBasicMaterial | null = null;
   private cotPosY = 26.2;
+
+  private activePreviewKind: CraftPlacementKind | null = null;
+  private ghostSolidMat: THREE.MeshBasicMaterial | null = null;
+  private ghostRingMat: THREE.MeshBasicMaterial | null = null;
+  private campfireGhostGroup: THREE.Group | null = null;
+  private torchGhostGroup: THREE.Group | null = null;
 
   private initialized = false;
   private emberTexture: THREE.CanvasTexture | null = null;
@@ -263,6 +347,7 @@ export class CampfireSystem {
     reason: '',
     x: 0,
     z: 0,
+    yaw: 0,
     placedCount: 0,
     maxPlaced: MAX_PLACED_CAMPFIRES,
   };
@@ -272,6 +357,7 @@ export class CampfireSystem {
     reason: '',
     x: 0,
     z: 0,
+    yaw: 0,
     placedCount: 0,
     maxPlaced: MAX_PLACED_TORCHES,
   };
@@ -388,7 +474,7 @@ export class CampfireSystem {
 
   public evaluateCampfirePlacement(
     playerPos: THREE.Vector3,
-    playerYaw: number,
+    aimYaw: number,
     isSwimming: boolean,
     isPilotingBoat: boolean,
     _isSheltered: boolean,
@@ -398,14 +484,16 @@ export class CampfireSystem {
     flintCount: number,
   ): CampfirePlacementCheck {
     const out = this.placementScratch;
-    const tx = playerPos.x + Math.sin(playerYaw) * 1.95;
-    const tz = playerPos.z + Math.cos(playerYaw) * 1.95;
+    const tx = playerPos.x + Math.sin(aimYaw) * PLACEMENT_PREVIEW_DIST;
+    const tz = playerPos.z + Math.cos(aimYaw) * PLACEMENT_PREVIEW_DIST;
     const ty = this.getSurfaceY(tx, tz, playerPos.y + 1.0);
     const onBridgeOrPier =
       this.collisionWorldRef?.isOnWaterBridgeSurface(tx, tz, ty) ?? false;
+    const logYaw = aimYaw + Math.PI;
 
     out.x = tx;
     out.z = tz;
+    out.yaw = logYaw;
     out.placedCount = placedCount;
     out.maxPlaced = MAX_PLACED_CAMPFIRES;
     out.canPlace = false;
@@ -415,8 +503,8 @@ export class CampfireSystem {
       return out;
     }
 
-    if (driftwoodCount < 2 || flintCount < 1) {
-      out.reason = 'Requires 2 Driftwood + 1 Flint Stone.';
+    if (driftwoodCount < 1 || flintCount < 1) {
+      out.reason = 'Requires 1 Driftwood + 1 Flint Stone.';
       return out;
     }
 
@@ -431,17 +519,30 @@ export class CampfireSystem {
     }
 
     if (isInsideIndoorRoom(tx, tz)) {
-      out.reason = 'Cannot build campfires inside indoor building rooms.';
+      out.reason = 'Cannot build indoors inside building rooms.';
       return out;
     }
 
-    if (Math.hypot(tx - WATCHTOWER_COT_POS.x, tz - WATCHTOWER_COT_POS.z) < 1.55) {
+    const logX = tx + Math.sin(logYaw) * CAMPFIRE_LOG_DISTANCE;
+    const logZ = tz + Math.cos(logYaw) * CAMPFIRE_LOG_DISTANCE;
+    const logY = this.getSurfaceY(logX, logZ, ty + 0.8);
+    const logOnBridgeOrPier =
+      this.collisionWorldRef?.isOnWaterBridgeSurface(logX, logZ, logY) ?? false;
+    if (
+      isInsideIndoorRoom(logX, logZ) ||
+      (!logOnBridgeOrPier && (logY < WATER_LEVEL + 0.12 || isInStreamChannel(logX, logZ, 4.1)))
+    ) {
+      out.reason = 'Not enough clear ground for the sitting log.';
+      return out;
+    }
+
+    if (Math.hypot(tx - WATCHTOWER_COT_POS.x, tz - WATCHTOWER_COT_POS.z) < 1.65) {
       out.reason = 'Too close to the Watchtower sleeping cot.';
       return out;
     }
 
     if (!onBridgeOrPier && (ty < WATER_LEVEL + 0.16 || isInStreamChannel(tx, tz, 4.2))) {
-      out.reason = 'Spot ahead is underwater — aim toward dry ground or decking.';
+      out.reason = 'Spot is underwater — aim onto dry ground or decking.';
       return out;
     }
 
@@ -454,7 +555,7 @@ export class CampfireSystem {
         Math.abs(getTerrainHeight(tx, tz - 0.7) - terrainHere),
       );
       if (slopeDelta > 0.78) {
-        out.reason = 'Slope ahead is too steep — find steadier footing.';
+        out.reason = 'Slope is too steep — find flatter ground.';
         return out;
       }
     }
@@ -465,34 +566,40 @@ export class CampfireSystem {
         continue;
       }
       if (Math.hypot(tx - slot.x, tz - slot.z) < FIRE_MIN_SPACING) {
-        out.reason = 'Too close to an existing campfire.';
+        out.reason = 'Too close to another campfire.';
         return out;
       }
     }
 
+    if (this.collisionWorldRef?.hasHorizontalObstacle(tx, tz, 1.6)) {
+      out.reason = 'Too close to walls, furniture, or trees (< 1.6m).';
+      return out;
+    }
+
     out.canPlace = true;
-    out.reason = 'Outdoors spot ready — ignites directly ahead with a sitting log.';
+    out.reason = 'Clear outdoor spot — tap ✓ PLACE HERE';
     return out;
   }
 
   public evaluateTrailTorchPlacement(
     playerPos: THREE.Vector3,
-    playerYaw: number,
+    aimYaw: number,
     isSwimming: boolean,
     isPilotingBoat: boolean,
     placedCount: number,
     driftwoodCount: number,
-    flintCount: number,
+    _flintCount: number,
   ): CampfirePlacementCheck {
     const out = this.torchPlacementScratch;
-    const tx = playerPos.x + Math.sin(playerYaw) * 1.45;
-    const tz = playerPos.z + Math.cos(playerYaw) * 1.45;
+    const tx = playerPos.x + Math.sin(aimYaw) * PLACEMENT_PREVIEW_DIST;
+    const tz = playerPos.z + Math.cos(aimYaw) * PLACEMENT_PREVIEW_DIST;
     const ty = this.getSurfaceY(tx, tz, playerPos.y + 1.0);
     const onBridgeOrPier =
       this.collisionWorldRef?.isOnWaterBridgeSurface(tx, tz, ty) ?? false;
 
     out.x = tx;
     out.z = tz;
+    out.yaw = 0;
     out.placedCount = placedCount;
     out.maxPlaced = MAX_PLACED_TORCHES;
     out.canPlace = false;
@@ -502,8 +609,8 @@ export class CampfireSystem {
       return out;
     }
 
-    if (driftwoodCount < 1 || flintCount < 1) {
-      out.reason = 'Requires 1 Driftwood + 1 Flint Stone.';
+    if (driftwoodCount < 1) {
+      out.reason = 'Requires 1 Driftwood.';
       return out;
     }
 
@@ -518,7 +625,7 @@ export class CampfireSystem {
     }
 
     if (isInsideIndoorRoom(tx, tz)) {
-      out.reason = 'Cannot plant trail torches inside indoor building rooms.';
+      out.reason = 'Cannot plant trail torches indoors.';
       return out;
     }
 
@@ -528,7 +635,7 @@ export class CampfireSystem {
     }
 
     if (!onBridgeOrPier && (ty < WATER_LEVEL + 0.14 || isInStreamChannel(tx, tz, 4.1))) {
-      out.reason = 'Spot ahead is underwater — aim onto dry ground or decking.';
+      out.reason = 'Spot is underwater — aim onto dry ground or decking.';
       return out;
     }
 
@@ -537,7 +644,7 @@ export class CampfireSystem {
       if (!slot.visible) {
         continue;
       }
-      if (Math.hypot(tx - slot.x, tz - slot.z) < 1.25) {
+      if (Math.hypot(tx - slot.x, tz - slot.z) < 1.6) {
         out.reason = 'Too close to a campfire ring.';
         return out;
       }
@@ -549,14 +656,109 @@ export class CampfireSystem {
         continue;
       }
       if (Math.hypot(tx - slot.x, tz - slot.z) < TORCH_MIN_SPACING) {
-        out.reason = 'Another trail torch is already standing there.';
+        out.reason = 'Too close to another trail torch.';
         return out;
       }
     }
 
+    if (this.collisionWorldRef?.hasHorizontalObstacle(tx, tz, 0.95)) {
+      out.reason = 'Too close to walls, furniture, or trees.';
+      return out;
+    }
+
     out.canPlace = true;
-    out.reason = 'Outdoors spot ready — plants a glowing trail torch ahead.';
+    out.reason = 'Clear outdoor spot — tap ✓ PLACE HERE';
     return out;
+  }
+
+  public setPlacementPreview(kind: CraftPlacementKind | null): void {
+    this.activePreviewKind = kind;
+    if (this.campfireGhostGroup) {
+      this.campfireGhostGroup.visible = false;
+    }
+    if (this.torchGhostGroup) {
+      this.torchGhostGroup.visible = false;
+    }
+  }
+
+  public getPlacementPreviewKind(): CraftPlacementKind | null {
+    return this.activePreviewKind;
+  }
+
+  public updatePlacementPreview(
+    elapsedSeconds: number,
+    playerPos: THREE.Vector3,
+    cameraYaw: number,
+    isSwimming: boolean,
+    isPilotingBoat: boolean,
+    placedCampfiresCount: number,
+    placedTorchesCount: number,
+    driftwoodCount: number,
+    flintCount: number,
+  ): CampfirePlacementCheck | null {
+    if (this.activePreviewKind === null) {
+      if (this.campfireGhostGroup) this.campfireGhostGroup.visible = false;
+      if (this.torchGhostGroup) this.torchGhostGroup.visible = false;
+      return null;
+    }
+
+    const aimYaw = Math.atan2(-Math.sin(cameraYaw), -Math.cos(cameraYaw));
+    const check =
+      this.activePreviewKind === 'campfire'
+        ? this.evaluateCampfirePlacement(
+            playerPos,
+            aimYaw,
+            isSwimming,
+            isPilotingBoat,
+            false,
+            () => false,
+            placedCampfiresCount,
+            driftwoodCount,
+            flintCount,
+          )
+        : this.evaluateTrailTorchPlacement(
+            playerPos,
+            aimYaw,
+            isSwimming,
+            isPilotingBoat,
+            placedTorchesCount,
+            driftwoodCount,
+            flintCount,
+          );
+
+    const surfaceY = this.getSurfaceY(check.x, check.z, playerPos.y + 1.0);
+    const pulse = Math.sin(elapsedSeconds * 5.2);
+
+    if (this.ghostSolidMat) {
+      this.ghostSolidMat.color.setHex(check.canPlace ? 0x2ee69c : 0xff5a5f);
+      this.ghostSolidMat.opacity = 0.48 + 0.08 * pulse;
+    }
+    if (this.ghostRingMat) {
+      this.ghostRingMat.color.setHex(check.canPlace ? 0x3cffb4 : 0xff6b70);
+      this.ghostRingMat.opacity = 0.72 + 0.14 * pulse;
+    }
+
+    if (this.activePreviewKind === 'campfire') {
+      if (this.campfireGhostGroup) {
+        this.campfireGhostGroup.visible = true;
+        this.campfireGhostGroup.position.set(check.x, surfaceY + 0.02, check.z);
+        this.campfireGhostGroup.rotation.y = check.yaw;
+      }
+      if (this.torchGhostGroup) {
+        this.torchGhostGroup.visible = false;
+      }
+    } else {
+      if (this.torchGhostGroup) {
+        this.torchGhostGroup.visible = true;
+        this.torchGhostGroup.position.set(check.x, surfaceY + 0.02, check.z);
+        this.torchGhostGroup.rotation.y = 0;
+      }
+      if (this.campfireGhostGroup) {
+        this.campfireGhostGroup.visible = false;
+      }
+    }
+
+    return check;
   }
 
   public updateVisualsOnly(
@@ -580,16 +782,22 @@ export class CampfireSystem {
     this.updateFireSlots(deltaSeconds, elapsedSeconds, playerPos, nightFactor);
     this.updateTorchSlots(elapsedSeconds, playerPos, nightFactor);
 
+    const ringPulseOpacity = 0.52 + 0.2 * Math.sin(elapsedSeconds * 3.4);
+    if (this.driftwoodRingMat) {
+      this.driftwoodRingMat.opacity = ringPulseOpacity;
+    }
+    if (this.flintRingMat) {
+      this.flintRingMat.opacity = ringPulseOpacity;
+    }
+
     const px = playerPos.x;
     const py = playerPos.y;
     const pz = playerPos.z;
     const chestY = py + 0.9;
 
-    // 1. Update craft material pickups + find closest highlight/interactable
+    // 1. Update craft material pickups + find closest interactable (with 18m ground rings)
     let nearestMaterial: MaterialEntry | null = null;
     let nearestMaterialDistSq = MATERIAL_INTERACT_DIST_SQ;
-    let nearestHighlight: MaterialEntry | null = null;
-    let nearestHighlightDistSq = MATERIAL_HIGHLIGHT_DIST_SQ;
 
     for (let i = 0; i < this.materialEntries.length; i += 1) {
       const entry = this.materialEntries[i];
@@ -610,39 +818,20 @@ export class CampfireSystem {
         continue;
       }
 
+      const showRing = distXZSq <= MATERIAL_HIGHLIGHT_DIST_SQ;
+      entry.ringMesh.visible = showRing;
+
       if (distXZSq <= MATERIAL_ANIMATE_DIST_SQ) {
-        const bob = Math.sin(elapsedSeconds * 2.1 + entry.phaseOffset) * 0.025;
+        const bob = Math.sin(elapsedSeconds * 2.1 + entry.phaseOffset) * 0.03;
         entry.visualGroup.position.y = bob;
       }
 
       const dy = entry.y + 0.25 - chestY;
       const distSq = distXZSq + dy * dy;
 
-      if (distSq < nearestHighlightDistSq) {
-        nearestHighlightDistSq = distSq;
-        nearestHighlight = entry;
-      }
       if (distSq < nearestMaterialDistSq) {
         nearestMaterialDistSq = distSq;
         nearestMaterial = entry;
-      }
-    }
-
-    if (this.highlightRing && this.highlightRingMat) {
-      if (nearestHighlight) {
-        this.highlightRing.visible = true;
-        this.highlightRing.position.set(
-          nearestHighlight.spec.x,
-          nearestHighlight.y + 0.05,
-          nearestHighlight.spec.z,
-        );
-        this.highlightRing.rotation.x = -Math.PI / 2;
-        const pulse = 0.86 + 0.14 * Math.sin(elapsedSeconds * 3.6);
-        const s = 1.0 + 0.08 * Math.sin(elapsedSeconds * 3.6);
-        this.highlightRing.scale.set(s, s, 1);
-        this.highlightRingMat.opacity = 0.56 * pulse;
-      } else {
-        this.highlightRing.visible = false;
       }
     }
 
@@ -743,6 +932,7 @@ export class CampfireSystem {
     out.z = logZ;
     out.yaw = Math.atan2(slot.x - logX, slot.z - logZ);
     out.standBackward = true;
+    out.warmHands = true;
     return true;
   }
 
@@ -754,6 +944,7 @@ export class CampfireSystem {
     out.z = WATCHTOWER_COT_POS.z + 0.1;
     out.yaw = 0;
     out.standBackward = false;
+    out.warmHands = false;
   }
 
   private getSurfaceY(x: number, z: number, hintY = 40): number {
@@ -775,6 +966,30 @@ export class CampfireSystem {
         out[writeIdx].z = slot.z;
       } else {
         out.push({ x: slot.x, z: slot.z });
+      }
+      writeIdx += 1;
+    }
+    out.length = writeIdx;
+    return out;
+  }
+
+  public fillUngatheredMaterialCoords(out: MapResourceDot[]): readonly MapResourceDot[] {
+    let writeIdx = 0;
+    for (let i = 0; i < this.materialEntries.length; i += 1) {
+      const entry = this.materialEntries[i];
+      if (entry.gathered) {
+        continue;
+      }
+      if (writeIdx < out.length) {
+        out[writeIdx].x = entry.spec.x;
+        out[writeIdx].z = entry.spec.z;
+        out[writeIdx].kind = entry.spec.kind;
+      } else {
+        out.push({
+          x: entry.spec.x,
+          z: entry.spec.z,
+          kind: entry.spec.kind,
+        });
       }
       writeIdx += 1;
     }
@@ -820,8 +1035,14 @@ export class CampfireSystem {
     this.torchSlots.length = 0;
     this.collisionWorldRef = null;
 
-    this.highlightRing = null;
-    this.highlightRingMat = null;
+    this.pickupRingGeo = null;
+    this.driftwoodRingMat = null;
+    this.flintRingMat = null;
+    this.activePreviewKind = null;
+    this.ghostSolidMat = null;
+    this.ghostRingMat = null;
+    this.campfireGhostGroup = null;
+    this.torchGhostGroup = null;
     this.emberTexture = null;
     this.stoneRingGeo = null;
     this.logsGeo = null;
@@ -1011,12 +1232,15 @@ export class CampfireSystem {
     this.emberTexture = emberTex;
     this.texturesToDispose.push(emberTex);
 
-    const ringGeo = this.trackGeo(new THREE.RingGeometry(0.24, 0.34, 24));
-    this.highlightRingMat = this.trackMat(
+    const pickupRingGeo = this.trackGeo(new THREE.RingGeometry(0.36, 0.5, 22));
+    pickupRingGeo.rotateX(-Math.PI / 2);
+    this.pickupRingGeo = pickupRingGeo;
+
+    this.driftwoodRingMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: 0xffb85c,
+        color: 0xffb44c,
         transparent: true,
-        opacity: 0.0,
+        opacity: 0.42,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -1025,12 +1249,20 @@ export class CampfireSystem {
         polygonOffsetUnits: -4,
       }),
     );
-    this.highlightRing = new THREE.Mesh(ringGeo, this.highlightRingMat);
-    this.highlightRing.name = 'NearbyMaterialHighlightRing';
-    this.highlightRing.visible = false;
-    this.highlightRing.renderOrder = 12;
-    this.highlightRing.frustumCulled = false;
-    this.root.add(this.highlightRing);
+
+    this.flintRingMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x7ce8ff,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      }),
+    );
 
     // Campfire shared stone ring geometry (9 coastal cobbles)
     const stoneParts: THREE.BufferGeometry[] = [];
@@ -1185,12 +1417,70 @@ export class CampfireSystem {
 
     this.torchGlowDecalGeo = this.trackGeo(new THREE.PlaneGeometry(3.4, 3.4));
     this.torchGlowDecalGeo.rotateX(-Math.PI / 2);
+
+    // 3D Ghost Placement Preview meshes (zero new WebGL PointLights)
+    this.ghostSolidMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x2ee69c,
+        transparent: true,
+        opacity: 0.44,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    );
+    this.ghostRingMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x2ee69c,
+        transparent: true,
+        opacity: 0.68,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+        toneMapped: false,
+      }),
+    );
+
+    const campfireGhostGroup = new THREE.Group();
+    campfireGhostGroup.name = 'CampfirePlacementGhost';
+    campfireGhostGroup.visible = false;
+    campfireGhostGroup.renderOrder = 14;
+    const cfGhostStones = new THREE.Mesh(this.stoneRingGeo, this.ghostSolidMat);
+    const cfGhostLogs = new THREE.Mesh(this.logsGeo, this.ghostSolidMat);
+    const cfGhostBench = new THREE.Mesh(this.rusticLogGeo, this.ghostSolidMat);
+    const cfGhostFlame = new THREE.Mesh(this.outerFlameGeo, this.ghostSolidMat);
+    cfGhostFlame.position.set(0, 0.14, 0);
+    const cfGhostFootprintGeo = this.trackGeo(new THREE.RingGeometry(0.86, 0.98, 28));
+    cfGhostFootprintGeo.rotateX(-Math.PI / 2);
+    const cfGhostRing = new THREE.Mesh(cfGhostFootprintGeo, this.ghostRingMat);
+    cfGhostRing.position.set(0, 0.04, 0);
+    campfireGhostGroup.add(cfGhostStones, cfGhostLogs, cfGhostBench, cfGhostFlame, cfGhostRing);
+    this.root.add(campfireGhostGroup);
+    this.campfireGhostGroup = campfireGhostGroup;
+
+    const torchGhostGroup = new THREE.Group();
+    torchGhostGroup.name = 'TrailTorchPlacementGhost';
+    torchGhostGroup.visible = false;
+    torchGhostGroup.renderOrder = 14;
+    const trGhostStand = new THREE.Mesh(this.torchStandGeo, this.ghostSolidMat);
+    const trGhostFlame = new THREE.Mesh(this.torchSmallOuterGeo, this.ghostSolidMat);
+    trGhostFlame.position.set(0, 1.24, 0);
+    const trGhostFootprintGeo = this.trackGeo(new THREE.RingGeometry(0.42, 0.52, 24));
+    trGhostFootprintGeo.rotateX(-Math.PI / 2);
+    const trGhostRing = new THREE.Mesh(trGhostFootprintGeo, this.ghostRingMat);
+    trGhostRing.position.set(0, 0.04, 0);
+    torchGhostGroup.add(trGhostStand, trGhostFlame, trGhostRing);
+    this.root.add(torchGhostGroup);
+    this.torchGhostGroup = torchGhostGroup;
   }
 
   private buildMaterialPickups(): void {
-    // 1. Driftwood Bundle Geometry (3 weathered driftwood branches tied together)
+    // 1. Driftwood Bundle Geometry (3 weathered driftwood branches tied together, ~1.35x scale for clear readability)
     const dwParts: THREE.BufferGeometry[] = [];
-    const branchGeo = new THREE.CylinderGeometry(0.045, 0.056, 0.68, 6);
+    const branchGeo = new THREE.CylinderGeometry(0.062, 0.076, 0.9, 6);
     const mat4 = new THREE.Matrix4();
     const pos = new THREE.Vector3();
     const quat = new THREE.Quaternion();
@@ -1198,9 +1488,9 @@ export class CampfireSystem {
     const scl = new THREE.Vector3(1, 1, 1);
 
     const branchTransforms: ReadonlyArray<[number, number, number, number, number, number, number]> = [
-      [0, 0.055, 0, 0.08, 0.12, Math.PI * 0.48, 0xb89c78],
-      [0.02, 0.06, 0.09, -0.06, -0.22, Math.PI * 0.51, 0xa28662],
-      [-0.01, 0.12, 0.03, 0.14, 0.28, Math.PI * 0.45, 0xc7ae8b],
+      [0, 0.074, 0, 0.08, 0.12, Math.PI * 0.48, 0xd6b892],
+      [0.03, 0.08, 0.12, -0.06, -0.22, Math.PI * 0.51, 0xc29e74],
+      [-0.02, 0.16, 0.04, 0.14, 0.28, Math.PI * 0.45, 0xe3c7a2],
     ];
     for (let i = 0; i < branchTransforms.length; i += 1) {
       const [px, py, pz, rx, ry, rz, col] = branchTransforms[i];
@@ -1216,42 +1506,49 @@ export class CampfireSystem {
     const driftwoodMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.92,
+        roughness: 0.9,
         flatShading: true,
       }),
     );
 
-    // 2. Flint Stone Cluster Geometry (2 sharp dark mineral nodules)
+    // 2. Flint Stone Cluster Geometry (3 crisp mineral nodules, ~1.45x scale for clear visibility)
     const flParts: THREE.BufferGeometry[] = [];
-    const flintChip = new THREE.DodecahedronGeometry(0.14, 0);
-    pos.set(0, 0.08, 0);
+    const flintChip = new THREE.DodecahedronGeometry(0.19, 0);
+    pos.set(0, 0.11, 0);
     euler.set(0.3, 0.2, 0.15);
     quat.setFromEuler(euler);
-    scl.set(1.25, 0.72, 0.95);
+    scl.set(1.28, 0.78, 0.98);
     mat4.compose(pos, quat, scl);
-    pushTransformedPart(flParts, flintChip, mat4, 0x4b5563);
+    pushTransformedPart(flParts, flintChip, mat4, 0x5e7084);
 
-    pos.set(0.14, 0.055, 0.08);
+    pos.set(0.19, 0.08, 0.11);
     euler.set(-0.2, 1.1, 0.4);
     quat.setFromEuler(euler);
-    scl.set(0.75, 0.58, 0.85);
+    scl.set(0.84, 0.68, 0.9);
     mat4.compose(pos, quat, scl);
-    pushTransformedPart(flParts, flintChip, mat4, 0x6b7280);
+    pushTransformedPart(flParts, flintChip, mat4, 0x8198b0);
+
+    pos.set(-0.14, 0.07, 0.14);
+    euler.set(0.42, -0.65, -0.25);
+    quat.setFromEuler(euler);
+    scl.set(0.72, 0.62, 0.78);
+    mat4.compose(pos, quat, scl);
+    pushTransformedPart(flParts, flintChip, mat4, 0xa6bdd4);
     flintChip.dispose();
 
     const flintGeo = this.trackGeo(mergeAndDisposeParts(flParts, { keepColor: true }));
     const flintMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.56,
-        metalness: 0.18,
+        roughness: 0.46,
+        metalness: 0.26,
         flatShading: true,
       }),
     );
 
     for (let i = 0; i < MATERIAL_PLACEMENTS.length; i += 1) {
       const spec = MATERIAL_PLACEMENTS[i];
-      const y = getTerrainHeight(spec.x, spec.z);
+      const y = this.getSurfaceY(spec.x, spec.z);
 
       const group = new THREE.Group();
       group.name = `CraftingMat_${spec.id}`;
@@ -1267,6 +1564,18 @@ export class CampfireSystem {
       mesh.receiveShadow = true;
       visualGroup.add(mesh);
       group.add(visualGroup);
+
+      const ringMat =
+        spec.kind === 'driftwood' ? this.driftwoodRingMat : this.flintRingMat;
+      const ringMesh = new THREE.Mesh(
+        this.pickupRingGeo ?? undefined,
+        ringMat ?? undefined,
+      );
+      ringMesh.position.set(0, 0.045, 0);
+      ringMesh.visible = false;
+      ringMesh.renderOrder = 12;
+      group.add(ringMesh);
+
       this.root.add(group);
 
       this.materialEntries.push({
@@ -1274,6 +1583,7 @@ export class CampfireSystem {
         y,
         group,
         visualGroup,
+        ringMesh,
         gathered: false,
         culledOut: false,
         phaseOffset: i * 0.73,

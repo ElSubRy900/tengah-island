@@ -509,7 +509,7 @@ export class SurvivalState {
 
   public canCraftCampfire(): boolean {
     return (
-      this.materials.driftwood >= 2 &&
+      this.materials.driftwood >= 1 &&
       this.materials.flint >= 1 &&
       this.placedCampfires.length < MAX_PLACED_CAMPFIRES
     );
@@ -519,9 +519,19 @@ export class SurvivalState {
     if (!this.canCraftCampfire() || !Number.isFinite(x) || !Number.isFinite(z)) {
       return false;
     }
-    this.materials.driftwood -= 2;
+    this.materials.driftwood -= 1;
     this.materials.flint -= 1;
     this.placedCampfires.push({ x, z, yaw: Number.isFinite(yaw) ? yaw : 0 });
+    this.saveNow();
+    return true;
+  }
+
+  public removePlacedCampfire(placedIndex: number): boolean {
+    if (placedIndex < 0 || placedIndex >= this.placedCampfires.length) {
+      return false;
+    }
+    this.placedCampfires.splice(placedIndex, 1);
+    this.materials.driftwood += 1;
     this.saveNow();
     return true;
   }
@@ -529,7 +539,6 @@ export class SurvivalState {
   public canCraftTrailTorch(): boolean {
     return (
       this.materials.driftwood >= 1 &&
-      this.materials.flint >= 1 &&
       this.placedTorches.length < MAX_PLACED_TORCHES
     );
   }
@@ -539,7 +548,6 @@ export class SurvivalState {
       return false;
     }
     this.materials.driftwood -= 1;
-    this.materials.flint -= 1;
     this.placedTorches.push({ x, z });
     this.saveNow();
     return true;

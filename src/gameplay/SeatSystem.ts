@@ -6,6 +6,7 @@ export interface SeatAnchor {
   z: number;
   yaw: number;
   standBackward?: boolean;
+  warmHands?: boolean;
 }
 
 export class SeatSystem {

@@ -6,6 +6,9 @@ import { Engine, type FxMode, type WorldScene } from './core/Engine';
 import {
   CampfireSystem,
   type CampfireInteractCandidate,
+  type CampfirePlacementCheck,
+  type CraftPlacementKind,
+  type MapResourceDot,
 } from './gameplay/CampfireSystem';
 import {
   MissionSystem,
@@ -43,7 +46,10 @@ import { CampfireModal } from './ui/CampfireModal';
 import { CompassOverlay } from './ui/CompassOverlay';
 import { HudOverlay } from './ui/HudOverlay';
 import { RescueModal } from './ui/RescueModal';
-import { SurvivalModalOverlay } from './ui/SurvivalModalOverlay';
+import {
+  type CraftPlacementStatus,
+  SurvivalModalOverlay,
+} from './ui/SurvivalModalOverlay';
 import { type SettingsSnapshot, TitleScreen } from './ui/TitleScreen';
 import { TouchControlsOverlay } from './ui/TouchControlsOverlay';
 import { type WorldMapData, WorldMapModal } from './ui/WorldMapModal';
@@ -142,6 +148,8 @@ let nearestMissionInteract: MissionInteractCandidate | null = null;
 let nearestCampfireInteract: CampfireInteractCandidate | null = null;
 let nearestSeatAnchor: SeatAnchor | null = null;
 let activeCampfireSlotIndex = 0;
+let placementPreviewKind: CraftPlacementKind | null = null;
+let lastPlacementCheck: CampfirePlacementCheck | null = null;
 let nearestBoatBoardReady = false;
 let lastPromptIdSent: string | null = null;
 let lastPromptTextSent: string | null = null;
@@ -172,6 +180,19 @@ const modalSeatAnchorScratch: SeatAnchor = {
 };
 
 const activeCampfiresScratch: SavedCampfireCoords[] = [];
+const ungatheredMaterialsScratch: MapResourceDot[] = [];
+const campfireCraftStatusScratch: CraftPlacementStatus = {
+  canPlace: false,
+  reason: '',
+  placedCount: 0,
+  maxPlaced: MAX_PLACED_CAMPFIRES,
+};
+const torchCraftStatusScratch: CraftPlacementStatus = {
+  canPlace: false,
+  reason: '',
+  placedCount: 0,
+  maxPlaced: MAX_PLACED_TORCHES,
+};
 
 const ferryMapPoseScratch: FerryMapPose = {
   x: 0,
@@ -245,11 +266,13 @@ const worldMapDataScratch: WorldMapData = {
   ferryPos: null,
   boatPos: null,
   campfires: activeCampfiresScratch,
+  materials: ungatheredMaterialsScratch,
 };
 
 const populateWorldMapScratch = (): WorldMapData => {
   const ferryDocked = islandWorld.isRescueFerryDocked();
   campfireSystem.fillActiveCampfireCoords(activeCampfiresScratch);
+  campfireSystem.fillUngatheredMaterialCoords(ungatheredMaterialsScratch);
   worldMapDataScratch.playerX = player.position.x;
   worldMapDataScratch.playerZ = player.position.z;
   worldMapDataScratch.playerYaw = player.getYaw();
@@ -265,6 +288,7 @@ const populateWorldMapScratch = (): WorldMapData => {
     ? coastalBoat.copyMapPose(boatMapPoseScratch, isPilotingBoat)
     : null;
   worldMapDataScratch.campfires = activeCampfiresScratch;
+  worldMapDataScratch.materials = ungatheredMaterialsScratch;
   return worldMapDataScratch;
 };
 
@@ -410,10 +434,161 @@ const syncGameplayPaused = (): void => {
   inputManager?.setGameplayPaused(paused);
 };
 
+const cancelPlacementPreview = (showToast = false): void => {
+  const wasActive = placementPreviewKind !== null;
+  placementPreviewKind = null;
+  lastPlacementCheck = null;
+  campfireSystem.setPlacementPreview(null);
+  touchControls.setPlacementBarState(false);
+  if (showToast && wasActive) {
+    survivalModal.showToast('Placement cancelled', { durationMs: 1400 });
+  }
+};
+
+const startPlacementPreview = (kind: CraftPlacementKind): void => {
+  if (isPilotingBoat) {
+    survivalModal.showToast('Disembark the skiff to place items outdoors.', {
+      durationMs: 2200,
+    });
+    return;
+  }
+
+  if (kind === 'campfire') {
+    if (survivalState.placedCampfires.length >= MAX_PLACED_CAMPFIRES) {
+      survivalModal.showToast(`Maximum ${MAX_PLACED_CAMPFIRES} placed campfires reached.`);
+      survivalModal.refreshIfOpen(survivalState);
+      return;
+    }
+    if (!survivalState.canCraftCampfire()) {
+      survivalModal.showToast('Requires 1 Driftwood + 1 Flint Stone.');
+      survivalModal.refreshIfOpen(survivalState);
+      return;
+    }
+  } else {
+    if (survivalState.placedTorches.length >= MAX_PLACED_TORCHES) {
+      survivalModal.showToast(`Maximum ${MAX_PLACED_TORCHES} placed trail torches reached.`);
+      survivalModal.refreshIfOpen(survivalState);
+      return;
+    }
+    if (!survivalState.canCraftTrailTorch()) {
+      survivalModal.showToast('Requires 1 Driftwood.');
+      survivalModal.refreshIfOpen(survivalState);
+      return;
+    }
+  }
+
+  if (player.isSeated) {
+    player.standUp(islandWorld.collisionWorld);
+  }
+
+  survivalModal.closeAll();
+  worldMapModal.close();
+  campfireModal.close();
+  rescueModal.close();
+  titleScreen.closeSettings();
+  syncGameplayPaused();
+
+  placementPreviewKind = kind;
+  campfireSystem.setPlacementPreview(kind);
+  const camYaw = thirdPersonCamera ? thirdPersonCamera.yaw : 0;
+  lastPlacementCheck = campfireSystem.updatePlacementPreview(
+    lastElapsedSeconds,
+    player.position,
+    camYaw,
+    player.isSwimming,
+    isPilotingBoat,
+    survivalState.placedCampfires.length,
+    survivalState.placedTorches.length,
+    survivalState.materials.driftwood,
+    survivalState.materials.flint,
+  );
+  const label = kind === 'campfire' ? '🔥 Place Campfire' : '🎋 Place Trail Torch';
+  touchControls.setPlacementBarState(
+    true,
+    label,
+    lastPlacementCheck?.canPlace ?? false,
+    lastPlacementCheck?.reason ?? '',
+  );
+
+  lastPromptIdSent = null;
+  lastPromptTextSent = null;
+  touchControls.setInteractPrompt(null);
+  survivalModal.showToast(
+    kind === 'campfire'
+      ? '🔥 Walk & aim to position Campfire — tap ✓ PLACE HERE'
+      : '🎋 Walk & aim to position Trail Torch — tap ✓ PLACE HERE',
+    { durationMs: 2200 },
+  );
+};
+
+const confirmPlacementPreview = (): void => {
+  if (placementPreviewKind === null) {
+    return;
+  }
+  const activeKind = placementPreviewKind;
+  const camYaw = thirdPersonCamera ? thirdPersonCamera.yaw : 0;
+  lastPlacementCheck = campfireSystem.updatePlacementPreview(
+    lastElapsedSeconds,
+    player.position,
+    camYaw,
+    player.isSwimming,
+    isPilotingBoat,
+    survivalState.placedCampfires.length,
+    survivalState.placedTorches.length,
+    survivalState.materials.driftwood,
+    survivalState.materials.flint,
+  );
+  const check = lastPlacementCheck;
+  if (!check || !check.canPlace) {
+    soundSystem.playLockedBuzz();
+    survivalModal.showToast(check?.reason ?? 'Cannot place here.', { durationMs: 2000 });
+    return;
+  }
+
+  if (player.isSeated) {
+    player.standUp(islandWorld.collisionWorld);
+  }
+
+  if (activeKind === 'campfire') {
+    if (survivalState.placeCampfire(check.x, check.z, check.yaw)) {
+      campfireSystem.syncFromState(
+        survivalState.gatheredMaterialIds,
+        survivalState.placedCampfires,
+        survivalState.shipwreckPitLit,
+        survivalState.placedTorches,
+      );
+      soundSystem.playCampfireIgnite();
+      cancelPlacementPreview(false);
+      syncBagHud();
+      syncCampfireUi();
+      survivalModal.showToast(
+        `🔥 Campfire Built & Lit! (${survivalState.placedCampfires.length}/${MAX_PLACED_CAMPFIRES})`,
+        { celebration: true, durationMs: 2800 },
+      );
+    }
+  } else if (survivalState.placeTrailTorch(check.x, check.z)) {
+    campfireSystem.syncFromState(
+      survivalState.gatheredMaterialIds,
+      survivalState.placedCampfires,
+      survivalState.shipwreckPitLit,
+      survivalState.placedTorches,
+    );
+    soundSystem.playCampfireIgnite();
+    cancelPlacementPreview(false);
+    syncBagHud();
+    syncCampfireUi();
+    survivalModal.showToast(
+      `🎋 Coastal Trail Torch Planted! (${survivalState.placedTorches.length}/${MAX_PLACED_TORCHES})`,
+      { celebration: true, durationMs: 2600 },
+    );
+  }
+};
+
 const boardBoat = (): void => {
   if (!coastalBoat || isPilotingBoat) {
     return;
   }
+  cancelPlacementPreview(false);
   isPilotingBoat = true;
   nearestBoatBoardReady = false;
   nearestInteractable = null;
@@ -453,6 +628,7 @@ const disembarkBoat = (): void => {
 };
 
 const resetRunState = (): void => {
+  cancelPlacementPreview(false);
   if (isPilotingBoat) {
     isPilotingBoat = false;
     player.setPilotingBoat(false);
@@ -572,6 +748,7 @@ const enterPhotoMode = (): void => {
   if (appMode !== 'playing' || photoModeActive || campfireModal.isSleeping) {
     return;
   }
+  cancelPlacementPreview(false);
   survivalModal.closeAll();
   worldMapModal.close();
   rescueModal.close();
@@ -605,6 +782,7 @@ const exitPhotoMode = (): void => {
 
 const returnToTitleScreen = (): void => {
   soundSystem.updateBoatEngine(false, 0, false);
+  cancelPlacementPreview(false);
   flushSaveNow();
   exitPhotoMode();
   survivalModal.closeAll();
@@ -666,104 +844,48 @@ survivalModal = new SurvivalModalOverlay(hudRoot, {
     survivalModal.showToast(result.feedback);
   },
   getCampfireCraftStatus: () => {
-    const weatherState = islandWorld.getWeatherState();
-    return campfireSystem.evaluateCampfirePlacement(
-      player.position,
-      player.getYaw(),
-      player.isSwimming,
-      isPilotingBoat,
-      weatherState?.isSheltered ?? false,
-      (x, y, z) => islandWorld.isPointSheltered(x, y, z),
-      survivalState.placedCampfires.length,
-      survivalState.materials.driftwood,
-      survivalState.materials.flint,
-    );
+    const placedCount = survivalState.placedCampfires.length;
+    campfireCraftStatusScratch.placedCount = placedCount;
+    campfireCraftStatusScratch.maxPlaced = MAX_PLACED_CAMPFIRES;
+    if (placedCount >= MAX_PLACED_CAMPFIRES) {
+      campfireCraftStatusScratch.canPlace = false;
+      campfireCraftStatusScratch.reason = `Maximum ${MAX_PLACED_CAMPFIRES} placed campfires reached.`;
+    } else if (!survivalState.canCraftCampfire()) {
+      campfireCraftStatusScratch.canPlace = false;
+      campfireCraftStatusScratch.reason = 'Requires 1 Driftwood + 1 Flint Stone.';
+    } else if (isPilotingBoat) {
+      campfireCraftStatusScratch.canPlace = false;
+      campfireCraftStatusScratch.reason = 'Disembark the skiff to place items outdoors.';
+    } else {
+      campfireCraftStatusScratch.canPlace = true;
+      campfireCraftStatusScratch.reason = 'Tap to aim & preview placement outdoors.';
+    }
+    return campfireCraftStatusScratch;
   },
   onCraftCampfire: () => {
-    const weatherState = islandWorld.getWeatherState();
-    const craftYaw = player.getYaw();
-    const check = campfireSystem.evaluateCampfirePlacement(
-      player.position,
-      craftYaw,
-      player.isSwimming,
-      isPilotingBoat,
-      weatherState?.isSheltered ?? false,
-      (x, y, z) => islandWorld.isPointSheltered(x, y, z),
-      survivalState.placedCampfires.length,
-      survivalState.materials.driftwood,
-      survivalState.materials.flint,
-    );
-    if (!check.canPlace) {
-      survivalModal.showToast(check.reason);
-      survivalModal.refreshIfOpen(survivalState);
-      return;
-    }
-    if (player.isSeated) {
-      player.standUp(islandWorld.collisionWorld);
-    }
-    if (survivalState.placeCampfire(check.x, check.z, craftYaw + Math.PI)) {
-      campfireSystem.syncFromState(
-        survivalState.gatheredMaterialIds,
-        survivalState.placedCampfires,
-        survivalState.shipwreckPitLit,
-        survivalState.placedTorches,
-      );
-      soundSystem.playCampfireIgnite();
-      survivalModal.closeAll();
-      syncBagHud();
-      syncCampfireUi();
-      syncGameplayPaused();
-      survivalModal.showToast(
-        `🔥 Campfire Built & Lit! (${survivalState.placedCampfires.length}/${MAX_PLACED_CAMPFIRES})`,
-        { celebration: true, durationMs: 2800 },
-      );
-    }
+    startPlacementPreview('campfire');
   },
   getTorchCraftStatus: () => {
-    return campfireSystem.evaluateTrailTorchPlacement(
-      player.position,
-      player.getYaw(),
-      player.isSwimming,
-      isPilotingBoat,
-      survivalState.placedTorches.length,
-      survivalState.materials.driftwood,
-      survivalState.materials.flint,
-    );
+    const placedCount = survivalState.placedTorches.length;
+    torchCraftStatusScratch.placedCount = placedCount;
+    torchCraftStatusScratch.maxPlaced = MAX_PLACED_TORCHES;
+    if (placedCount >= MAX_PLACED_TORCHES) {
+      torchCraftStatusScratch.canPlace = false;
+      torchCraftStatusScratch.reason = `Maximum ${MAX_PLACED_TORCHES} placed trail torches reached.`;
+    } else if (!survivalState.canCraftTrailTorch()) {
+      torchCraftStatusScratch.canPlace = false;
+      torchCraftStatusScratch.reason = 'Requires 1 Driftwood.';
+    } else if (isPilotingBoat) {
+      torchCraftStatusScratch.canPlace = false;
+      torchCraftStatusScratch.reason = 'Disembark the skiff to place items outdoors.';
+    } else {
+      torchCraftStatusScratch.canPlace = true;
+      torchCraftStatusScratch.reason = 'Tap to aim & preview placement outdoors.';
+    }
+    return torchCraftStatusScratch;
   },
   onCraftTorch: () => {
-    const check = campfireSystem.evaluateTrailTorchPlacement(
-      player.position,
-      player.getYaw(),
-      player.isSwimming,
-      isPilotingBoat,
-      survivalState.placedTorches.length,
-      survivalState.materials.driftwood,
-      survivalState.materials.flint,
-    );
-    if (!check.canPlace) {
-      survivalModal.showToast(check.reason);
-      survivalModal.refreshIfOpen(survivalState);
-      return;
-    }
-    if (player.isSeated) {
-      player.standUp(islandWorld.collisionWorld);
-    }
-    if (survivalState.placeTrailTorch(check.x, check.z)) {
-      campfireSystem.syncFromState(
-        survivalState.gatheredMaterialIds,
-        survivalState.placedCampfires,
-        survivalState.shipwreckPitLit,
-        survivalState.placedTorches,
-      );
-      soundSystem.playCampfireIgnite();
-      survivalModal.closeAll();
-      syncBagHud();
-      syncGameplayPaused();
-      survivalModal.showToast(
-        `🎋 Coastal Trail Torch Planted! (${survivalState.placedTorches.length}/${MAX_PLACED_TORCHES})`,
-        { celebration: true, durationMs: 2600 },
-      );
-    }
+    startPlacementPreview('torch');
   },
   onResetProgress: () => {
     resetRunState();
@@ -841,6 +963,27 @@ campfireModal = new CampfireModal(hudRoot, {
         );
       },
     );
+  },
+  onPackUp: () => {
+    if (activeCampfireSlotIndex < 1) {
+      return;
+    }
+    if (survivalState.removePlacedCampfire(activeCampfireSlotIndex - 1)) {
+      campfireSystem.syncFromState(
+        survivalState.gatheredMaterialIds,
+        survivalState.placedCampfires,
+        survivalState.shipwreckPitLit,
+        survivalState.placedTorches,
+      );
+      campfireModal.close();
+      syncGameplayPaused();
+      soundSystem.playPickupChime();
+      syncBagHud();
+      syncCampfireUi();
+      survivalModal.showToast('🪵 Campfire Packed Up (+1 Driftwood refunded)', {
+        durationMs: 2400,
+      });
+    }
   },
   onPauseChange: () => {
     syncGameplayPaused();
@@ -947,11 +1090,16 @@ rescueModal = new RescueModal(hudRoot, {
   },
 });
 
+touchControls.setPlacementCallbacks(confirmPlacementPreview, () => {
+  cancelPlacementPreview(true);
+});
+
 inputManager = new InputManager(canvasMount, touchControls, {
   onToggleBackpack: () => {
     if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
+    cancelPlacementPreview(false);
     worldMapModal.close();
     rescueModal.close();
     campfireModal.close();
@@ -963,6 +1111,7 @@ inputManager = new InputManager(canvasMount, touchControls, {
     if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
+    cancelPlacementPreview(false);
     survivalModal.closeAll();
     rescueModal.close();
     campfireModal.close();
@@ -994,6 +1143,10 @@ inputManager = new InputManager(canvasMount, touchControls, {
     if (appMode === 'title') {
       return;
     }
+    if (placementPreviewKind !== null) {
+      cancelPlacementPreview(true);
+      return;
+    }
     if (campfireModal.close()) {
       syncGameplayPaused();
       return;
@@ -1016,6 +1169,7 @@ hud = new HudOverlay(hudRoot, {
     if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
+    cancelPlacementPreview(false);
     worldMapModal.close();
     rescueModal.close();
     campfireModal.close();
@@ -1027,6 +1181,7 @@ hud = new HudOverlay(hudRoot, {
     if (appMode === 'title' || photoModeActive || campfireModal.isSleeping) {
       return;
     }
+    cancelPlacementPreview(false);
     survivalModal.closeAll();
     rescueModal.close();
     campfireModal.close();
@@ -1038,6 +1193,7 @@ hud = new HudOverlay(hudRoot, {
     if (campfireModal.isSleeping) {
       return;
     }
+    cancelPlacementPreview(false);
     survivalModal.closeAll();
     worldMapModal.close();
     rescueModal.close();
@@ -1325,7 +1481,12 @@ const gameWorld: WorldScene = {
       campfireModal.isOpen ||
       campfireModal.isSleeping;
 
-    if (frameInput.interactQueued && !anyModalOpen && !photoModeActive) {
+    if (
+      frameInput.interactQueued &&
+      !anyModalOpen &&
+      !photoModeActive &&
+      placementPreviewKind === null
+    ) {
       if (isPilotingBoat) {
         disembarkBoat();
       } else if (player.isSeated) {
@@ -1531,8 +1692,9 @@ const gameWorld: WorldScene = {
             break;
           }
           case 'open_campfire': {
+            cancelPlacementPreview(false);
             activeCampfireSlotIndex = campTarget.slotIndex ?? 0;
-            campfireModal.open('campfire', survivalState);
+            campfireModal.open('campfire', survivalState, activeCampfireSlotIndex >= 1);
             syncGameplayPaused();
             nearestCampfireInteract = null;
             lastPromptIdSent = null;
@@ -1541,6 +1703,7 @@ const gameWorld: WorldScene = {
             break;
           }
           case 'open_cot': {
+            cancelPlacementPreview(false);
             activeCampfireSlotIndex = -1;
             campfireModal.open('cot', survivalState);
             syncGameplayPaused();
@@ -1730,6 +1893,41 @@ const gameWorld: WorldScene = {
       survivalState.materials.driftwood,
       survivalState.materials.flint,
     );
+    if (placementPreviewKind !== null) {
+      if (
+        anyModalOpen ||
+        photoModeActive ||
+        isPilotingBoat ||
+        survivalModal.isOpen ||
+        worldMapModal.isOpen ||
+        titleScreen.isSettingsOpen ||
+        rescueModal.isOpen ||
+        campfireModal.isOpen ||
+        campfireModal.isSleeping
+      ) {
+        cancelPlacementPreview(false);
+      } else {
+        lastPlacementCheck = campfireSystem.updatePlacementPreview(
+          elapsedSeconds,
+          player.position,
+          camYaw,
+          player.isSwimming,
+          isPilotingBoat,
+          survivalState.placedCampfires.length,
+          survivalState.placedTorches.length,
+          survivalState.materials.driftwood,
+          survivalState.materials.flint,
+        );
+        const previewLabel =
+          placementPreviewKind === 'campfire' ? '🔥 Place Campfire' : '🎋 Place Trail Torch';
+        touchControls.setPlacementBarState(
+          true,
+          previewLabel,
+          lastPlacementCheck?.canPlace ?? false,
+          lastPlacementCheck?.reason ?? '',
+        );
+      }
+    }
     const inBoatBoardRange =
       !isPilotingBoat &&
       coastalBoat !== null &&
@@ -1743,7 +1941,13 @@ const gameWorld: WorldScene = {
           )
         : null;
 
-    if (anyModalOpen || photoModeActive || isPilotingBoat || player.isSeated) {
+    if (
+      anyModalOpen ||
+      photoModeActive ||
+      isPilotingBoat ||
+      player.isSeated ||
+      placementPreviewKind !== null
+    ) {
       nearestMissionInteract = null;
       nearestInteractable = null;
       nearestCampfireInteract = null;
@@ -1802,7 +2006,7 @@ const gameWorld: WorldScene = {
     }
 
     const nextPromptId =
-      anyModalOpen || photoModeActive
+      anyModalOpen || photoModeActive || placementPreviewKind !== null
         ? null
         : isPilotingBoat
           ? 'boat_disembark'
@@ -1820,7 +2024,7 @@ const gameWorld: WorldScene = {
                       ? nearestSeatAnchor.id
                       : null;
     const nextPromptText =
-      anyModalOpen || photoModeActive
+      anyModalOpen || photoModeActive || placementPreviewKind !== null
         ? null
         : isPilotingBoat
           ? 'Disembark'
@@ -1979,6 +2183,7 @@ const gameWorld: WorldScene = {
   },
 
   dispose(): void {
+    cancelPlacementPreview(false);
     coastalBoat?.dispose();
     coastalBoat = null;
     player.dispose();

@@ -6,6 +6,7 @@ export interface CampfireModalCallbacks {
   onCook: () => void;
   onSleep: () => void;
   onSit?: () => void;
+  onPackUp?: () => void;
   onPauseChange: (paused: boolean) => void;
 }
 
@@ -31,6 +32,7 @@ export class CampfireModal {
   private readonly sleepBtn: HTMLButtonElement;
   private readonly sleepTitleEl: HTMLSpanElement;
   private readonly sleepDescEl: HTMLSpanElement;
+  private readonly packUpBtn: HTMLButtonElement;
   private readonly closeFooterBtn: HTMLButtonElement;
 
   private readonly sleepOverlay: HTMLDivElement;
@@ -38,6 +40,7 @@ export class CampfireModal {
 
   private isOpenState = false;
   private isSleepingState = false;
+  private canPackUpState = false;
   private modeValue: RestModalMode = 'campfire';
   private sleepTimers: number[] = [];
 
@@ -153,7 +156,28 @@ export class CampfireModal {
     sleepTextWrap.append(this.sleepTitleEl, this.sleepDescEl);
     this.sleepBtn.append(sleepTextWrap);
 
-    actions.append(this.cookBtn, this.sitBtn, this.sleepBtn);
+    // 4. Pack Up Placed Campfire Button
+    this.packUpBtn = document.createElement('button');
+    this.packUpBtn.id = 'campfire-packup-btn';
+    this.packUpBtn.type = 'button';
+    this.packUpBtn.className = 'campfire-action-btn is-packup touch-control-interactive';
+
+    const packTextWrap = document.createElement('span');
+    packTextWrap.className = 'campfire-btn-text';
+
+    const packTitleEl = document.createElement('span');
+    packTitleEl.className = 'campfire-btn-title';
+    packTitleEl.textContent = '🪵 Pack Up Fire';
+
+    const packDescEl = document.createElement('span');
+    packDescEl.className = 'campfire-btn-desc';
+    packDescEl.textContent =
+      'Dismantle this placed campfire and refund +1 Driftwood to your pack';
+
+    packTextWrap.append(packTitleEl, packDescEl);
+    this.packUpBtn.append(packTextWrap);
+
+    actions.append(this.cookBtn, this.sitBtn, this.sleepBtn, this.packUpBtn);
     body.append(this.statusPillsEl, actions);
 
     const footer = document.createElement('footer');
@@ -196,6 +220,7 @@ export class CampfireModal {
     this.cookBtn.addEventListener('click', this.onCookClick);
     this.sitBtn.addEventListener('click', this.onSitClick);
     this.sleepBtn.addEventListener('click', this.onSleepClick);
+    this.packUpBtn.addEventListener('click', this.onPackUpClick);
   }
 
   public get isOpen(): boolean {
@@ -206,11 +231,12 @@ export class CampfireModal {
     return this.isSleepingState;
   }
 
-  public open(mode: RestModalMode, state: SurvivalState): void {
+  public open(mode: RestModalMode, state: SurvivalState, canPackUp = false): void {
     if (this.isSleepingState) {
       return;
     }
     this.modeValue = mode;
+    this.canPackUpState = canPackUp;
     this.isOpenState = true;
     this.render(state);
     this.backdropElement.hidden = false;
@@ -300,6 +326,7 @@ export class CampfireModal {
     this.cookBtn.removeEventListener('click', this.onCookClick);
     this.sitBtn.removeEventListener('click', this.onSitClick);
     this.sleepBtn.removeEventListener('click', this.onSleepClick);
+    this.packUpBtn.removeEventListener('click', this.onPackUpClick);
 
     this.backdropElement.remove();
     this.sleepOverlay.remove();
@@ -313,6 +340,7 @@ export class CampfireModal {
     this.titleEl.textContent = isCot ? 'WATCHTOWER SHELTER' : 'CAMPFIRE & REST';
     this.cookBtn.hidden = isCot;
     this.sitBtn.hidden = !this.callbacks.onSit;
+    this.packUpBtn.hidden = isCot || !this.canPackUpState || !this.callbacks.onPackUp;
     this.sitTitleEl.textContent = isCot ? '🪑 Sit on Cot' : '🪑 Sit by Fire';
     this.sitDescEl.textContent = isCot
       ? 'Sit on the sheltered cot, orbit camera & recover Stamina faster'
@@ -357,6 +385,7 @@ export class CampfireModal {
 
     this.sitBtn.disabled = this.isSleepingState;
     this.sleepBtn.disabled = this.isSleepingState;
+    this.packUpBtn.disabled = this.isSleepingState;
   }
 
   private clearSleepTimers(): void {
@@ -404,5 +433,10 @@ export class CampfireModal {
   private readonly onSleepClick = (e: MouseEvent): void => {
     e.stopPropagation();
     this.callbacks.onSleep();
+  };
+
+  private readonly onPackUpClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.callbacks.onPackUp?.();
   };
 }

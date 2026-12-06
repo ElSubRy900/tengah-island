@@ -194,22 +194,22 @@ export class SurvivalModalOverlay {
 
     const campfireCost = document.createElement('span');
     campfireCost.className = 'craft-recipe-cost';
-    campfireCost.textContent = 'Recipe: 2🪵 Driftwood + 1🪨 Flint Stone';
+    campfireCost.textContent = 'Recipe: 1🪵 Driftwood + 1🪨 Flint Stone';
 
     const campfireDesc = document.createElement('p');
     campfireDesc.className = 'craft-recipe-desc';
     campfireDesc.textContent =
-      'Build outdoors on land, beach, road, or pier. Includes a rustic sitting log, cooking & sleep until morning.';
+      'Aim a green ghost outdoors on land, beach, road, or pier. Includes sitting log, cooking & sleep.';
 
     this.craftCampfireBtn = document.createElement('button');
     this.craftCampfireBtn.id = 'bag-craft-campfire-btn';
     this.craftCampfireBtn.type = 'button';
     this.craftCampfireBtn.className = 'craft-campfire-btn touch-control-interactive';
-    this.craftCampfireBtn.textContent = '🔥 Craft & Place Campfire';
+    this.craftCampfireBtn.textContent = '🔥 Place Campfire';
 
     this.craftHintEl = document.createElement('span');
     this.craftHintEl.className = 'craft-status-hint';
-    this.craftHintEl.textContent = 'Gather Driftwood & Flint along beaches and valley banks.';
+    this.craftHintEl.textContent = 'Gather Driftwood & Flint along beaches, roads, and valley banks.';
 
     campfireCard.append(
       campfireHead,
@@ -238,22 +238,22 @@ export class SurvivalModalOverlay {
 
     const torchCost = document.createElement('span');
     torchCost.className = 'craft-recipe-cost';
-    torchCost.textContent = 'Recipe: 1🪵 Driftwood + 1🪨 Flint Stone';
+    torchCost.textContent = 'Recipe: 1🪵 Driftwood';
 
     const torchDesc = document.createElement('p');
     torchDesc.className = 'craft-recipe-desc';
     torchDesc.textContent =
-      'Plant a standing timber trail torch outdoors to mark paths and light up campsites at dusk.';
+      'Aim & plant a standing timber trail torch outdoors to mark paths and light up campsites.';
 
     this.craftTorchBtn = document.createElement('button');
     this.craftTorchBtn.id = 'bag-craft-torch-btn';
     this.craftTorchBtn.type = 'button';
     this.craftTorchBtn.className = 'craft-campfire-btn touch-control-interactive';
-    this.craftTorchBtn.textContent = '🎋 Craft & Place Trail Torch';
+    this.craftTorchBtn.textContent = '🎋 Place Trail Torch';
 
     this.torchHintEl = document.createElement('span');
     this.torchHintEl.className = 'craft-status-hint';
-    this.torchHintEl.textContent = 'Requires 1 Driftwood + 1 Flint Stone.';
+    this.torchHintEl.textContent = 'Requires 1 Driftwood.';
 
     torchCard.append(torchHead, torchCost, torchDesc, this.craftTorchBtn, this.torchHintEl);
 
@@ -582,8 +582,8 @@ export class SurvivalModalOverlay {
       : {
           canPlace: state.canCraftCampfire(),
           reason: state.canCraftCampfire()
-            ? 'Outdoors spot ready ahead.'
-            : 'Requires 2 Driftwood + 1 Flint Stone.',
+            ? 'Tap to preview & aim spot outdoors.'
+            : 'Requires 1 Driftwood + 1 Flint Stone.',
           placedCount: state.placedCampfires.length,
           maxPlaced: 10,
         };
@@ -598,8 +598,8 @@ export class SurvivalModalOverlay {
       : {
           canPlace: state.canCraftTrailTorch(),
           reason: state.canCraftTrailTorch()
-            ? 'Outdoors spot ready ahead.'
-            : 'Requires 1 Driftwood + 1 Flint Stone.',
+            ? 'Tap to preview & aim spot outdoors.'
+            : 'Requires 1 Driftwood.',
           placedCount: state.placedTorches.length,
           maxPlaced: 24,
         };
