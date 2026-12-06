@@ -8,22 +8,26 @@ import {
   type LoreNoteDef,
 } from '../gameplay/SurvivalTypes';
 
-export interface CampfireCraftStatus {
+export interface CraftPlacementStatus {
   canPlace: boolean;
   reason: string;
   placedCount: number;
   maxPlaced: number;
 }
 
+export type CampfireCraftStatus = CraftPlacementStatus;
+
 export interface SurvivalModalCallbacks {
   onUseConsumable: (type: ConsumableType) => void;
   onCraftCampfire?: () => void;
-  getCampfireCraftStatus?: () => CampfireCraftStatus;
+  getCampfireCraftStatus?: () => CraftPlacementStatus;
+  onCraftTorch?: () => void;
+  getTorchCraftStatus?: () => CraftPlacementStatus;
   onResetProgress: () => void;
   onPauseChange: (paused: boolean) => void;
 }
 
-type ModalTab = 'supplies' | 'notes';
+type ModalTab = 'supplies' | 'craft' | 'notes';
 
 export class SurvivalModalOverlay {
   private readonly callbacks: SurvivalModalCallbacks;
@@ -34,8 +38,10 @@ export class SurvivalModalOverlay {
   // Backpack & Journal Modal
   private readonly bagModal: HTMLElement;
   private readonly tabSuppliesBtn: HTMLButtonElement;
+  private readonly tabCraftBtn: HTMLButtonElement;
   private readonly tabNotesBtn: HTMLButtonElement;
   private readonly suppliesPane: HTMLDivElement;
+  private readonly craftPane: HTMLDivElement;
   private readonly notesPane: HTMLDivElement;
   private readonly statusPillsEl: HTMLDivElement;
   private readonly supplyRowsEl: HTMLDivElement;
@@ -43,6 +49,9 @@ export class SurvivalModalOverlay {
   private readonly craftingMatsEl: HTMLDivElement;
   private readonly craftCampfireBtn: HTMLButtonElement;
   private readonly craftHintEl: HTMLSpanElement;
+  private readonly torchPlacedBadgeEl: HTMLSpanElement;
+  private readonly craftTorchBtn: HTMLButtonElement;
+  private readonly torchHintEl: HTMLSpanElement;
   private readonly resetButton: HTMLButtonElement;
   private readonly closeBagBtn: HTMLButtonElement;
 
@@ -87,14 +96,14 @@ export class SurvivalModalOverlay {
     this.bagModal.hidden = true;
     this.bagModal.setAttribute('role', 'dialog');
     this.bagModal.setAttribute('aria-modal', 'true');
-    this.bagModal.setAttribute('aria-label', 'Survivor Backpack and Island Journal');
+    this.bagModal.setAttribute('aria-label', 'Survivor Backpack, Crafting and Journal');
 
     const bagHeader = document.createElement('header');
     bagHeader.className = 'modal-header';
 
     const bagTitle = document.createElement('h2');
     bagTitle.className = 'modal-title';
-    bagTitle.textContent = 'SURVIVOR PACK & JOURNAL';
+    bagTitle.textContent = 'SURVIVOR PACK & CRAFT';
 
     this.closeBagBtn = document.createElement('button');
     this.closeBagBtn.type = 'button';
@@ -112,12 +121,18 @@ export class SurvivalModalOverlay {
     this.tabSuppliesBtn.className = 'modal-tab-btn is-active touch-control-interactive';
     this.tabSuppliesBtn.textContent = '🎒 Supplies';
 
+    this.tabCraftBtn = document.createElement('button');
+    this.tabCraftBtn.id = 'bag-tab-craft';
+    this.tabCraftBtn.type = 'button';
+    this.tabCraftBtn.className = 'modal-tab-btn touch-control-interactive';
+    this.tabCraftBtn.textContent = '🔨 Craft';
+
     this.tabNotesBtn = document.createElement('button');
     this.tabNotesBtn.type = 'button';
     this.tabNotesBtn.className = 'modal-tab-btn touch-control-interactive';
-    this.tabNotesBtn.textContent = `📖 Island Notes (0/${LORE_NOTES.length})`;
+    this.tabNotesBtn.textContent = `📖 Notes (0/${LORE_NOTES.length})`;
 
-    tabsRow.append(this.tabSuppliesBtn, this.tabNotesBtn);
+    tabsRow.append(this.tabSuppliesBtn, this.tabCraftBtn, this.tabNotesBtn);
 
     const modalBody = document.createElement('div');
     modalBody.className = 'modal-body';
@@ -131,49 +146,124 @@ export class SurvivalModalOverlay {
     this.supplyRowsEl = document.createElement('div');
     this.supplyRowsEl.className = 'supply-list';
 
-    const craftSection = document.createElement('div');
-    craftSection.className = 'crafting-section';
+    this.suppliesPane.append(this.statusPillsEl, this.supplyRowsEl);
 
-    const craftHeader = document.createElement('div');
-    craftHeader.className = 'crafting-header';
+    // Dedicated Craft Tab Pane
+    this.craftPane = document.createElement('div');
+    this.craftPane.className = 'modal-pane craft-pane';
+    this.craftPane.hidden = true;
 
-    const craftTitle = document.createElement('span');
-    craftTitle.className = 'crafting-title';
-    craftTitle.textContent = '🔥 FIELD CRAFTING';
+    const matsBanner = document.createElement('div');
+    matsBanner.className = 'craft-materials-banner';
 
-    this.craftingPlacedBadgeEl = document.createElement('span');
-    this.craftingPlacedBadgeEl.className = 'crafting-placed-badge';
-    this.craftingPlacedBadgeEl.textContent = '0/3 placed';
+    const matsHeader = document.createElement('div');
+    matsHeader.className = 'crafting-header';
 
-    craftHeader.append(craftTitle, this.craftingPlacedBadgeEl);
+    const matsTitle = document.createElement('span');
+    matsTitle.className = 'crafting-title';
+    matsTitle.textContent = 'GATHERED MATERIALS';
+
+    matsHeader.append(matsTitle);
 
     this.craftingMatsEl = document.createElement('div');
     this.craftingMatsEl.className = 'crafting-materials-row';
+
+    const respawnHint = document.createElement('span');
+    respawnHint.className = 'craft-respawn-hint';
+    respawnHint.textContent =
+      'Driftwood & Flint respawn along beaches and streams when you sleep until morning.';
+
+    matsBanner.append(matsHeader, this.craftingMatsEl, respawnHint);
+
+    // Recipe 1: Crackling Campfire
+    const campfireCard = document.createElement('div');
+    campfireCard.className = 'craft-recipe-card';
+
+    const campfireHead = document.createElement('div');
+    campfireHead.className = 'craft-recipe-head';
+
+    const campfireTitle = document.createElement('span');
+    campfireTitle.className = 'craft-recipe-title';
+    campfireTitle.textContent = '🔥 Crackling Campfire & Log';
+
+    this.craftingPlacedBadgeEl = document.createElement('span');
+    this.craftingPlacedBadgeEl.className = 'crafting-placed-badge';
+    this.craftingPlacedBadgeEl.textContent = '0/10 placed';
+
+    campfireHead.append(campfireTitle, this.craftingPlacedBadgeEl);
+
+    const campfireCost = document.createElement('span');
+    campfireCost.className = 'craft-recipe-cost';
+    campfireCost.textContent = 'Recipe: 2🪵 Driftwood + 1🪨 Flint Stone';
+
+    const campfireDesc = document.createElement('p');
+    campfireDesc.className = 'craft-recipe-desc';
+    campfireDesc.textContent =
+      'Build outdoors on land, beach, road, or pier. Includes a rustic sitting log, cooking & sleep until morning.';
 
     this.craftCampfireBtn = document.createElement('button');
     this.craftCampfireBtn.id = 'bag-craft-campfire-btn';
     this.craftCampfireBtn.type = 'button';
     this.craftCampfireBtn.className = 'craft-campfire-btn touch-control-interactive';
-    this.craftCampfireBtn.textContent = '🔥 Craft & Place Campfire (2 Driftwood + 1 Flint)';
+    this.craftCampfireBtn.textContent = '🔥 Craft & Place Campfire';
 
     this.craftHintEl = document.createElement('span');
     this.craftHintEl.className = 'craft-status-hint';
     this.craftHintEl.textContent = 'Gather Driftwood & Flint along beaches and valley banks.';
 
-    craftSection.append(
-      craftHeader,
-      this.craftingMatsEl,
+    campfireCard.append(
+      campfireHead,
+      campfireCost,
+      campfireDesc,
       this.craftCampfireBtn,
       this.craftHintEl,
     );
 
-    this.suppliesPane.append(this.statusPillsEl, this.supplyRowsEl, craftSection);
+    // Recipe 2: Coastal Trail Torch
+    const torchCard = document.createElement('div');
+    torchCard.className = 'craft-recipe-card is-torch';
+
+    const torchHead = document.createElement('div');
+    torchHead.className = 'craft-recipe-head';
+
+    const torchTitle = document.createElement('span');
+    torchTitle.className = 'craft-recipe-title';
+    torchTitle.textContent = '🎋 Coastal Trail Torch';
+
+    this.torchPlacedBadgeEl = document.createElement('span');
+    this.torchPlacedBadgeEl.className = 'crafting-placed-badge';
+    this.torchPlacedBadgeEl.textContent = '0/24 placed';
+
+    torchHead.append(torchTitle, this.torchPlacedBadgeEl);
+
+    const torchCost = document.createElement('span');
+    torchCost.className = 'craft-recipe-cost';
+    torchCost.textContent = 'Recipe: 1🪵 Driftwood + 1🪨 Flint Stone';
+
+    const torchDesc = document.createElement('p');
+    torchDesc.className = 'craft-recipe-desc';
+    torchDesc.textContent =
+      'Plant a standing timber trail torch outdoors to mark paths and light up campsites at dusk.';
+
+    this.craftTorchBtn = document.createElement('button');
+    this.craftTorchBtn.id = 'bag-craft-torch-btn';
+    this.craftTorchBtn.type = 'button';
+    this.craftTorchBtn.className = 'craft-campfire-btn touch-control-interactive';
+    this.craftTorchBtn.textContent = '🎋 Craft & Place Trail Torch';
+
+    this.torchHintEl = document.createElement('span');
+    this.torchHintEl.className = 'craft-status-hint';
+    this.torchHintEl.textContent = 'Requires 1 Driftwood + 1 Flint Stone.';
+
+    torchCard.append(torchHead, torchCost, torchDesc, this.craftTorchBtn, this.torchHintEl);
+
+    this.craftPane.append(matsBanner, campfireCard, torchCard);
 
     this.notesPane = document.createElement('div');
     this.notesPane.className = 'modal-pane note-list';
     this.notesPane.hidden = true;
 
-    modalBody.append(this.suppliesPane, this.notesPane);
+    modalBody.append(this.suppliesPane, this.craftPane, this.notesPane);
 
     const bagFooter = document.createElement('footer');
     bagFooter.className = 'modal-footer';
@@ -252,10 +342,12 @@ export class SurvivalModalOverlay {
 
     this.closeBagBtn.addEventListener('click', this.onCloseBagClick);
     this.tabSuppliesBtn.addEventListener('click', this.onTabSuppliesClick);
+    this.tabCraftBtn.addEventListener('click', this.onTabCraftClick);
     this.tabNotesBtn.addEventListener('click', this.onTabNotesClick);
     this.resetButton.addEventListener('click', this.onResetClick);
     this.supplyRowsEl.addEventListener('click', this.onSupplyListClick);
     this.craftCampfireBtn.addEventListener('click', this.onCraftCampfireClick);
+    this.craftTorchBtn.addEventListener('click', this.onCraftTorchClick);
     this.notesPane.addEventListener('click', this.onNotesListClick);
 
     this.closeLoreBtn.addEventListener('click', this.onCloseLoreClick);
@@ -383,10 +475,12 @@ export class SurvivalModalOverlay {
 
     this.closeBagBtn.removeEventListener('click', this.onCloseBagClick);
     this.tabSuppliesBtn.removeEventListener('click', this.onTabSuppliesClick);
+    this.tabCraftBtn.removeEventListener('click', this.onTabCraftClick);
     this.tabNotesBtn.removeEventListener('click', this.onTabNotesClick);
     this.resetButton.removeEventListener('click', this.onResetClick);
     this.supplyRowsEl.removeEventListener('click', this.onSupplyListClick);
     this.craftCampfireBtn.removeEventListener('click', this.onCraftCampfireClick);
+    this.craftTorchBtn.removeEventListener('click', this.onCraftTorchClick);
     this.notesPane.removeEventListener('click', this.onNotesListClick);
     this.closeLoreBtn.removeEventListener('click', this.onCloseLoreClick);
     this.loreDoneBtnRef.removeEventListener('click', this.onCloseLoreClick);
@@ -398,14 +492,16 @@ export class SurvivalModalOverlay {
 
   private setActiveTab(tab: ModalTab): void {
     this.tabSuppliesBtn.classList.toggle('is-active', tab === 'supplies');
+    this.tabCraftBtn.classList.toggle('is-active', tab === 'craft');
     this.tabNotesBtn.classList.toggle('is-active', tab === 'notes');
     this.suppliesPane.hidden = tab !== 'supplies';
+    this.craftPane.hidden = tab !== 'craft';
     this.notesPane.hidden = tab !== 'notes';
   }
 
   private renderBackpack(state: SurvivalState): void {
     const readCount = state.getReadNoteCount();
-    this.tabNotesBtn.textContent = `📖 Island Notes (${readCount}/${LORE_NOTES.length})`;
+    this.tabNotesBtn.textContent = `📖 Notes (${readCount}/${LORE_NOTES.length})`;
     this.tabNotesBtn.classList.toggle('is-complete', readCount >= LORE_NOTES.length);
 
     // Status pills
@@ -467,11 +563,11 @@ export class SurvivalModalOverlay {
       this.supplyRowsEl.append(row);
     }
 
-    // Field Crafting Materials & Campfire Placement
+    // Dedicated Craft Tab Materials & Recipes
     this.craftingMatsEl.replaceChildren();
     const dwPill = document.createElement('span');
     dwPill.className =
-      state.materials.driftwood >= 2 ? 'crafting-mat-pill is-ready' : 'crafting-mat-pill';
+      state.materials.driftwood >= 1 ? 'crafting-mat-pill is-ready' : 'crafting-mat-pill';
     dwPill.textContent = `${CRAFTING_MATERIAL_META.driftwood.icon} ${CRAFTING_MATERIAL_META.driftwood.name} ×${state.materials.driftwood}`;
 
     const flPill = document.createElement('span');
@@ -481,21 +577,37 @@ export class SurvivalModalOverlay {
 
     this.craftingMatsEl.append(dwPill, flPill);
 
-    const craftStatus: CampfireCraftStatus = this.callbacks.getCampfireCraftStatus
+    const craftStatus: CraftPlacementStatus = this.callbacks.getCampfireCraftStatus
       ? this.callbacks.getCampfireCraftStatus()
       : {
           canPlace: state.canCraftCampfire(),
           reason: state.canCraftCampfire()
-            ? 'Ready to build campfire ahead.'
+            ? 'Outdoors spot ready ahead.'
             : 'Requires 2 Driftwood + 1 Flint Stone.',
           placedCount: state.placedCampfires.length,
-          maxPlaced: 3,
+          maxPlaced: 10,
         };
 
     this.craftingPlacedBadgeEl.textContent = `${craftStatus.placedCount}/${craftStatus.maxPlaced} placed`;
     this.craftCampfireBtn.disabled = !craftStatus.canPlace;
     this.craftHintEl.textContent = craftStatus.reason;
     this.craftHintEl.classList.toggle('is-ready', craftStatus.canPlace);
+
+    const torchStatus: CraftPlacementStatus = this.callbacks.getTorchCraftStatus
+      ? this.callbacks.getTorchCraftStatus()
+      : {
+          canPlace: state.canCraftTrailTorch(),
+          reason: state.canCraftTrailTorch()
+            ? 'Outdoors spot ready ahead.'
+            : 'Requires 1 Driftwood + 1 Flint Stone.',
+          placedCount: state.placedTorches.length,
+          maxPlaced: 24,
+        };
+
+    this.torchPlacedBadgeEl.textContent = `${torchStatus.placedCount}/${torchStatus.maxPlaced} placed`;
+    this.craftTorchBtn.disabled = !torchStatus.canPlace;
+    this.torchHintEl.textContent = torchStatus.reason;
+    this.torchHintEl.classList.toggle('is-ready', torchStatus.canPlace);
 
     // Island lore notes list
     this.notesPane.replaceChildren();
@@ -622,6 +734,11 @@ export class SurvivalModalOverlay {
     this.setActiveTab('supplies');
   };
 
+  private readonly onTabCraftClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.setActiveTab('craft');
+  };
+
   private readonly onTabNotesClick = (e: MouseEvent): void => {
     e.stopPropagation();
     this.setActiveTab('notes');
@@ -646,6 +763,14 @@ export class SurvivalModalOverlay {
     }
     e.stopPropagation();
     this.callbacks.onCraftCampfire?.();
+  };
+
+  private readonly onCraftTorchClick = (e: MouseEvent): void => {
+    if (this.craftTorchBtn.disabled) {
+      return;
+    }
+    e.stopPropagation();
+    this.callbacks.onCraftTorch?.();
   };
 
   private readonly onNotesListClick = (e: MouseEvent): void => {

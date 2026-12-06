@@ -3,13 +3,19 @@ import type { CollisionWorld } from '../world/CollisionWorld';
 import { mergeAndDisposeParts, pushTransformedPart } from '../world/GeometryUtils';
 import type { ProceduralTextureLibrary } from '../world/ProceduralTextures';
 import {
-  BRIDGE_BOUNDS,
+  LIGHTHOUSE_POS,
+  WATER_LEVEL,
   getTerrainHeight,
   isInStreamChannel,
-  isOnPier,
 } from '../world/Terrain';
 import { TOWN_EXCLUSION_BOXES } from '../world/TownProps';
-import { MAX_PLACED_CAMPFIRES, type SavedCampfireCoords } from './SaveSystem';
+import {
+  MAX_PLACED_CAMPFIRES,
+  MAX_PLACED_TORCHES,
+  type SavedCampfireCoords,
+  type SavedTorchCoords,
+} from './SaveSystem';
+import type { SeatAnchor } from './SeatSystem';
 import {
   CRAFTING_MATERIAL_META,
   type CraftingMaterialType,
@@ -37,6 +43,7 @@ export interface CampfireInteractCandidate {
   action: CampfireInteractAction;
   promptText: string;
   isCampfire: boolean;
+  slotIndex?: number;
   materialId?: string;
   materialKind?: CraftingMaterialType;
   distSq: number;
@@ -76,6 +83,7 @@ interface CampfireVisualSlot {
   x: number;
   y: number;
   z: number;
+  yaw: number;
   phaseOffset: number;
   root: THREE.Group;
   coalMesh: THREE.Mesh;
@@ -96,7 +104,25 @@ interface CampfireVisualSlot {
   emberSeeds: Float32Array;
 }
 
-const TOTAL_CAMPFIRE_SLOTS = 1 + MAX_PLACED_CAMPFIRES; // Slot 0 = Shipwreck Firepit, Slots 1..3 = Craftable
+interface TrailTorchVisualSlot {
+  visible: boolean;
+  x: number;
+  y: number;
+  z: number;
+  phaseOffset: number;
+  root: THREE.Group;
+  flameGroup: THREE.Group;
+  outerFlame: THREE.Mesh;
+  innerFlame: THREE.Mesh;
+  outerFlameMat: THREE.MeshBasicMaterial;
+  innerFlameMat: THREE.MeshBasicMaterial;
+  haloSprite: THREE.Sprite;
+  haloMat: THREE.SpriteMaterial;
+  glowDecal: THREE.Mesh;
+  glowMat: THREE.MeshBasicMaterial;
+}
+
+const TOTAL_CAMPFIRE_SLOTS = 1 + MAX_PLACED_CAMPFIRES; // Slot 0 = Shipwreck Firepit, Slots 1..10 = Craftable
 const EMBER_COUNT_PER_FIRE = 18;
 const MATERIAL_INTERACT_DIST_SQ = 2.45 * 2.45;
 const MATERIAL_HIGHLIGHT_DIST_SQ = 7.5 * 7.5;
@@ -105,7 +131,9 @@ const MATERIAL_ANIMATE_DIST_SQ = 18 * 18;
 const FIRE_INTERACT_DIST_SQ = 2.65 * 2.65;
 const COT_INTERACT_DIST_SQ = 2.55 * 2.55;
 const FIRE_ANIMATE_DIST_SQ = 54 * 54;
-const FIRE_MIN_SPACING = 3.5;
+const FIRE_MIN_SPACING = 3.1;
+const TORCH_MIN_SPACING = 1.25;
+const CAMPFIRE_LOG_DISTANCE = 1.28;
 
 const MATERIAL_PLACEMENTS: readonly MaterialPlacement[] = [
   // 1–6. Coastal Beaches (Harbor West/East, South-West Headland, Estuary Shore)
@@ -152,17 +180,34 @@ function createEmberTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function isInsideTownExclusion(x: number, z: number, margin = 0.8): boolean {
-  for (let i = 0; i < TOWN_EXCLUSION_BOXES.length; i += 1) {
+function isInsideIndoorRoom(x: number, z: number): boolean {
+  // 1. Closed shophouses (index 4.. of TOWN_EXCLUSION_BOXES)
+  for (let i = 4; i < TOWN_EXCLUSION_BOXES.length; i += 1) {
     const b = TOWN_EXCLUSION_BOXES[i];
     if (
-      x >= b.minX - margin &&
-      x <= b.maxX + margin &&
-      z >= b.minZ - margin &&
-      z <= b.maxZ + margin
+      x >= b.minX - 0.35 &&
+      x <= b.maxX + 0.35 &&
+      z >= b.minZ - 0.35 &&
+      z <= b.maxZ + 0.35
     ) {
       return true;
     }
+  }
+  // 2. Convenience Store enclosed interior room
+  if (x >= -24.5 && x <= -11.7 && z >= -21.5 && z <= -10.8) {
+    return true;
+  }
+  // 3. Coastal Café enclosed interior room
+  if (x >= 11.9 && x <= 25.1 && z >= -22.0 && z <= -11.1) {
+    return true;
+  }
+  // 4. Watchtower bunker concrete room interior
+  if (x >= -8.6 && x <= -2.2 && z >= -151.4 && z <= -146.5) {
+    return true;
+  }
+  // 5. Lighthouse stone base tower
+  if (Math.hypot(x - LIGHTHOUSE_POS.x, z - LIGHTHOUSE_POS.z) <= 4.1) {
+    return true;
   }
   return false;
 }
@@ -176,7 +221,9 @@ export class CampfireSystem {
 
   private readonly materialEntries: MaterialEntry[] = [];
   private readonly campfireSlots: CampfireVisualSlot[] = [];
+  private readonly torchSlots: TrailTorchVisualSlot[] = [];
 
+  private collisionWorldRef: CollisionWorld | null = null;
   private highlightRing: THREE.Mesh | null = null;
   private highlightRingMat: THREE.MeshBasicMaterial | null = null;
   private cotPosY = 26.2;
@@ -184,17 +231,24 @@ export class CampfireSystem {
   private initialized = false;
   private emberTexture: THREE.CanvasTexture | null = null;
 
-  // Shared pre-allocated geometry templates for campfires
+  // Shared pre-allocated geometry templates for campfires & trail torches
   private stoneRingGeo: THREE.BufferGeometry | null = null;
   private logsGeo: THREE.BufferGeometry | null = null;
+  private rusticLogGeo: THREE.BufferGeometry | null = null;
   private coalGeo: THREE.BufferGeometry | null = null;
   private outerFlameGeo: THREE.BufferGeometry | null = null;
   private midFlameGeo: THREE.BufferGeometry | null = null;
   private innerFlameGeo: THREE.BufferGeometry | null = null;
   private glowDecalGeo: THREE.BufferGeometry | null = null;
+  private torchStandGeo: THREE.BufferGeometry | null = null;
+  private torchSmallOuterGeo: THREE.BufferGeometry | null = null;
+  private torchSmallInnerGeo: THREE.BufferGeometry | null = null;
+  private torchGlowDecalGeo: THREE.BufferGeometry | null = null;
 
   private stoneRingMat: THREE.MeshStandardMaterial | null = null;
   private logsMat: THREE.MeshStandardMaterial | null = null;
+  private rusticLogMat: THREE.MeshStandardMaterial | null = null;
+  private torchStandMat: THREE.MeshStandardMaterial | null = null;
 
   private readonly interactCandidateScratch: CampfireInteractCandidate = {
     id: '',
@@ -213,6 +267,15 @@ export class CampfireSystem {
     maxPlaced: MAX_PLACED_CAMPFIRES,
   };
 
+  private readonly torchPlacementScratch: CampfirePlacementCheck = {
+    canPlace: false,
+    reason: '',
+    x: 0,
+    z: 0,
+    placedCount: 0,
+    maxPlaced: MAX_PLACED_TORCHES,
+  };
+
   constructor() {
     this.root.name = 'TengahCampfireSystem';
   }
@@ -224,12 +287,15 @@ export class CampfireSystem {
     gatheredIds: ReadonlySet<string>,
     placedCampfires: readonly SavedCampfireCoords[],
     shipwreckPitLit: boolean,
+    placedTorches: readonly SavedTorchCoords[] = [],
   ): void {
+    this.collisionWorldRef = collisionWorld;
     if (!this.initialized) {
       this.initialized = true;
       this.buildResources(textures);
       this.buildMaterialPickups();
       this.buildCampfireSlots(textures);
+      this.buildTorchSlots(textures);
       this.buildShipwreckFirepitCollider(collisionWorld);
       this.buildWatchtowerCot(collisionWorld, textures);
     }
@@ -238,13 +304,14 @@ export class CampfireSystem {
       scene.add(this.root);
     }
 
-    this.syncFromState(gatheredIds, placedCampfires, shipwreckPitLit);
+    this.syncFromState(gatheredIds, placedCampfires, shipwreckPitLit, placedTorches);
   }
 
   public syncFromState(
     gatheredIds: ReadonlySet<string>,
     placedCampfires: readonly SavedCampfireCoords[],
     shipwreckPitLit: boolean,
+    placedTorches: readonly SavedTorchCoords[] = [],
   ): void {
     for (let i = 0; i < this.materialEntries.length; i += 1) {
       const entry = this.materialEntries[i];
@@ -256,8 +323,10 @@ export class CampfireSystem {
       const pitSlot = this.campfireSlots[0];
       pitSlot.x = SHIPWRECK_FIREPIT_POS.x;
       pitSlot.z = SHIPWRECK_FIREPIT_POS.z;
-      pitSlot.y = getTerrainHeight(pitSlot.x, pitSlot.z);
+      pitSlot.y = this.getSurfaceY(pitSlot.x, pitSlot.z);
+      pitSlot.yaw = -0.55;
       pitSlot.root.position.set(pitSlot.x, pitSlot.y, pitSlot.z);
+      pitSlot.root.rotation.y = pitSlot.yaw;
       pitSlot.visible = true;
       pitSlot.root.visible = true;
       this.setSlotFireActive(pitSlot, shipwreckPitLit);
@@ -269,8 +338,10 @@ export class CampfireSystem {
       if (saved) {
         slot.x = saved.x;
         slot.z = saved.z;
-        slot.y = getTerrainHeight(saved.x, saved.z);
+        slot.y = this.getSurfaceY(saved.x, saved.z);
+        slot.yaw = typeof saved.yaw === 'number' ? saved.yaw : 0;
         slot.root.position.set(slot.x, slot.y, slot.z);
+        slot.root.rotation.y = slot.yaw;
         slot.visible = true;
         slot.root.visible = true;
         this.setSlotFireActive(slot, true);
@@ -278,6 +349,22 @@ export class CampfireSystem {
         slot.visible = false;
         slot.root.visible = false;
         this.setSlotFireActive(slot, false);
+      }
+    }
+
+    for (let i = 0; i < this.torchSlots.length; i += 1) {
+      const slot = this.torchSlots[i];
+      const saved = placedTorches[i];
+      if (saved) {
+        slot.x = saved.x;
+        slot.z = saved.z;
+        slot.y = this.getSurfaceY(saved.x, saved.z);
+        slot.root.position.set(slot.x, slot.y, slot.z);
+        slot.visible = true;
+        slot.root.visible = true;
+      } else {
+        slot.visible = false;
+        slot.root.visible = false;
       }
     }
   }
@@ -304,17 +391,18 @@ export class CampfireSystem {
     playerYaw: number,
     isSwimming: boolean,
     isPilotingBoat: boolean,
-    isSheltered: boolean,
-    isPointShelteredFn: (x: number, y: number, z: number) => boolean,
+    _isSheltered: boolean,
+    _isPointShelteredFn: (x: number, y: number, z: number) => boolean,
     placedCount: number,
     driftwoodCount: number,
     flintCount: number,
   ): CampfirePlacementCheck {
     const out = this.placementScratch;
-    const tx = playerPos.x + Math.sin(playerYaw) * 1.85;
-    const tz = playerPos.z + Math.cos(playerYaw) * 1.85;
-    const ty = getTerrainHeight(tx, tz);
-    const playerGroundY = getTerrainHeight(playerPos.x, playerPos.z);
+    const tx = playerPos.x + Math.sin(playerYaw) * 1.95;
+    const tz = playerPos.z + Math.cos(playerYaw) * 1.95;
+    const ty = this.getSurfaceY(tx, tz, playerPos.y + 1.0);
+    const onBridgeOrPier =
+      this.collisionWorldRef?.isOnWaterBridgeSurface(tx, tz, ty) ?? false;
 
     out.x = tx;
     out.z = tz;
@@ -332,50 +420,43 @@ export class CampfireSystem {
       return out;
     }
 
-    if (isPilotingBoat) {
-      out.reason = 'Disembark onto dry land to build a campfire.';
+    if (isPilotingBoat || isSwimming) {
+      out.reason = 'Step onto dry land, beach, road, or pier first.';
       return out;
     }
 
-    if (isSwimming || playerGroundY < 0.15) {
-      out.reason = 'Move onto dry beach or land first.';
+    if (Math.hypot(tx, tz) > 235) {
+      out.reason = 'Too close to open ocean — move onto island terrain.';
       return out;
     }
 
-    if (
-      isSheltered ||
-      isPointShelteredFn(tx, ty + 1.0, tz) ||
-      isInsideTownExclusion(tx, tz)
-    ) {
-      out.reason = 'Step outdoors away from buildings & roofs.';
+    if (isInsideIndoorRoom(tx, tz)) {
+      out.reason = 'Cannot build campfires inside indoor building rooms.';
       return out;
     }
 
-    if (
-      isOnPier(playerPos.x, playerPos.z) ||
-      isOnPier(tx, tz) ||
-      (tx >= BRIDGE_BOUNDS.minX - 0.8 &&
-        tx <= BRIDGE_BOUNDS.maxX + 0.8 &&
-        Math.abs(tz - BRIDGE_BOUNDS.centerZ) <= BRIDGE_BOUNDS.halfWidthZ + 0.8)
-    ) {
-      out.reason = 'Cannot build fires on wooden piers or bridges.';
+    if (Math.hypot(tx - WATCHTOWER_COT_POS.x, tz - WATCHTOWER_COT_POS.z) < 1.55) {
+      out.reason = 'Too close to the Watchtower sleeping cot.';
       return out;
     }
 
-    if (ty < 0.28 || isInStreamChannel(tx, tz, 4.4)) {
-      out.reason = 'Spot ahead is too wet — aim toward dry ground.';
+    if (!onBridgeOrPier && (ty < WATER_LEVEL + 0.16 || isInStreamChannel(tx, tz, 4.2))) {
+      out.reason = 'Spot ahead is underwater — aim toward dry ground or decking.';
       return out;
     }
 
-    const slopeDelta = Math.max(
-      Math.abs(getTerrainHeight(tx + 0.7, tz) - ty),
-      Math.abs(getTerrainHeight(tx - 0.7, tz) - ty),
-      Math.abs(getTerrainHeight(tx, tz + 0.7) - ty),
-      Math.abs(getTerrainHeight(tx, tz - 0.7) - ty),
-    );
-    if (slopeDelta > 0.65) {
-      out.reason = 'Ground ahead is too steep — find flatter soil or sand.';
-      return out;
+    const terrainHere = getTerrainHeight(tx, tz);
+    if (!onBridgeOrPier && ty <= terrainHere + 0.15) {
+      const slopeDelta = Math.max(
+        Math.abs(getTerrainHeight(tx + 0.7, tz) - terrainHere),
+        Math.abs(getTerrainHeight(tx - 0.7, tz) - terrainHere),
+        Math.abs(getTerrainHeight(tx, tz + 0.7) - terrainHere),
+        Math.abs(getTerrainHeight(tx, tz - 0.7) - terrainHere),
+      );
+      if (slopeDelta > 0.78) {
+        out.reason = 'Slope ahead is too steep — find steadier footing.';
+        return out;
+      }
     }
 
     for (let i = 0; i < this.campfireSlots.length; i += 1) {
@@ -390,7 +471,91 @@ export class CampfireSystem {
     }
 
     out.canPlace = true;
-    out.reason = 'Clear dry spot ready — ignites directly ahead.';
+    out.reason = 'Outdoors spot ready — ignites directly ahead with a sitting log.';
+    return out;
+  }
+
+  public evaluateTrailTorchPlacement(
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    isSwimming: boolean,
+    isPilotingBoat: boolean,
+    placedCount: number,
+    driftwoodCount: number,
+    flintCount: number,
+  ): CampfirePlacementCheck {
+    const out = this.torchPlacementScratch;
+    const tx = playerPos.x + Math.sin(playerYaw) * 1.45;
+    const tz = playerPos.z + Math.cos(playerYaw) * 1.45;
+    const ty = this.getSurfaceY(tx, tz, playerPos.y + 1.0);
+    const onBridgeOrPier =
+      this.collisionWorldRef?.isOnWaterBridgeSurface(tx, tz, ty) ?? false;
+
+    out.x = tx;
+    out.z = tz;
+    out.placedCount = placedCount;
+    out.maxPlaced = MAX_PLACED_TORCHES;
+    out.canPlace = false;
+
+    if (placedCount >= MAX_PLACED_TORCHES) {
+      out.reason = `Maximum ${MAX_PLACED_TORCHES} placed trail torches reached.`;
+      return out;
+    }
+
+    if (driftwoodCount < 1 || flintCount < 1) {
+      out.reason = 'Requires 1 Driftwood + 1 Flint Stone.';
+      return out;
+    }
+
+    if (isPilotingBoat || isSwimming) {
+      out.reason = 'Step onto dry land, beach, road, or pier first.';
+      return out;
+    }
+
+    if (Math.hypot(tx, tz) > 236) {
+      out.reason = 'Too close to open ocean — aim toward shore.';
+      return out;
+    }
+
+    if (isInsideIndoorRoom(tx, tz)) {
+      out.reason = 'Cannot plant trail torches inside indoor building rooms.';
+      return out;
+    }
+
+    if (Math.hypot(tx - WATCHTOWER_COT_POS.x, tz - WATCHTOWER_COT_POS.z) < 1.25) {
+      out.reason = 'Too close to the Watchtower sleeping cot.';
+      return out;
+    }
+
+    if (!onBridgeOrPier && (ty < WATER_LEVEL + 0.14 || isInStreamChannel(tx, tz, 4.1))) {
+      out.reason = 'Spot ahead is underwater — aim onto dry ground or decking.';
+      return out;
+    }
+
+    for (let i = 0; i < this.campfireSlots.length; i += 1) {
+      const slot = this.campfireSlots[i];
+      if (!slot.visible) {
+        continue;
+      }
+      if (Math.hypot(tx - slot.x, tz - slot.z) < 1.25) {
+        out.reason = 'Too close to a campfire ring.';
+        return out;
+      }
+    }
+
+    for (let i = 0; i < this.torchSlots.length; i += 1) {
+      const slot = this.torchSlots[i];
+      if (!slot.visible) {
+        continue;
+      }
+      if (Math.hypot(tx - slot.x, tz - slot.z) < TORCH_MIN_SPACING) {
+        out.reason = 'Another trail torch is already standing there.';
+        return out;
+      }
+    }
+
+    out.canPlace = true;
+    out.reason = 'Outdoors spot ready — plants a glowing trail torch ahead.';
     return out;
   }
 
@@ -401,6 +566,7 @@ export class CampfireSystem {
     nightFactor: number,
   ): void {
     this.updateFireSlots(deltaSeconds, elapsedSeconds, focusPos, nightFactor);
+    this.updateTorchSlots(elapsedSeconds, focusPos, nightFactor);
   }
 
   public update(
@@ -412,6 +578,7 @@ export class CampfireSystem {
     flintCount: number,
   ): CampfireInteractCandidate | null {
     this.updateFireSlots(deltaSeconds, elapsedSeconds, playerPos, nightFactor);
+    this.updateTorchSlots(elapsedSeconds, playerPos, nightFactor);
 
     const px = playerPos.x;
     const py = playerPos.y;
@@ -500,6 +667,7 @@ export class CampfireSystem {
       const cand = this.interactCandidateScratch;
       cand.distSq = distSq;
       cand.isCampfire = true;
+      cand.slotIndex = i;
       cand.materialId = undefined;
       cand.materialKind = undefined;
 
@@ -534,6 +702,7 @@ export class CampfireSystem {
         cand.action = 'open_cot';
         cand.promptText = '🛏️ Watchtower Cot';
         cand.isCampfire = true;
+        cand.slotIndex = undefined;
         cand.materialId = undefined;
         cand.materialKind = undefined;
         cand.distSq = distSq;
@@ -549,6 +718,7 @@ export class CampfireSystem {
       cand.action = 'gather_material';
       cand.promptText = `${meta.icon} ${meta.name}`;
       cand.isCampfire = false;
+      cand.slotIndex = undefined;
       cand.materialId = nearestMaterial.spec.id;
       cand.materialKind = nearestMaterial.spec.kind;
       cand.distSq = nearestMaterialDistSq;
@@ -556,6 +726,41 @@ export class CampfireSystem {
     }
 
     return bestSpecial;
+  }
+
+  public getCampfireSeatAnchor(slotIndex: number, out: SeatAnchor): boolean {
+    const slot = this.campfireSlots[slotIndex];
+    if (!slot || !slot.visible || !slot.active) {
+      return false;
+    }
+    const logX = slot.x + Math.sin(slot.yaw) * CAMPFIRE_LOG_DISTANCE;
+    const logZ = slot.z + Math.cos(slot.yaw) * CAMPFIRE_LOG_DISTANCE;
+    const logGroundY = this.getSurfaceY(logX, logZ, slot.y + 1.0);
+    out.id = `campfire_log_${slotIndex}`;
+    out.label = 'Campfire Log';
+    out.x = logX;
+    out.y = logGroundY + 0.44;
+    out.z = logZ;
+    out.yaw = Math.atan2(slot.x - logX, slot.z - logZ);
+    out.standBackward = true;
+    return true;
+  }
+
+  public getWatchtowerCotSeat(out: SeatAnchor): void {
+    out.id = 'watchtower_cot_seat';
+    out.label = 'Watchtower Cot';
+    out.x = WATCHTOWER_COT_POS.x;
+    out.y = this.cotPosY + 0.48;
+    out.z = WATCHTOWER_COT_POS.z + 0.1;
+    out.yaw = 0;
+    out.standBackward = false;
+  }
+
+  private getSurfaceY(x: number, z: number, hintY = 40): number {
+    if (this.collisionWorldRef) {
+      return this.collisionWorldRef.getSupportHeight(x, z, hintY);
+    }
+    return getTerrainHeight(x, z);
   }
 
   public fillActiveCampfireCoords(out: SavedCampfireCoords[]): readonly SavedCampfireCoords[] {
@@ -612,19 +817,28 @@ export class CampfireSystem {
     this.texturesToDispose.length = 0;
     this.materialEntries.length = 0;
     this.campfireSlots.length = 0;
+    this.torchSlots.length = 0;
+    this.collisionWorldRef = null;
 
     this.highlightRing = null;
     this.highlightRingMat = null;
     this.emberTexture = null;
     this.stoneRingGeo = null;
     this.logsGeo = null;
+    this.rusticLogGeo = null;
     this.coalGeo = null;
     this.outerFlameGeo = null;
     this.midFlameGeo = null;
     this.innerFlameGeo = null;
     this.glowDecalGeo = null;
+    this.torchStandGeo = null;
+    this.torchSmallOuterGeo = null;
+    this.torchSmallInnerGeo = null;
+    this.torchGlowDecalGeo = null;
     this.stoneRingMat = null;
     this.logsMat = null;
+    this.rusticLogMat = null;
+    this.torchStandMat = null;
     this.initialized = false;
   }
 
@@ -721,6 +935,74 @@ export class CampfireSystem {
         pos[idx3 + 2] = ez;
       }
       slot.emberPosAttr.needsUpdate = true;
+    }
+  }
+
+  private updateTorchSlots(
+    elapsedSeconds: number,
+    focusPos: THREE.Vector3,
+    nightFactor: number,
+  ): void {
+    const fx = focusPos.x;
+    const fz = focusPos.z;
+
+    for (let i = 0; i < this.torchSlots.length; i += 1) {
+      const slot = this.torchSlots[i];
+      if (!slot.visible) {
+        continue;
+      }
+      const dx = slot.x - fx;
+      const dz = slot.z - fz;
+      const distSq = dx * dx + dz * dz;
+      const near = distSq <= FIRE_ANIMATE_DIST_SQ;
+      slot.flameGroup.visible = near;
+      if (!near) {
+        slot.glowMat.opacity = THREE.MathUtils.lerp(0.16, 0.45, nightFactor);
+        slot.haloMat.opacity = THREE.MathUtils.lerp(0.2, 0.46, nightFactor);
+        slot.haloSprite.scale.set(0.95, 0.95, 1);
+        continue;
+      }
+
+      const t = elapsedSeconds + slot.phaseOffset;
+      const flickerA = 0.88 + 0.12 * Math.sin(t * 12.1) + 0.05 * Math.cos(t * 18.4);
+      const flickerB = 0.9 + 0.1 * Math.sin(t * 14.3 + 0.9);
+      const swayX = Math.sin(t * 5.6) * 0.09;
+      const swayZ = Math.cos(t * 5.1 + 0.5) * 0.08;
+
+      slot.outerFlame.scale.set(
+        0.95 + 0.07 * flickerB,
+        flickerA * 1.08,
+        0.95 + 0.07 * flickerA,
+      );
+      slot.outerFlame.rotation.set(swayX, t * 0.65, swayZ);
+
+      slot.innerFlame.scale.set(
+        0.92 + 0.08 * flickerB,
+        0.94 + 0.12 * flickerA,
+        0.92 + 0.08 * flickerB,
+      );
+      slot.innerFlame.rotation.set(-swayZ * 0.6, -t * 0.85, swayX * 0.6);
+
+      slot.outerFlameMat.opacity = THREE.MathUtils.clamp(
+        0.62 + 0.14 * flickerA,
+        0.46,
+        0.84,
+      );
+      slot.innerFlameMat.opacity = THREE.MathUtils.clamp(
+        0.84 + 0.12 * flickerB,
+        0.7,
+        0.98,
+      );
+
+      slot.haloMat.opacity =
+        THREE.MathUtils.lerp(0.28, 0.72, nightFactor) * (0.9 + 0.1 * flickerA);
+      const haloScale = 0.92 + 0.1 * flickerB;
+      slot.haloSprite.scale.set(haloScale, haloScale, 1);
+
+      const glowBoost = THREE.MathUtils.lerp(0.24, 0.68, nightFactor);
+      slot.glowMat.opacity = glowBoost * (0.88 + 0.12 * flickerA);
+      const glowScale = 0.96 + 0.08 * flickerB;
+      slot.glowDecal.scale.set(glowScale, glowScale, 1);
     }
   }
 
@@ -829,6 +1111,80 @@ export class CampfireSystem {
     // Ground glow decal (zero-light warm flickering bounce)
     this.glowDecalGeo = this.trackGeo(new THREE.PlaneGeometry(5.6, 5.6));
     this.glowDecalGeo.rotateX(-Math.PI / 2);
+
+    // Rustic sitting log resting beside every lit/placed campfire at local +Z (CAMPFIRE_LOG_DISTANCE)
+    const rusticParts: THREE.BufferGeometry[] = [];
+    const mainLog = new THREE.CylinderGeometry(0.145, 0.155, 1.12, 8);
+    const mat4Log = new THREE.Matrix4();
+    const posLog = new THREE.Vector3(0, 0.295, CAMPFIRE_LOG_DISTANCE);
+    const quatLog = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI * 0.5));
+    const sclLog = new THREE.Vector3(1, 1, 1);
+    mat4Log.compose(posLog, quatLog, sclLog);
+    pushTransformedPart(rusticParts, mainLog, mat4Log, 0x7c5838);
+    mainLog.dispose();
+
+    const chockGeo = new THREE.CylinderGeometry(0.085, 0.095, 0.34, 6);
+    quatLog.setFromEuler(new THREE.Euler(Math.PI * 0.5, 0, 0));
+    for (const cxOff of [-0.38, 0.38]) {
+      posLog.set(cxOff, 0.11, CAMPFIRE_LOG_DISTANCE);
+      mat4Log.compose(posLog, quatLog, sclLog);
+      pushTransformedPart(rusticParts, chockGeo, mat4Log, 0x5c3e26);
+    }
+    chockGeo.dispose();
+
+    this.rusticLogGeo = this.trackGeo(
+      mergeAndDisposeParts(rusticParts, { keepColor: true, keepUv: true }),
+    );
+    this.rusticLogMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        map: textures.pierTimber.map,
+        roughness: 0.93,
+        flatShading: true,
+      }),
+    );
+
+    // Coastal Trail Torch shared timber post + woven bamboo head basket (1 draw call + flame)
+    const torchParts: THREE.BufferGeometry[] = [];
+    const stakeGeo = new THREE.CylinderGeometry(0.032, 0.044, 1.12, 7);
+    quatLog.identity();
+    posLog.set(0, 0.56, 0);
+    mat4Log.compose(posLog, quatLog, sclLog);
+    pushTransformedPart(torchParts, stakeGeo, mat4Log, 0x6b4b2c);
+    stakeGeo.dispose();
+
+    const basketGeo = new THREE.CylinderGeometry(0.078, 0.045, 0.22, 7);
+    posLog.set(0, 1.15, 0);
+    mat4Log.compose(posLog, quatLog, sclLog);
+    pushTransformedPart(torchParts, basketGeo, mat4Log, 0x9b7444);
+    basketGeo.dispose();
+
+    const cupGeo = new THREE.CylinderGeometry(0.056, 0.056, 0.04, 7);
+    posLog.set(0, 1.255, 0);
+    mat4Log.compose(posLog, quatLog, sclLog);
+    pushTransformedPart(torchParts, cupGeo, mat4Log, 0x3b2416);
+    cupGeo.dispose();
+
+    this.torchStandGeo = this.trackGeo(
+      mergeAndDisposeParts(torchParts, { keepColor: true, keepUv: true }),
+    );
+    this.torchStandMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        map: textures.pierTimber.map,
+        roughness: 0.92,
+        flatShading: true,
+      }),
+    );
+
+    this.torchSmallOuterGeo = this.trackGeo(new THREE.ConeGeometry(0.095, 0.32, 6, 1));
+    this.torchSmallOuterGeo.translate(0, 0.15, 0);
+
+    this.torchSmallInnerGeo = this.trackGeo(new THREE.ConeGeometry(0.052, 0.21, 5, 1));
+    this.torchSmallInnerGeo.translate(0, 0.10, 0);
+
+    this.torchGlowDecalGeo = this.trackGeo(new THREE.PlaneGeometry(3.4, 3.4));
+    this.torchGlowDecalGeo.rotateX(-Math.PI / 2);
   }
 
   private buildMaterialPickups(): void {
@@ -929,6 +1285,7 @@ export class CampfireSystem {
     if (
       !this.stoneRingGeo ||
       !this.logsGeo ||
+      !this.rusticLogGeo ||
       !this.coalGeo ||
       !this.outerFlameGeo ||
       !this.midFlameGeo ||
@@ -936,6 +1293,7 @@ export class CampfireSystem {
       !this.glowDecalGeo ||
       !this.stoneRingMat ||
       !this.logsMat ||
+      !this.rusticLogMat ||
       !this.emberTexture
     ) {
       return;
@@ -956,6 +1314,11 @@ export class CampfireSystem {
       logsMesh.castShadow = false;
       logsMesh.receiveShadow = true;
       root.add(logsMesh);
+
+      const rusticLogMesh = new THREE.Mesh(this.rusticLogGeo, this.rusticLogMat);
+      rusticLogMesh.castShadow = false;
+      rusticLogMesh.receiveShadow = true;
+      root.add(rusticLogMesh);
 
       const coalMat = this.trackMat(
         new THREE.MeshBasicMaterial({
@@ -1087,6 +1450,7 @@ export class CampfireSystem {
           ? getTerrainHeight(SHIPWRECK_FIREPIT_POS.x, SHIPWRECK_FIREPIT_POS.z)
           : 0,
         z: isShipwreckPit ? SHIPWRECK_FIREPIT_POS.z : 0,
+        yaw: isShipwreckPit ? -0.55 : 0,
         phaseOffset: i * 1.67,
         root,
         coalMesh,
@@ -1105,6 +1469,118 @@ export class CampfireSystem {
         emberPosAttr,
         emberPositions,
         emberSeeds,
+      });
+    }
+  }
+
+  private buildTorchSlots(textures: ProceduralTextureLibrary): void {
+    if (
+      !this.torchStandGeo ||
+      !this.torchStandMat ||
+      !this.torchSmallOuterGeo ||
+      !this.torchSmallInnerGeo ||
+      !this.torchGlowDecalGeo
+    ) {
+      return;
+    }
+
+    for (let i = 0; i < MAX_PLACED_TORCHES; i += 1) {
+      const root = new THREE.Group();
+      root.name = `CraftedTrailTorch_${i}`;
+      root.visible = false;
+
+      const standMesh = new THREE.Mesh(this.torchStandGeo, this.torchStandMat);
+      standMesh.castShadow = false;
+      standMesh.receiveShadow = true;
+      root.add(standMesh);
+
+      const flameGroup = new THREE.Group();
+      flameGroup.position.set(0, 1.24, 0);
+
+      const outerFlameMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xff6218,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        }),
+      );
+      const outerFlame = new THREE.Mesh(this.torchSmallOuterGeo, outerFlameMat);
+      outerFlame.renderOrder = 10;
+
+      const innerFlameMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: 0xfff1ae,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        }),
+      );
+      const innerFlame = new THREE.Mesh(this.torchSmallInnerGeo, innerFlameMat);
+      innerFlame.position.set(0, 0.02, 0);
+      innerFlame.renderOrder = 11;
+
+      flameGroup.add(outerFlame, innerFlame);
+      root.add(flameGroup);
+
+      const haloMat = this.trackMat(
+        new THREE.SpriteMaterial({
+          map: textures.radialGlow,
+          color: 0xffa642,
+          transparent: true,
+          opacity: 0.45,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      const haloSprite = new THREE.Sprite(haloMat);
+      haloSprite.position.set(0, 1.38, 0);
+      haloSprite.scale.set(0.95, 0.95, 1);
+      haloSprite.renderOrder = 12;
+      root.add(haloSprite);
+
+      const glowMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          map: textures.radialGlow,
+          color: 0xff9238,
+          transparent: true,
+          opacity: 0.36,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -4,
+          polygonOffsetUnits: -4,
+        }),
+      );
+      const glowDecal = new THREE.Mesh(this.torchGlowDecalGeo, glowMat);
+      glowDecal.position.y = 0.03;
+      glowDecal.renderOrder = 6;
+      root.add(glowDecal);
+
+      this.root.add(root);
+      this.torchSlots.push({
+        visible: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        phaseOffset: i * 1.37,
+        root,
+        flameGroup,
+        outerFlame,
+        innerFlame,
+        outerFlameMat,
+        innerFlameMat,
+        haloSprite,
+        haloMat,
+        glowDecal,
+        glowMat,
       });
     }
   }

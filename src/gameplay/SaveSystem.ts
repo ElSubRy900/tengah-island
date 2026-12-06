@@ -5,7 +5,8 @@ import type { ConsumableType, CraftingMaterialType } from './SurvivalTypes';
 
 export const SAVE_KEY = 'tengah_save_v06';
 export const SETTINGS_KEY = 'tengah_settings_v08';
-export const MAX_PLACED_CAMPFIRES = 3;
+export const MAX_PLACED_CAMPFIRES = 10;
+export const MAX_PLACED_TORCHES = 24;
 
 export interface WaypointCoords {
   x: number;
@@ -13,6 +14,12 @@ export interface WaypointCoords {
 }
 
 export interface SavedCampfireCoords {
+  x: number;
+  z: number;
+  yaw?: number;
+}
+
+export interface SavedTorchCoords {
   x: number;
   z: number;
 }
@@ -61,6 +68,7 @@ export interface SavedGameData {
   gatheredMaterialIds?: string[];
   campfires?: SavedCampfireCoords[];
   shipwreckPitLit?: boolean;
+  torches?: SavedTorchCoords[];
 }
 
 const VALID_TIME_PRESETS: ReadonlySet<string> = new Set<TimePreset>([
@@ -284,13 +292,42 @@ export function loadSavedGame(): SavedGameData | null {
           Math.abs(cf.x) <= 245 &&
           Math.abs(cf.z) <= 245
         ) {
-          campfires.push({ x: cf.x, z: cf.z });
+          const item: SavedCampfireCoords = { x: cf.x, z: cf.z };
+          if (typeof cf.yaw === 'number' && Number.isFinite(cf.yaw)) {
+            item.yaw = cf.yaw;
+          }
+          campfires.push(item);
         }
       }
       data.campfires = campfires;
     }
 
     data.shipwreckPitLit = record.shipwreckPitLit === true;
+
+    if (Array.isArray(record.torches)) {
+      const torches: SavedTorchCoords[] = [];
+      for (let i = 0; i < record.torches.length; i += 1) {
+        if (torches.length >= MAX_PLACED_TORCHES) {
+          break;
+        }
+        const entry = record.torches[i];
+        if (typeof entry !== 'object' || entry === null) {
+          continue;
+        }
+        const tr = entry as Record<string, unknown>;
+        if (
+          typeof tr.x === 'number' &&
+          Number.isFinite(tr.x) &&
+          typeof tr.z === 'number' &&
+          Number.isFinite(tr.z) &&
+          Math.abs(tr.x) <= 245 &&
+          Math.abs(tr.z) <= 245
+        ) {
+          torches.push({ x: tr.x, z: tr.z });
+        }
+      }
+      data.torches = torches;
+    }
 
     return data;
   } catch {

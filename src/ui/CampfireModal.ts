@@ -5,6 +5,7 @@ export type RestModalMode = 'campfire' | 'cot';
 export interface CampfireModalCallbacks {
   onCook: () => void;
   onSleep: () => void;
+  onSit?: () => void;
   onPauseChange: (paused: boolean) => void;
 }
 
@@ -24,6 +25,9 @@ export class CampfireModal {
   private readonly cookBtn: HTMLButtonElement;
   private readonly cookTitleEl: HTMLSpanElement;
   private readonly cookDescEl: HTMLSpanElement;
+  private readonly sitBtn: HTMLButtonElement;
+  private readonly sitTitleEl: HTMLSpanElement;
+  private readonly sitDescEl: HTMLSpanElement;
   private readonly sleepBtn: HTMLButtonElement;
   private readonly sleepTitleEl: HTMLSpanElement;
   private readonly sleepDescEl: HTMLSpanElement;
@@ -107,7 +111,28 @@ export class CampfireModal {
     cookTextWrap.append(this.cookTitleEl, this.cookDescEl);
     this.cookBtn.append(cookTextWrap);
 
-    // 2. Sleep Until Morning Button
+    // 2. Sit by Fire / Rest on Cot Button
+    this.sitBtn = document.createElement('button');
+    this.sitBtn.id = 'campfire-sit-btn';
+    this.sitBtn.type = 'button';
+    this.sitBtn.className = 'campfire-action-btn is-sit touch-control-interactive';
+
+    const sitTextWrap = document.createElement('span');
+    sitTextWrap.className = 'campfire-btn-text';
+
+    this.sitTitleEl = document.createElement('span');
+    this.sitTitleEl.className = 'campfire-btn-title';
+    this.sitTitleEl.textContent = '🪑 Sit by Fire';
+
+    this.sitDescEl = document.createElement('span');
+    this.sitDescEl.className = 'campfire-btn-desc';
+    this.sitDescEl.textContent =
+      'Take a seat, orbit the camera freely & regenerate Stamina faster';
+
+    sitTextWrap.append(this.sitTitleEl, this.sitDescEl);
+    this.sitBtn.append(sitTextWrap);
+
+    // 3. Sleep Until Morning Button
     this.sleepBtn = document.createElement('button');
     this.sleepBtn.id = 'campfire-sleep-btn';
     this.sleepBtn.type = 'button';
@@ -128,7 +153,7 @@ export class CampfireModal {
     sleepTextWrap.append(this.sleepTitleEl, this.sleepDescEl);
     this.sleepBtn.append(sleepTextWrap);
 
-    actions.append(this.cookBtn, this.sleepBtn);
+    actions.append(this.cookBtn, this.sitBtn, this.sleepBtn);
     body.append(this.statusPillsEl, actions);
 
     const footer = document.createElement('footer');
@@ -169,6 +194,7 @@ export class CampfireModal {
     this.closeHeaderBtn.addEventListener('click', this.onCloseClick);
     this.closeFooterBtn.addEventListener('click', this.onCloseClick);
     this.cookBtn.addEventListener('click', this.onCookClick);
+    this.sitBtn.addEventListener('click', this.onSitClick);
     this.sleepBtn.addEventListener('click', this.onSleepClick);
   }
 
@@ -272,6 +298,7 @@ export class CampfireModal {
     this.closeHeaderBtn.removeEventListener('click', this.onCloseClick);
     this.closeFooterBtn.removeEventListener('click', this.onCloseClick);
     this.cookBtn.removeEventListener('click', this.onCookClick);
+    this.sitBtn.removeEventListener('click', this.onSitClick);
     this.sleepBtn.removeEventListener('click', this.onSleepClick);
 
     this.backdropElement.remove();
@@ -285,6 +312,11 @@ export class CampfireModal {
       : '🔥 CRACKLING CAMPFIRE';
     this.titleEl.textContent = isCot ? 'WATCHTOWER SHELTER' : 'CAMPFIRE & REST';
     this.cookBtn.hidden = isCot;
+    this.sitBtn.hidden = !this.callbacks.onSit;
+    this.sitTitleEl.textContent = isCot ? '🪑 Sit on Cot' : '🪑 Sit by Fire';
+    this.sitDescEl.textContent = isCot
+      ? 'Sit on the sheltered cot, orbit camera & recover Stamina faster'
+      : 'Sit on the rustic log facing the flames & recover Stamina faster';
 
     const pills: ReadonlyArray<[string, number]> = [
       ['⚡ Stamina', state.stamina],
@@ -323,6 +355,7 @@ export class CampfireModal {
         !state.isSprintExhausted;
     }
 
+    this.sitBtn.disabled = this.isSleepingState;
     this.sleepBtn.disabled = this.isSleepingState;
   }
 
@@ -361,6 +394,11 @@ export class CampfireModal {
   private readonly onCookClick = (e: MouseEvent): void => {
     e.stopPropagation();
     this.callbacks.onCook();
+  };
+
+  private readonly onSitClick = (e: MouseEvent): void => {
+    e.stopPropagation();
+    this.callbacks.onSit?.();
   };
 
   private readonly onSleepClick = (e: MouseEvent): void => {

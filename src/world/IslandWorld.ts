@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SeatAnchor } from '../gameplay/SeatSystem';
 import { AmbientParticles } from './AmbientParticles';
 import {
   type AtmosphereState,
@@ -211,6 +212,10 @@ export class IslandWorld {
 
   public getTextures(): ProceduralTextureLibrary | null {
     return this.textures;
+  }
+
+  public getWorldSeats(): readonly SeatAnchor[] {
+    return this.townProps ? this.townProps.seatAnchors : [];
   }
 
   public setPowerRestored(restored: boolean, instant = false): void {

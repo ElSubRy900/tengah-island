@@ -12,6 +12,7 @@ import {
   STREET_BOUNDS,
   TOWN_ELEVATION,
 } from './Terrain';
+import type { SeatAnchor } from '../gameplay/SeatSystem';
 import type { RoofShelterBounds, WetSurfaceSpec } from './WeatherSystem';
 
 export interface ExclusionBox {
@@ -256,6 +257,7 @@ export class TownProps {
   public readonly group = new THREE.Group();
   public readonly roofShelters: RoofShelterBounds[] = [];
   public readonly wetSurfaces: WetSurfaceSpec[] = [];
+  public readonly seatAnchors: SeatAnchor[] = [];
 
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
@@ -629,6 +631,7 @@ export class TownProps {
     this.cullEntries.length = 0;
     this.roofShelters.length = 0;
     this.wetSurfaces.length = 0;
+    this.seatAnchors.length = 0;
   }
 
   private registerDistanceCull(
@@ -1498,6 +1501,16 @@ export class TownProps {
         dummy.updateMatrix();
         pushTransformedPart(frameParts, legBase, dummy.matrix);
       }
+
+      this.seatAnchors.push({
+        id: bz < 0 ? 'bus_bench_north' : 'bus_bench_south',
+        label: 'Bus Stop Bench',
+        x: cx - 0.56,
+        y: baseY + 0.52,
+        z: cz + bz,
+        yaw: Math.PI / 2,
+        standBackward: false,
+      });
     }
     seatBase.dispose();
     legBase.dispose();
@@ -1850,6 +1863,16 @@ export class TownProps {
       dummy.updateMatrix();
       pushTransformedPart(microTealParts, stoolBase, dummy.matrix);
       collisionWorld.addCircle(cx + ox, cz + oz, 0.32);
+
+      this.seatAnchors.push({
+        id: `void_deck_stool_${s}`,
+        label: 'Plaza Stool',
+        x: cx + ox,
+        y: floorY + 0.46,
+        z: cz + oz,
+        yaw: Math.atan2(-ox, -oz),
+        standBackward: true,
+      });
     }
     stoolBase.dispose();
 
@@ -2831,7 +2854,35 @@ export class TownProps {
         dummy.updateMatrix();
         pushTransformedPart(intTealParts, stoolBase, dummy.matrix);
         collisionWorld.addCircle(tx, tz + szOff, 0.25);
+
+        this.seatAnchors.push({
+          id: `cafe_indoor_stool_${t}_${szOff < 0 ? 'n' : 's'}`,
+          label: 'Café Stool',
+          x: tx,
+          y: floorY + 0.46,
+          z: tz + szOff,
+          yaw: szOff < 0 ? 0 : Math.PI,
+          standBackward: true,
+        });
       }
+    }
+
+    // Two matching Kopi Café outdoor patio stools flanking the patio umbrella table
+    for (const pxOff of [-0.92, 0.92]) {
+      dummy.position.set(patioTableX + pxOff, floorY + 0.23, patioTableZ);
+      dummy.updateMatrix();
+      pushTransformedPart(intTealParts, stoolBase, dummy.matrix);
+      collisionWorld.addCircle(patioTableX + pxOff, patioTableZ, 0.25);
+
+      this.seatAnchors.push({
+        id: `cafe_patio_stool_${pxOff < 0 ? 'w' : 'e'}`,
+        label: 'Café Patio Stool',
+        x: patioTableX + pxOff,
+        y: floorY + 0.46,
+        z: patioTableZ,
+        yaw: pxOff < 0 ? Math.PI / 2 : -Math.PI / 2,
+        standBackward: true,
+      });
     }
     stoolBase.dispose();
 
@@ -3695,6 +3746,21 @@ export class TownProps {
           0.76,
           b.yaw,
         );
+
+        this.seatAnchors.push({
+          id: `${name}_${i}`,
+          label:
+            name === 'InstancedPierBench'
+              ? 'Harbor Pier Bench'
+              : b.z >= 12
+                ? 'Plaza Bench'
+                : 'Roadside Bench',
+          x: b.x + Math.sin(b.yaw) * 0.04,
+          y: b.y + 0.46,
+          z: b.z + Math.cos(b.yaw) * 0.04,
+          yaw: b.yaw,
+          standBackward: false,
+        });
       }
       woodInst.instanceMatrix.needsUpdate = true;
       ironInst.instanceMatrix.needsUpdate = true;

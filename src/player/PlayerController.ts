@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AssetLoader } from '../core/AssetLoader';
+import type { SeatAnchor } from '../gameplay/SeatSystem';
 import type { InputState } from '../input/InputState';
 import type { CollisionWorld } from '../world/CollisionWorld';
 import { getOceanWaveHeight } from '../world/Ocean';
@@ -104,6 +105,10 @@ export class PlayerController {
   private lastHorizSpeed = 0;
   private isSwimmingState = false;
   private pilotingBoatState = false;
+  private seatedState = false;
+  private activeSeat: SeatAnchor | null = null;
+  private readonly preSitPos = new THREE.Vector3();
+  private hasPreSitPos = false;
   private offshoreCurrentTriggered = false;
 
   private yaw: number = PLAYER_SPAWN.yaw;
@@ -170,6 +175,11 @@ export class PlayerController {
   }
 
   public setPilotingBoat(piloting: boolean): void {
+    if (piloting && this.seatedState) {
+      this.seatedState = false;
+      this.activeSeat = null;
+      this.hasPreSitPos = false;
+    }
     if (this.pilotingBoatState === piloting) {
       return;
     }
@@ -185,6 +195,89 @@ export class PlayerController {
       this.mesh.root.rotation.order = 'XYZ';
       this.mesh.root.rotation.set(0, this.yaw, 0);
     }
+  }
+
+  public get isSeated(): boolean {
+    return this.seatedState;
+  }
+
+  public sitAt(seat: SeatAnchor): void {
+    if (this.pilotingBoatState) {
+      return;
+    }
+    if (!this.seatedState) {
+      this.preSitPos.copy(this.position);
+      this.hasPreSitPos = true;
+    }
+    this.seatedState = true;
+    this.activeSeat = seat;
+    this.isSwimmingState = false;
+    this.isGrounded = true;
+    this.velocity.set(0, 0, 0);
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.actuallySprinting = false;
+    this.lastHorizSpeed = 0;
+    this.footstepPending = false;
+    this.rippleGroup.visible = false;
+
+    this.position.set(seat.x, seat.y - 0.48, seat.z);
+    this.yaw = seat.yaw;
+    this.mesh.root.position.copy(this.position);
+    this.mesh.root.rotation.order = 'XYZ';
+    this.mesh.root.rotation.set(0, this.yaw, 0);
+  }
+
+  public standUp(collisionWorld: CollisionWorld): void {
+    if (!this.seatedState) {
+      return;
+    }
+    const seat = this.activeSeat;
+    this.seatedState = false;
+    this.activeSeat = null;
+    this.velocity.set(0, 0, 0);
+    this.isSwimmingState = false;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.footstepPhase = 0;
+    this.lastStepHalfCycle = 0;
+
+    if (this.hasPreSitPos) {
+      const dx = this.preSitPos.x - this.position.x;
+      const dz = this.preSitPos.z - this.position.z;
+      if (dx * dx + dz * dz <= 3.2 * 3.2) {
+        this.position.copy(this.preSitPos);
+      } else if (seat) {
+        const dirSign = seat.standBackward ? -1 : 1;
+        this.position.set(
+          seat.x + Math.sin(seat.yaw) * 0.85 * dirSign,
+          seat.y,
+          seat.z + Math.cos(seat.yaw) * 0.85 * dirSign,
+        );
+      }
+    } else if (seat) {
+      const dirSign = seat.standBackward ? -1 : 1;
+      this.position.set(
+        seat.x + Math.sin(seat.yaw) * 0.85 * dirSign,
+        seat.y,
+        seat.z + Math.cos(seat.yaw) * 0.85 * dirSign,
+      );
+    }
+
+    this.hasPreSitPos = false;
+    const prevX = this.position.x;
+    const prevZ = this.position.z;
+    collisionWorld.resolvePlayerPosition(prevX, prevZ, this.position, PLAYER_RADIUS);
+    const supportY = collisionWorld.getSupportHeight(
+      this.position.x,
+      this.position.z,
+      this.position.y + 0.6,
+    );
+    this.position.y = supportY;
+    this.isGrounded = true;
+    this.mesh.root.position.copy(this.position);
+    this.mesh.root.rotation.order = 'XYZ';
+    this.mesh.root.rotation.set(0, this.yaw, 0);
   }
 
   public teleportTo(
@@ -237,6 +330,9 @@ export class PlayerController {
       );
     }
 
+    this.seatedState = false;
+    this.activeSeat = null;
+    this.hasPreSitPos = false;
     this.velocity.set(0, 0, 0);
     this.yaw = yaw;
     this.coyoteTimer = 0;
@@ -346,6 +442,80 @@ export class PlayerController {
     torchBatteryNorm = 1,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
+
+    if (this.seatedState) {
+      const standTriggeredByJump = input.jumpQueued;
+      if (input.moveMagnitude > 0.22 || standTriggeredByJump) {
+        this.standUp(collisionWorld);
+        if (standTriggeredByJump) {
+          if (input.torchToggleQueued) {
+            this.torch.toggle();
+          }
+          const sinCam = Math.sin(cameraYaw);
+          const cosCam = Math.cos(cameraYaw);
+          const camLookYaw = Math.atan2(-sinCam, -cosCam);
+          let torchYawDiff = camLookYaw - this.yaw;
+          while (torchYawDiff > Math.PI) torchYawDiff -= Math.PI * 2;
+          while (torchYawDiff < -Math.PI) torchYawDiff += Math.PI * 2;
+          const clampedTorchYaw = THREE.MathUtils.clamp(torchYawDiff, -0.88, 0.88);
+          const torchAimPitch = THREE.MathUtils.clamp(-cameraPitch * 0.55 - 0.04, -0.45, 0.32);
+
+          this.mesh.updateAnimation(
+            dt,
+            elapsedSeconds,
+            'idle',
+            0,
+            0,
+            false,
+            this.torch.isEnabled,
+            clampedTorchYaw,
+            torchAimPitch,
+          );
+          this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor, torchBatteryNorm);
+          return;
+        }
+      } else {
+        if (input.torchToggleQueued) {
+          this.torch.toggle();
+        }
+        if (this.activeSeat) {
+          this.position.set(this.activeSeat.x, this.activeSeat.y - 0.48, this.activeSeat.z);
+          this.yaw = this.activeSeat.yaw;
+        }
+        this.velocity.set(0, 0, 0);
+        this.isGrounded = true;
+        this.actuallySprinting = false;
+        this.lastHorizSpeed = 0;
+        this.footstepPending = false;
+        this.mesh.root.position.copy(this.position);
+        this.mesh.root.rotation.order = 'XYZ';
+        this.mesh.root.rotation.set(0, this.yaw, 0);
+
+        const sinCam = Math.sin(cameraYaw);
+        const cosCam = Math.cos(cameraYaw);
+        const camLookYaw = Math.atan2(-sinCam, -cosCam);
+        let torchYawDiff = camLookYaw - this.yaw;
+        while (torchYawDiff > Math.PI) torchYawDiff -= Math.PI * 2;
+        while (torchYawDiff < -Math.PI) torchYawDiff += Math.PI * 2;
+        const clampedTorchYaw = THREE.MathUtils.clamp(torchYawDiff, -0.88, 0.88);
+        const torchAimPitch = THREE.MathUtils.clamp(-cameraPitch * 0.55 - 0.04, -0.45, 0.32);
+
+        this.mesh.updateAnimation(
+          dt,
+          elapsedSeconds,
+          'seated',
+          0,
+          0,
+          false,
+          this.torch.isEnabled,
+          clampedTorchYaw,
+          torchAimPitch,
+        );
+        this.torch.update(dt, this.yaw, cameraYaw, cameraPitch, nightFactor, torchBatteryNorm);
+        return;
+      }
+    }
+
     const prevX = this.position.x;
     const prevY = this.position.y;
     const prevZ = this.position.z;

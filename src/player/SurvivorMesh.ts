@@ -9,7 +9,8 @@ export type SurvivorAnimState =
   | 'swim_idle'
   | 'swim'
   | 'swim_sprint'
-  | 'boat_seated';
+  | 'boat_seated'
+  | 'seated';
 
 export interface GlbAttachOptions {
   scale?: number;
@@ -496,6 +497,7 @@ export class SurvivorMesh {
       swim: findGlbAction(asset.actions, ['swim', 'walk']),
       swim_sprint: findGlbAction(asset.actions, ['swim', 'sprint', 'run']),
       boat_seated: findGlbAction(asset.actions, ['sit', 'idle']),
+      seated: findGlbAction(asset.actions, ['sit', 'idle']),
     };
 
     const scale = options.scale ?? 1.0;
@@ -730,6 +732,28 @@ export class SurvivorMesh {
       rightShoulderZ = 0.12;
       leftElbowX = -0.58;
       rightElbowX = -0.58;
+    } else if (state === 'seated') {
+      const breath = Math.sin(elapsedSeconds * 1.45);
+      pelvisY = PELVIS_BASE_Y - 0.315;
+      pelvisPitch = -0.02;
+      torsoPitch = 0.05 + breath * 0.015;
+      torsoYaw = Math.sin(elapsedSeconds * 0.65) * 0.025;
+      headPitch = -0.02 + Math.sin(elapsedSeconds * 1.1) * 0.02;
+      headYaw = Math.sin(elapsedSeconds * 0.48) * 0.08;
+
+      // Thighs extended ~90° forward on seat edge; knees bent ~90° with boots grounded
+      leftHipX = -1.48;
+      rightHipX = -1.48;
+      leftKneeX = 1.48;
+      rightKneeX = 1.48;
+
+      // Relaxed arms resting naturally near lap/knees
+      leftShoulderX = -0.44 + breath * 0.015;
+      rightShoulderX = -0.44 + breath * 0.015;
+      leftShoulderZ = 0.11;
+      rightShoulderZ = -0.11;
+      leftElbowX = -0.78;
+      rightElbowX = -0.78;
     } else {
       // Airborne / Jump pose
       const rising = verticalVelocity > 0.8;
@@ -785,7 +809,7 @@ export class SurvivorMesh {
     }
 
     // Brief crisp right-arm forward reach when player presses Interact
-    if (this.interactReachTimer > 0 && state !== 'boat_seated') {
+    if (this.interactReachTimer > 0 && state !== 'boat_seated' && state !== 'seated') {
       const reach = Math.sin((1 - this.interactReachTimer / 0.34) * Math.PI);
       rightShoulderX = THREE.MathUtils.lerp(rightShoulderX, -1.18, reach);
       rightShoulderY = THREE.MathUtils.lerp(rightShoulderY, 0.22, reach);

@@ -204,14 +204,18 @@
 
 ### 🚧 Current — `v1.2.0`: Survival Crafting, Crackling Campfires & Sleeping Till Sunrise
 *In progress on branch `feat/v1.2-campfire-crafting-sleep`*
-- **Driftwood & Flint Gathering (`src/gameplay/CampfireSystem.ts`, `src/gameplay/SurvivalTypes.ts`, `src/gameplay/SaveSystem.ts`)**:
-  - Scattered 16 gatherable `Driftwood` bundles and `Flint Stone` pickups along coastal beaches, `Shipwreck Cove`, and `Rainforest Valley` banks, collected via the contextual `✋` Interact button and persisted in `localStorage`.
-- **Buildable 3D Crackling Campfires, Shipwreck Firepit & Watchtower Sleeping Cot (`src/gameplay/CampfireSystem.ts`, `src/ui/`)**:
-  - Added **`🔥 Craft & Place Campfire (2 Driftwood + 1 Flint)`** inside the `🎒` Bag modal (enabled strictly outdoors on dry ground/beach; stores up to 3 placed campfires `{ x, z }` in `SaveSystem`, resetting on `New Voyage`), plus a pre-built stone firepit ring at `Shipwreck Cove` (`1 Driftwood + 1 Flint` to ignite) and a sheltered **Sleeping Cot** beneath the `Radio Watchtower` bunker storm porch.
-  - **120 FPS Zero-Light Campfire Visuals**: Pre-allocated stone rings, crossed logs, layered emissive/additive 3D flame cones, rising ember `Points`, and flickering `polygonOffset` ground glow decals with zero new `PointLight` shaders, tracked via `🔥` markers on `WorldMapModal` and `CompassOverlay`.
+- **Driftwood & Flint Gathering with Morning Respawn (`src/gameplay/CampfireSystem.ts`, `src/gameplay/SurvivalTypes.ts`, `src/gameplay/SaveSystem.ts`)**:
+  - Scattered 16 gatherable `Driftwood` bundles and `Flint Stone` pickups along coastal beaches, `Shipwreck Cove`, and `Rainforest Valley` banks, collected via the contextual `✋` Interact button, persisted in `localStorage`, and gently replenished whenever the player sleeps until morning.
+- **Dedicated `🔨 Craft` Tab, Craft-Anywhere Campfires & Coastal Trail Torches (`src/gameplay/CampfireSystem.ts`, `src/ui/SurvivalModalOverlay.ts`)**:
+  - Added a dedicated **`🔨 Craft`** tab inside the `🎒` Survivor Pack modal showing live `Driftwood` & `Flint Stone` counts alongside **`🔥 Crackling Campfire & Log` (`2 Driftwood + 1 Flint`, up to 10 placed)** and **`🎋 Coastal Trail Torch` (`1 Driftwood + 1 Flint`, up to 24 placed)** — placeable anywhere outdoors across island soil, sand, roads, plazas, bridges, and piers (blocking only underwater or inside indoor shop rooms).
+  - Kept the pre-built stone firepit ring at `Shipwreck Cove` (`1 Driftwood + 1 Flint` to ignite) and sheltered **Sleeping Cot** under the `Radio Watchtower` bunker porch.
+  - **120 FPS Zero-Light Visuals**: Pre-allocated stone rings, crossed logs, rustic sitting logs, trail torch stakes, layered emissive/additive 3D flame cones, rising ember `Points`, and flickering `polygonOffset` ground glow decals with zero new `PointLight` shaders, tracked via `🔥` markers on `WorldMapModal` and `CompassOverlay`.
+- **Interactive Seating Across Town, Pier, Café, Shelter & Campfires (`src/gameplay/SeatSystem.ts`, `src/player/`, `src/world/TownProps.ts`)**:
+  - Registered interactive seat anchors across all `Harbor Pier` & `Town Crossroads` benches, `Bus-Stop` shelter benches, `Void-Deck Plaza` benches & chess stools, `KOPI CAFE` indoor & outdoor patio stools, the `Watchtower` cot, and the rustic sitting logs beside every campfire.
+  - Smooth procedural **Seated Pose** with bent thighs/knees, relaxed lap arms, full 360° right-thumb camera orbit, boosted Stamina recovery while resting, and instant stand-up via left thumbstick push (`> 0.22`), `Jump`, or `✋ Stand Up`.
 - **Campfire Interaction Card, Hot Cooking, Crackling Audio & Sleep-Until-Sunrise (`src/ui/CampfireModal.ts`, `src/audio/SoundSystem.ts`)**:
   - Added proximity-modulated Web Audio wood-fire crackling, ignition sparks, and cooking sizzle chimes in `SoundSystem`.
-  - Pressing `✋` near an active campfire or the Watchtower Sleeping Cot opens a glassmorphism **Campfire / Rest Modal** (closable explicitly via `CLOSE` / `✕` / `Escape`) with **`🍲 Warm & Cook Ration`** (+65% Energy, +50% Hydration, Full Stamina when consuming ration/water, or free warming) and **`🌅 Sleep Until Morning`** (1.4s cinematic fade-to-black advancing `AtmosphereSystem` to crisp Golden Morning rising into Tropical Day, clearing `Rain`/`Storm` to `Clear`, restoring 100% Stamina + 40% Energy, and auto-saving).
+  - Pressing `✋` near an active campfire or the Watchtower Sleeping Cot opens a glassmorphism **Campfire / Rest Modal** (closable explicitly via `CLOSE` / `✕` / `Escape`) with **`🍲 Warm & Cook Ration`** (+65% Energy, +50% Hydration, Full Stamina when consuming ration/water, or free warming), **`🪑 Sit by Fire` / `🪑 Sit on Cot`**, and **`🌅 Sleep Until Morning`** (1.4s cinematic fade-to-black advancing `AtmosphereSystem` to crisp Golden Morning rising into Tropical Day, clearing `Rain`/`Storm` to `Clear`, restoring 100% Stamina + 40% Energy, respawning wild crafting materials, and auto-saving).
 
 ---
 

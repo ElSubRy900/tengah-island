@@ -10,9 +10,11 @@ import {
   clearSavedGame,
   loadSavedGame,
   MAX_PLACED_CAMPFIRES,
+  MAX_PLACED_TORCHES,
   type MissionStage,
   type SavedCampfireCoords,
   type SavedGameData,
+  type SavedTorchCoords,
   type WaypointCoords,
   writeSavedGame,
 } from './SaveSystem';
@@ -50,6 +52,7 @@ export interface SurvivalUpdateOptions {
   isSprinting: boolean;
   isMoving: boolean;
   isSwimming?: boolean;
+  isSeated?: boolean;
   torchOn: boolean;
   playerX: number;
   playerZ: number;
@@ -110,6 +113,7 @@ export class SurvivalState {
   public readonly collectedIds = new Set<string>();
   public readonly gatheredMaterialIds = new Set<string>();
   public readonly placedCampfires: SavedCampfireCoords[] = [];
+  public readonly placedTorches: SavedTorchCoords[] = [];
   public shipwreckPitLit = false;
   public readonly readNoteIds = new Set<string>();
   public readonly discoveredZones = new Set<ZoneName>(['Harbor Pier']);
@@ -139,6 +143,7 @@ export class SurvivalState {
       this.materials.flint = 0;
       this.gatheredMaterialIds.clear();
       this.placedCampfires.length = 0;
+      this.placedTorches.length = 0;
       this.shipwreckPitLit = false;
       return;
     }
@@ -233,7 +238,16 @@ export class SurvivalState {
     if (saved.campfires) {
       for (let i = 0; i < saved.campfires.length && i < MAX_PLACED_CAMPFIRES; i += 1) {
         const cf = saved.campfires[i];
-        this.placedCampfires.push({ x: cf.x, z: cf.z });
+        this.placedCampfires.push(
+          typeof cf.yaw === 'number' ? { x: cf.x, z: cf.z, yaw: cf.yaw } : { x: cf.x, z: cf.z },
+        );
+      }
+    }
+    this.placedTorches.length = 0;
+    if (saved.torches) {
+      for (let i = 0; i < saved.torches.length && i < MAX_PLACED_TORCHES; i += 1) {
+        const tr = saved.torches[i];
+        this.placedTorches.push({ x: tr.x, z: tr.z });
       }
     }
     this.shipwreckPitLit = saved.shipwreckPitLit === true;
@@ -286,11 +300,23 @@ export class SurvivalState {
         flint: this.materials.flint,
       },
       gatheredMaterialIds: Array.from(this.gatheredMaterialIds),
-      campfires: this.placedCampfires.map((cf) => ({
-        x: Math.round(cf.x * 100) / 100,
-        z: Math.round(cf.z * 100) / 100,
-      })),
+      campfires: this.placedCampfires.map((cf) =>
+        typeof cf.yaw === 'number'
+          ? {
+              x: Math.round(cf.x * 100) / 100,
+              z: Math.round(cf.z * 100) / 100,
+              yaw: Math.round(cf.yaw * 1000) / 1000,
+            }
+          : {
+              x: Math.round(cf.x * 100) / 100,
+              z: Math.round(cf.z * 100) / 100,
+            },
+      ),
       shipwreckPitLit: this.shipwreckPitLit,
+      torches: this.placedTorches.map((tr) => ({
+        x: Math.round(tr.x * 100) / 100,
+        z: Math.round(tr.z * 100) / 100,
+      })),
     };
 
     writeSavedGame(payload);
@@ -349,7 +375,7 @@ export class SurvivalState {
       }
       regenScale = Math.max(0.65, regenScale);
 
-      const baseRegen = opts.isMoving ? 14.0 : 22.0;
+      const baseRegen = opts.isSeated ? 28.0 : opts.isMoving ? 14.0 : 22.0;
       this.stamina = Math.min(100, this.stamina + baseRegen * regenScale * dt);
       if (this.isSprintExhausted && this.stamina >= SPRINT_EXHAUST_RECOVERY_THRESHOLD) {
         this.isSprintExhausted = false;
@@ -357,8 +383,9 @@ export class SurvivalState {
     }
 
     // Hydration & Energy: very relaxed, non-punishing open-world drain
-    const hydrationDrain = opts.isSprinting && opts.isMoving ? 0.22 : 0.14;
-    const energyDrain = opts.isSprinting && opts.isMoving ? 0.16 : 0.1;
+    const restScale = opts.isSeated ? 0.5 : 1.0;
+    const hydrationDrain = (opts.isSprinting && opts.isMoving ? 0.22 : 0.14) * restScale;
+    const energyDrain = (opts.isSprinting && opts.isMoving ? 0.16 : 0.1) * restScale;
     this.hydration = Math.max(0, this.hydration - hydrationDrain * dt);
     this.energy = Math.max(0, this.energy - energyDrain * dt);
 
@@ -488,15 +515,44 @@ export class SurvivalState {
     );
   }
 
-  public placeCampfire(x: number, z: number): boolean {
+  public placeCampfire(x: number, z: number, yaw = 0): boolean {
     if (!this.canCraftCampfire() || !Number.isFinite(x) || !Number.isFinite(z)) {
       return false;
     }
     this.materials.driftwood -= 2;
     this.materials.flint -= 1;
-    this.placedCampfires.push({ x, z });
+    this.placedCampfires.push({ x, z, yaw: Number.isFinite(yaw) ? yaw : 0 });
     this.saveNow();
     return true;
+  }
+
+  public canCraftTrailTorch(): boolean {
+    return (
+      this.materials.driftwood >= 1 &&
+      this.materials.flint >= 1 &&
+      this.placedTorches.length < MAX_PLACED_TORCHES
+    );
+  }
+
+  public placeTrailTorch(x: number, z: number): boolean {
+    if (!this.canCraftTrailTorch() || !Number.isFinite(x) || !Number.isFinite(z)) {
+      return false;
+    }
+    this.materials.driftwood -= 1;
+    this.materials.flint -= 1;
+    this.placedTorches.push({ x, z });
+    this.saveNow();
+    return true;
+  }
+
+  public respawnWildMaterials(): number {
+    const prevCount = this.gatheredMaterialIds.size;
+    if (prevCount === 0) {
+      return 0;
+    }
+    this.gatheredMaterialIds.clear();
+    this.dirty = true;
+    return prevCount;
   }
 
   public canLightShipwreckPit(): boolean {
@@ -746,6 +802,7 @@ export class SurvivalState {
     this.materials.flint = 0;
     this.gatheredMaterialIds.clear();
     this.placedCampfires.length = 0;
+    this.placedTorches.length = 0;
     this.shipwreckPitLit = false;
 
     this.collectedIds.clear();

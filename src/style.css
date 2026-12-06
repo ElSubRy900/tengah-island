@@ -1714,21 +1714,24 @@ canvas,
 
 .modal-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   padding: 10px 16px 6px;
 }
 
 .modal-tab-btn {
   appearance: none;
-  padding: 8px 10px;
+  padding: 8px 6px;
   border-radius: 10px;
   border: 1px solid rgba(255, 222, 184, 0.16);
   background: rgba(255, 255, 255, 0.04);
   color: rgba(248, 240, 228, 0.78);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -1741,6 +1744,70 @@ canvas,
 .modal-tab-btn.is-complete {
   border-color: rgba(255, 214, 112, 0.65);
   color: #ffd875;
+}
+
+/* Dedicated Crafting Tab */
+.craft-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.craft-materials-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 198, 122, 0.07);
+  border: 1px solid rgba(255, 214, 160, 0.2);
+}
+
+.craft-respawn-hint {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: rgba(235, 224, 210, 0.72);
+}
+
+.craft-recipe-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: rgba(255, 168, 76, 0.08);
+  border: 1px solid rgba(255, 186, 104, 0.26);
+}
+
+.craft-recipe-card.is-torch {
+  background: rgba(255, 208, 102, 0.06);
+  border-color: rgba(255, 214, 130, 0.24);
+}
+
+.craft-recipe-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.craft-recipe-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fff1da;
+}
+
+.craft-recipe-cost {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #ffd39b;
+}
+
+.craft-recipe-desc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.38;
+  color: rgba(242, 232, 220, 0.78);
 }
 
 .modal-body {
@@ -2511,6 +2578,11 @@ canvas,
 .campfire-action-btn.is-cook {
   border-color: rgba(255, 174, 86, 0.56);
   background: linear-gradient(135deg, rgba(255, 146, 54, 0.24), rgba(188, 78, 24, 0.18));
+}
+
+.campfire-action-btn.is-sit {
+  border-color: rgba(132, 232, 212, 0.48);
+  background: linear-gradient(135deg, rgba(72, 168, 152, 0.24), rgba(38, 102, 98, 0.2));
 }
 
 .campfire-action-btn.is-sleep {
