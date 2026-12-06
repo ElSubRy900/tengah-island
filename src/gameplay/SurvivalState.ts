@@ -2,6 +2,7 @@ import type { TimePreset } from '../world/AtmosphereSystem';
 import {
   BOAT_HOME_POSE,
   PLAYER_SPAWN,
+  ROVER_HOME_POSE,
   type ZoneName,
   getZoneName,
 } from '../world/Terrain';
@@ -60,6 +61,9 @@ export interface SurvivalUpdateOptions {
   boatX?: number;
   boatZ?: number;
   boatYaw?: number;
+  roverX?: number;
+  roverZ?: number;
+  roverYaw?: number;
   timePreset: TimePreset;
   timeOfDay: number;
 }
@@ -92,6 +96,10 @@ export class SurvivalState {
   public boatZ: number = BOAT_HOME_POSE.z;
   public boatYaw: number = BOAT_HOME_POSE.yaw;
   public hasSavedBoatPose = false;
+  public roverX: number = ROVER_HOME_POSE.x;
+  public roverZ: number = ROVER_HOME_POSE.z;
+  public roverYaw: number = ROVER_HOME_POSE.yaw;
+  public hasSavedRoverPose = false;
   public torchOn = false;
   public timePreset: TimePreset = 'sunset';
   public timeOfDay = 0.5;
@@ -135,6 +143,10 @@ export class SurvivalState {
       this.boatX = BOAT_HOME_POSE.x;
       this.boatZ = BOAT_HOME_POSE.z;
       this.boatYaw = BOAT_HOME_POSE.yaw;
+      this.hasSavedRoverPose = false;
+      this.roverX = ROVER_HOME_POSE.x;
+      this.roverZ = ROVER_HOME_POSE.z;
+      this.roverYaw = ROVER_HOME_POSE.yaw;
       this.waypoint = null;
       this.missionStage = 1;
       this.collectedFuseIds.clear();
@@ -182,6 +194,18 @@ export class SurvivalState {
       this.boatZ = BOAT_HOME_POSE.z;
       this.boatYaw = BOAT_HOME_POSE.yaw;
       this.hasSavedBoatPose = false;
+    }
+
+    if (saved.roverX !== undefined && saved.roverZ !== undefined) {
+      this.roverX = saved.roverX;
+      this.roverZ = saved.roverZ;
+      this.roverYaw = saved.roverYaw ?? ROVER_HOME_POSE.yaw;
+      this.hasSavedRoverPose = true;
+    } else {
+      this.roverX = ROVER_HOME_POSE.x;
+      this.roverZ = ROVER_HOME_POSE.z;
+      this.roverYaw = ROVER_HOME_POSE.yaw;
+      this.hasSavedRoverPose = false;
     }
 
     this.torchOn = saved.torchOn ?? false;
@@ -280,6 +304,9 @@ export class SurvivalState {
       boatX: Math.round(this.boatX * 100) / 100,
       boatZ: Math.round(this.boatZ * 100) / 100,
       boatYaw: Math.round(this.boatYaw * 1000) / 1000,
+      roverX: Math.round(this.roverX * 100) / 100,
+      roverZ: Math.round(this.roverZ * 100) / 100,
+      roverYaw: Math.round(this.roverYaw * 1000) / 1000,
       torchOn: this.torchOn,
       timePreset: this.timePreset,
       timeOfDay: Math.round(this.timeOfDay * 10000) / 10000,
@@ -347,6 +374,13 @@ export class SurvivalState {
     }
     if (opts.boatYaw !== undefined) {
       this.boatYaw = opts.boatYaw;
+    }
+    if (opts.roverX !== undefined && opts.roverZ !== undefined) {
+      this.roverX = opts.roverX;
+      this.roverZ = opts.roverZ;
+    }
+    if (opts.roverYaw !== undefined) {
+      this.roverYaw = opts.roverYaw;
     }
     this.torchOn = opts.torchOn;
     this.timePreset = opts.timePreset;
@@ -795,6 +829,10 @@ export class SurvivalState {
     this.boatZ = BOAT_HOME_POSE.z;
     this.boatYaw = BOAT_HOME_POSE.yaw;
     this.hasSavedBoatPose = false;
+    this.roverX = ROVER_HOME_POSE.x;
+    this.roverZ = ROVER_HOME_POSE.z;
+    this.roverYaw = ROVER_HOME_POSE.yaw;
+    this.hasSavedRoverPose = false;
     this.torchOn = false;
     this.timePreset = 'sunset';
     this.timeOfDay = 0.5;

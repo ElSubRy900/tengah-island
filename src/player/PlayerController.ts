@@ -105,6 +105,7 @@ export class PlayerController {
   private lastHorizSpeed = 0;
   private isSwimmingState = false;
   private pilotingBoatState = false;
+  private drivingRoverState = false;
   private seatedState = false;
   private torchWasEnabledBeforeSit = false;
   private activeSeat: SeatAnchor | null = null;
@@ -160,11 +161,19 @@ export class PlayerController {
   }
 
   public get isSwimming(): boolean {
-    return this.isSwimmingState && !this.pilotingBoatState;
+    return this.isSwimmingState && !this.pilotingBoatState && !this.drivingRoverState;
   }
 
   public get isPilotingBoat(): boolean {
     return this.pilotingBoatState;
+  }
+
+  public get isDrivingRover(): boolean {
+    return this.drivingRoverState;
+  }
+
+  public get isInVehicle(): boolean {
+    return this.pilotingBoatState || this.drivingRoverState;
   }
 
   public consumeOffshoreCurrentWarning(): boolean {
@@ -187,15 +196,47 @@ export class PlayerController {
       return;
     }
     this.pilotingBoatState = piloting;
-    this.torch.setHandheldVisible(!piloting);
+    if (piloting) {
+      this.drivingRoverState = false;
+    }
+    this.torch.setHandheldVisible(!this.isInVehicle);
     this.velocity.set(0, 0, 0);
     this.isSwimmingState = false;
-    this.isGrounded = !piloting;
+    this.isGrounded = !this.isInVehicle;
     this.actuallySprinting = false;
     this.lastHorizSpeed = 0;
     this.footstepPending = false;
     this.rippleGroup.visible = false;
-    if (!piloting) {
+    if (!this.isInVehicle) {
+      this.mesh.root.rotation.order = 'XYZ';
+      this.mesh.root.rotation.set(0, this.yaw, 0);
+    }
+  }
+
+  public setDrivingRover(driving: boolean): void {
+    if (driving && this.seatedState) {
+      this.seatedState = false;
+      this.activeSeat = null;
+      this.hasPreSitPos = false;
+      this.torch.setEnabled(this.torchWasEnabledBeforeSit);
+      this.torchWasEnabledBeforeSit = false;
+    }
+    if (this.drivingRoverState === driving) {
+      return;
+    }
+    this.drivingRoverState = driving;
+    if (driving) {
+      this.pilotingBoatState = false;
+    }
+    this.torch.setHandheldVisible(!this.isInVehicle);
+    this.velocity.set(0, 0, 0);
+    this.isSwimmingState = false;
+    this.isGrounded = !this.isInVehicle;
+    this.actuallySprinting = false;
+    this.lastHorizSpeed = 0;
+    this.footstepPending = false;
+    this.rippleGroup.visible = false;
+    if (!this.isInVehicle) {
       this.mesh.root.rotation.order = 'XYZ';
       this.mesh.root.rotation.set(0, this.yaw, 0);
     }
@@ -206,7 +247,7 @@ export class PlayerController {
   }
 
   public sitAt(seat: SeatAnchor): void {
-    if (this.pilotingBoatState) {
+    if (this.isInVehicle) {
       return;
     }
     if (!this.seatedState) {
@@ -866,7 +907,7 @@ export class PlayerController {
   }
 
   private updateSwimRipples(dt: number, waveY: number, horizSpeed: number): void {
-    if (!this.isSwimmingState || this.pilotingBoatState) {
+    if (!this.isSwimmingState || this.isInVehicle) {
       if (this.rippleGroup.visible) {
         this.rippleGroup.visible = false;
       }

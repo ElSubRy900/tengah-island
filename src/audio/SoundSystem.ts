@@ -123,6 +123,10 @@ export class SoundSystem {
   private boatEngineGain: GainNode | null = null;
   private boatWakeFilter: BiquadFilterNode | null = null;
   private boatWakeGain: GainNode | null = null;
+  private roverOsc: OscillatorNode | null = null;
+  private roverWhineOsc: OscillatorNode | null = null;
+  private roverFilter: BiquadFilterNode | null = null;
+  private roverMotorGain: GainNode | null = null;
   private fireRumbleGain: GainNode | null = null;
 
   private whiteNoiseBuffer: AudioBuffer | null = null;
@@ -375,6 +379,80 @@ export class SoundSystem {
 
     if (this.pinkNoiseBuffer) {
       this.playNoiseBurst(this.pinkNoiseBuffer, 'lowpass', 380, 0.9, 0.07 * clamped, 0.14);
+    }
+  }
+
+  public updateRoverMotor(active: boolean, speedNorm: number, boosting: boolean): void {
+    if (
+      this.isDisposed ||
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.roverMotorGain ||
+      !this.roverOsc ||
+      !this.roverWhineOsc ||
+      !this.roverFilter
+    ) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    if (!active || this.mutedValue) {
+      this.roverMotorGain.gain.setTargetAtTime(0, now, 0.08);
+      return;
+    }
+
+    const s = Math.max(0, Math.min(1, speedNorm));
+    const boostAdd = boosting ? 1 : 0;
+    const baseFreq = 64 + s * 86 + boostAdd * 28;
+    const whineFreq = baseFreq * 3.0;
+    const filterFreq = 220 + s * 560 + boostAdd * 200;
+    const gain = 0.016 + s * 0.034 + boostAdd * 0.014;
+
+    this.roverOsc.frequency.setTargetAtTime(baseFreq, now, 0.08);
+    this.roverWhineOsc.frequency.setTargetAtTime(whineFreq, now, 0.08);
+    this.roverFilter.frequency.setTargetAtTime(filterFreq, now, 0.09);
+    this.roverMotorGain.gain.setTargetAtTime(gain, now, 0.09);
+  }
+
+  public playRoverBoard(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    // Crisp door latch + gentle EV ready tone
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'bandpass', 680, 1.4, 0.055, 0.055);
+    }
+    this.playTone(185, now, 0.06, 0.07, 'triangle');
+    this.playTone(440, now + 0.055, 0.12, 0.045, 'sine');
+    this.playTone(659.25, now + 0.11, 0.16, 0.04, 'sine');
+  }
+
+  public playRoverBump(intensity = 0.5): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxBus) {
+      return;
+    }
+    const clamped = Math.max(0.25, Math.min(1.0, intensity));
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.12);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11 * clamped, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(this.sfxBus);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.15);
+
+    if (this.pinkNoiseBuffer) {
+      this.playNoiseBurst(this.pinkNoiseBuffer, 'lowpass', 420, 0.9, 0.065 * clamped, 0.11);
     }
   }
 
@@ -956,6 +1034,10 @@ export class SoundSystem {
     this.boatEngineGain = null;
     this.boatWakeFilter = null;
     this.boatWakeGain = null;
+    this.roverOsc = null;
+    this.roverWhineOsc = null;
+    this.roverFilter = null;
+    this.roverMotorGain = null;
     this.fireRumbleGain = null;
     this.campfireProximity = 0;
     this.whiteNoiseBuffer = null;
@@ -1229,6 +1311,36 @@ export class SoundSystem {
     this.boatWakeGain.connect(this.ambientBus);
     boatWakeSrc.start();
     this.loopingNodes.push(boatWakeSrc);
+
+    // 5b. Soft electric/utility Rover motor hum (ramped smoothly while driving)
+    this.roverOsc = ctx.createOscillator();
+    this.roverOsc.type = 'triangle';
+    this.roverOsc.frequency.value = 64;
+
+    this.roverWhineOsc = ctx.createOscillator();
+    this.roverWhineOsc.type = 'sine';
+    this.roverWhineOsc.frequency.value = 192;
+
+    const roverWhineGain = ctx.createGain();
+    roverWhineGain.gain.value = 0.24;
+
+    this.roverFilter = ctx.createBiquadFilter();
+    this.roverFilter.type = 'lowpass';
+    this.roverFilter.frequency.value = 220;
+    this.roverFilter.Q.value = 1.1;
+
+    this.roverMotorGain = ctx.createGain();
+    this.roverMotorGain.gain.value = 0.0;
+
+    this.roverOsc.connect(this.roverFilter);
+    this.roverWhineOsc.connect(roverWhineGain);
+    roverWhineGain.connect(this.roverFilter);
+    this.roverFilter.connect(this.roverMotorGain);
+    this.roverMotorGain.connect(this.sfxBus);
+
+    this.roverOsc.start();
+    this.roverWhineOsc.start();
+    this.loopingNodes.push(this.roverOsc, this.roverWhineOsc);
 
     // 6. Airy high-passed (> 1100 Hz) whisper-quiet campfire warmth shimmer (zero low hum)
     const fireWarmthSrc = ctx.createBufferSource();

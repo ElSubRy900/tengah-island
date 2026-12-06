@@ -185,8 +185,8 @@ const MATERIAL_PLACEMENTS: readonly MaterialPlacement[] = [
   { id: 'fl_town_ne1', kind: 'flint', x: 5.2, z: -38.0, yaw: 0.3 },
 
   // Void-Deck Park Edges (5 Driftwood, 4 Flint)
-  { id: 'dw_vd_w1', kind: 'driftwood', x: 10.5, z: 16.0, yaw: 0.25 },
-  { id: 'dw_vd_w2', kind: 'driftwood', x: 10.5, z: 26.0, yaw: 1.5 },
+  { id: 'dw_vd_w1', kind: 'driftwood', x: 7.4, z: 15.6, yaw: 0.25 },
+  { id: 'dw_vd_w2', kind: 'driftwood', x: 7.4, z: 26.5, yaw: 1.5 },
   { id: 'dw_vd_s1', kind: 'driftwood', x: 16.0, z: 32.5, yaw: -0.8 },
   { id: 'dw_vd_s2', kind: 'driftwood', x: 26.0, z: 32.5, yaw: 0.4 },
   { id: 'dw_vd_e1', kind: 'driftwood', x: 32.5, z: 21.0, yaw: 1.95 },

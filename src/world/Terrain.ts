@@ -95,6 +95,12 @@ export const BOAT_HOME_POSE = {
   yaw: 0.0,
 } as const;
 
+export const ROVER_HOME_POSE = {
+  x: 2.15,
+  z: 23.5,
+  yaw: Math.PI,
+} as const;
+
 export const ISLAND_POIS: readonly IslandPoi[] = [
   {
     id: 'pier',

@@ -122,6 +122,15 @@ export class CompassOverlay {
   private lastBoatPx = Number.NaN;
   private lastBoatText = '';
 
+  private readonly roverEl: HTMLDivElement;
+  private readonly roverTextEl: HTMLSpanElement;
+  private roverTracked = false;
+  private roverX = 0;
+  private roverZ = 0;
+  private roverDomVisible = false;
+  private lastRoverPx = Number.NaN;
+  private lastRoverText = '';
+
   private readonly campfireSlots: CampfireMarkerSlot[] = [];
   private readonly questSlots: QuestMarkerSlot[] = [];
 
@@ -258,6 +267,18 @@ export class CompassOverlay {
     this.boatEl.append(this.boatTextEl);
     this.poiRow.append(this.boatEl);
 
+    // Island Utility Rover marker (🚙)
+    this.roverEl = document.createElement('div');
+    this.roverEl.id = 'hud-compass-rover';
+    this.roverEl.className = 'hud-compass-rover';
+    this.roverEl.style.display = 'none';
+
+    this.roverTextEl = document.createElement('span');
+    this.roverTextEl.className = 'hud-compass-rover-text';
+    this.roverTextEl.textContent = '🚙 --m';
+    this.roverEl.append(this.roverTextEl);
+    this.poiRow.append(this.roverEl);
+
     // Active Campfire markers (🔥)
     for (let i = 0; i < MAX_COMPASS_CAMPFIRES; i += 1) {
       const cEl = document.createElement('div');
@@ -368,6 +389,28 @@ export class CompassOverlay {
     this.boatTracked = true;
     this.boatX = x;
     this.boatZ = z;
+    if (moved) {
+      this.lastYawApplied = Number.NaN;
+    }
+  }
+
+  public setRoverPose(x: number, z: number, visible: boolean): void {
+    if (!visible) {
+      if (this.roverTracked || this.roverDomVisible) {
+        this.roverTracked = false;
+        this.roverDomVisible = false;
+        this.roverEl.style.display = 'none';
+        this.lastRoverPx = Number.NaN;
+        this.lastRoverText = '';
+        this.lastYawApplied = Number.NaN;
+      }
+      return;
+    }
+    const moved =
+      !this.roverTracked || Math.abs(x - this.roverX) > 0.2 || Math.abs(z - this.roverZ) > 0.2;
+    this.roverTracked = true;
+    this.roverX = x;
+    this.roverZ = z;
     if (moved) {
       this.lastYawApplied = Number.NaN;
     }
@@ -686,6 +729,54 @@ export class CompassOverlay {
     } else if (this.boatDomVisible) {
       this.boatEl.style.display = 'none';
       this.boatDomVisible = false;
+    }
+
+    // Pass 0.78: Island Utility Rover marker (🚙)
+    if (this.roverTracked) {
+      const rdx = this.roverX - playerX;
+      const rdz = this.roverZ - playerZ;
+      const rDist = Math.hypot(rdx, rdz);
+      const rBearing = Math.atan2(rdx, -rdz);
+      const rDelta = wrapAngleRad(rBearing - cameraBearing);
+      const rNorm = rDelta / COMPASS_HALF_FOV_RAD;
+      const rPx = Math.round(rNorm * halfW * 2) * 0.5;
+
+      let showRover = rDist >= 4.5 && Math.abs(rNorm) <= 1.0;
+      if (showRover) {
+        for (let j = 0; j < this.acceptedPxScratch.length; j += 1) {
+          if (Math.abs(rPx - this.acceptedPxScratch[j]) < POI_MIN_SPACING_PX) {
+            showRover = false;
+            break;
+          }
+        }
+      }
+
+      if (!showRover) {
+        if (this.roverDomVisible) {
+          this.roverEl.style.display = 'none';
+          this.roverDomVisible = false;
+        }
+      } else {
+        if (!this.roverDomVisible) {
+          this.roverEl.style.display = 'inline-flex';
+          this.roverDomVisible = true;
+        }
+        if (rPx !== this.lastRoverPx) {
+          this.lastRoverPx = rPx;
+          this.roverEl.style.transform = `translate3d(calc(-50% + ${rPx.toFixed(1)}px), 0, 0)`;
+        }
+        if (updateDistText || this.lastRoverText.length === 0) {
+          const label = `🚙 ${Math.round(rDist)}m`;
+          if (label !== this.lastRoverText) {
+            this.lastRoverText = label;
+            this.roverTextEl.textContent = label;
+          }
+        }
+        this.acceptedPxScratch.push(rPx);
+      }
+    } else if (this.roverDomVisible) {
+      this.roverEl.style.display = 'none';
+      this.roverDomVisible = false;
     }
 
     // Pass 0.8: Active Campfire markers (🔥)

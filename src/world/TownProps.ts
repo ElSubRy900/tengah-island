@@ -1627,7 +1627,7 @@ export class TownProps {
     collisionWorld: CollisionWorld,
     textures: ProceduralTextureLibrary,
   ): void {
-    // Tengah-inspired open-ground Void-Deck covered pillar plaza (SE quadrant: x=12..30, z=12..30)
+    // Tengah-inspired open-ground Void-Deck covered pillar plaza + 2nd-Floor Rooftop Garden Overlook
     const minX = 12;
     const maxX = 30;
     const minZ = 12;
@@ -1636,6 +1636,7 @@ export class TownProps {
     const cz = 21;
     const floorY = 2.24;
     const ceilingY = 6.0;
+    const rooftopY = 6.42;
     const pillarH = ceilingY - floorY;
 
     const voidDeck = new THREE.Group();
@@ -1650,6 +1651,29 @@ export class TownProps {
       }),
     );
 
+    const rooftopDeckMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf4efe6,
+        map: textures.sidewalk.map,
+        roughnessMap: textures.sidewalk.roughnessMap,
+        roughness: 0.94,
+        envMapIntensity: 0.03,
+      }),
+    );
+
+    const timberDeckMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x9b7956,
+        map: textures.pierTimber.map,
+        roughnessMap: textures.pierTimber.roughnessMap,
+        roughness: 0.88,
+        envMapIntensity: 0.06,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      }),
+    );
+
     const pillarMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xe2dbce,
@@ -1660,13 +1684,29 @@ export class TownProps {
       }),
     );
 
-    const upperBlockMat = this.trackMat(
+    const planterWallMat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: 0xddd4c6,
+        color: 0xd9cfc0,
         map: textures.plasterStucco.map,
         roughnessMap: textures.plasterStucco.roughnessMap,
-        roughness: 0.95,
+        roughness: 0.92,
         envMapIntensity: 0.03,
+      }),
+    );
+
+    const soilMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b2a1e,
+        roughness: 0.96,
+        envMapIntensity: 0.02,
+      }),
+    );
+
+    const foliageMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x38703f,
+        roughness: 0.82,
+        envMapIntensity: 0.04,
       }),
     );
 
@@ -1682,13 +1722,22 @@ export class TownProps {
       new THREE.MeshStandardMaterial({
         color: 0x2f6b69,
         roughness: 0.76,
-        envMapIntensity: 0.03,
+        envMapIntensity: 0.06,
+      }),
+    );
+
+    const railMetalMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xc6ced6,
+        roughness: 0.28,
+        metalness: 0.78,
+        envMapIntensity: 0.65,
       }),
     );
 
     const dummy = new THREE.Object3D();
 
-    // Merge Main Void-Deck concrete plaza slab + west & north walkway aprons into 1 mesh
+    // 1. Ground-floor Void-Deck concrete plaza slab + west/north walkway aprons + stair pad
     const slabParts: THREE.BufferGeometry[] = [];
     const mainSlab = new THREE.BoxGeometry(18.2, 0.34, 18.2);
     mainSlab.translate(cx, floorY - 0.17, cz);
@@ -1699,6 +1748,9 @@ export class TownProps {
     const northApron = new THREE.BoxGeometry(10.0, 0.32, 6.2);
     northApron.translate(19.0, floorY - 0.17, 9.1);
     slabParts.push(northApron);
+    const stairBasePad = new THREE.BoxGeometry(2.45, 0.36, 6.2);
+    stairBasePad.translate(10.95, floorY - 0.18, 27.0);
+    slabParts.push(stairBasePad);
 
     const slabsMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(slabParts, { keepUv: true })),
@@ -1709,7 +1761,7 @@ export class TownProps {
 
     collisionWorld.addWalkableSurface(6.0, 30.2, 6.0, 30.2, floorY, 0.75);
 
-    // 8 Perimeter Structural Void-Deck Pillars (merged into 1 pillar mesh + 1 teal macro mesh)
+    // 2. 8 Ground-Floor Structural Void-Deck Pillars + Under-Stair Support Wall (height-bounded!)
     const pillarParts: THREE.BufferGeometry[] = [];
     const tealMacroParts: THREE.BufferGeometry[] = [];
     const pillarBase = new THREE.BoxGeometry(0.72, pillarH, 0.72);
@@ -1737,10 +1789,30 @@ export class TownProps {
       dummy.updateMatrix();
       pushTransformedPart(tealMacroParts, baseCollarBase, dummy.matrix);
 
-      collisionWorld.addBox3(px - 0.44, floorY, pz - 0.44, px + 0.44, ceilingY, pz + 0.44, true);
+      collisionWorld.addBox3(
+        px - 0.44,
+        floorY,
+        pz - 0.44,
+        px + 0.44,
+        ceilingY,
+        pz + 0.44,
+        true,
+        true,
+      );
     }
     pillarBase.dispose();
     baseCollarBase.dispose();
+
+    // Under-stair solid support pier & mid-support post (stops cleanly below ramp surface)
+    const underStairPier = new THREE.BoxGeometry(1.94, 2.38, 7.0);
+    underStairPier.translate(10.82, floorY + 1.19, 26.28);
+    pillarParts.push(underStairPier);
+    collisionWorld.addBox3(9.82, floorY, 22.75, 11.82, 4.6, 29.8, true, true);
+
+    const midStairPost = new THREE.BoxGeometry(1.88, 1.48, 0.55);
+    midStairPost.translate(10.82, floorY + 0.74, 20.5);
+    pillarParts.push(midStairPost);
+    collisionWorld.addBox3(9.86, floorY, 20.2, 11.78, 3.65, 20.8, true, true);
 
     const pillarsMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(pillarParts, { keepUv: true })),
@@ -1750,53 +1822,242 @@ export class TownProps {
     pillarsMesh.receiveShadow = true;
     voidDeck.add(pillarsMesh);
 
-    // Upper Void-Deck Slab & Stylized Tengah HDB Crown (y = 6.00 .. 10.20)
-    const upperBlockH = 4.2;
-    const upperBlockGeo = this.trackGeo(new THREE.BoxGeometry(18.6, upperBlockH, 18.6));
-    const upperBlock = new THREE.Mesh(upperBlockGeo, upperBlockMat);
-    upperBlock.position.set(cx, ceilingY + upperBlockH * 0.5, cz);
-    upperBlock.castShadow = true;
-    upperBlock.receiveShadow = true;
-    voidDeck.add(upperBlock);
+    // 3. Walkable 2nd-Floor Rooftop Slab + Accessible West Exterior Staircase Ramp
+    const stairStartZ = 16.0;
+    const stairEndZ = 27.2;
+    const stairSpan = stairEndZ - stairStartZ;
+    const stairRise = rooftopY - floorY;
+    const stairPitch = Math.atan2(stairRise, stairSpan);
+    const stairHyp = Math.hypot(stairSpan, stairRise);
 
-    const fasciaBandGeo = this.trackGeo(new THREE.BoxGeometry(18.8, 0.48, 18.8));
+    const rooftopParts: THREE.BufferGeometry[] = [];
+    const mainRoofSlab = new THREE.BoxGeometry(18.6, 0.42, 18.6);
+    mainRoofSlab.translate(cx, ceilingY + 0.21, cz);
+    rooftopParts.push(mainRoofSlab);
+
+    const topLandingSlab = new THREE.BoxGeometry(2.35, 0.42, 2.68);
+    topLandingSlab.translate(10.975, rooftopY - 0.21, 28.54);
+    rooftopParts.push(topLandingSlab);
+
+    // Inclined stair stringer spine underneath treads
+    const stairStringer = new THREE.BoxGeometry(1.98, 0.28, stairHyp);
+    dummy.position.set(10.82, (floorY + rooftopY) * 0.5 - 0.16, (stairStartZ + stairEndZ) * 0.5);
+    dummy.rotation.set(-stairPitch, 0, 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    pushTransformedPart(rooftopParts, stairStringer, dummy.matrix);
+    stairStringer.dispose();
+
+    // 22 Crisp Concrete Stair Treads
+    const stepCount = 22;
+    const stepRun = stairSpan / stepCount;
+    const treadGeo = new THREE.BoxGeometry(1.96, 0.2, stepRun + 0.05);
+    dummy.rotation.set(0, 0, 0);
+    for (let s = 0; s < stepCount; s += 1) {
+      const t = (s + 0.5) / stepCount;
+      dummy.position.set(10.82, floorY + t * stairRise - 0.06, stairStartZ + t * stairSpan);
+      dummy.updateMatrix();
+      pushTransformedPart(rooftopParts, treadGeo, dummy.matrix);
+    }
+    treadGeo.dispose();
+
+    const rooftopMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(rooftopParts, { keepUv: true })),
+      rooftopDeckMat,
+    );
+    rooftopMesh.castShadow = true;
+    rooftopMesh.receiveShadow = true;
+    voidDeck.add(rooftopMesh);
+
+    // Register stair ramp, top landing, and 2nd-floor rooftop terrace in getSupportHeight()
+    collisionWorld.addWalkableSurface(
+      9.75,
+      11.95,
+      stairStartZ - 0.3,
+      stairEndZ + 0.15,
+      (_x, z) => {
+        const t = THREE.MathUtils.clamp((z - stairStartZ) / stairSpan, 0, 1);
+        return floorY + t * stairRise;
+      },
+      0.85,
+    );
+    collisionWorld.addWalkableSurface(9.75, 12.15, 27.1, 29.95, rooftopY, 0.85);
+    collisionWorld.addWalkableSurface(11.75, 30.25, 11.75, 30.25, rooftopY, 0.85);
+
+    // Camera box strictly encloses the 2nd-floor structural slab (y = 5.96..6.40)
+    // so 1st-floor camera tucks cleanly under ceiling and 2nd-floor rooftop camera is completely unobstructed!
+    collisionWorld.addCameraBox(
+      minX - 0.35,
+      ceilingY - 0.04,
+      minZ - 0.35,
+      maxX + 0.35,
+      rooftopY - 0.02,
+      maxZ + 0.35,
+    );
+
+    // Coral fascia band + rooftop timber viewing deck inlay + pergola rafters
+    const fasciaBandGeo = this.trackGeo(new THREE.BoxGeometry(18.8, 0.36, 18.8));
     const fasciaBand = new THREE.Mesh(fasciaBandGeo, coralBandMat);
-    fasciaBand.position.set(cx, ceilingY + 0.35, cz);
+    fasciaBand.position.set(cx, ceilingY + 0.18, cz);
     voidDeck.add(fasciaBand);
 
-    const parapetPart = new THREE.BoxGeometry(18.8, 0.36, 18.8);
-    parapetPart.translate(cx, ceilingY + upperBlockH + 0.15, cz);
-    tealMacroParts.push(parapetPart);
+    const timberParts: THREE.BufferGeometry[] = [];
+    const viewDeck = new THREE.BoxGeometry(6.0, 0.03, 10.6);
+    viewDeck.translate(15.6, rooftopY + 0.008, 20.5);
+    timberParts.push(viewDeck);
 
-    // Upper floor shuttered / warm windows around exterior facades
-    const upperWinBase = new THREE.BoxGeometry(1.4, 1.1, 0.14);
-    for (let k = -1; k <= 1; k += 2) {
-      const zFace = cz + k * 9.32;
-      for (const wx of [cx - 5.2, cx, cx + 5.2]) {
-        dummy.position.set(wx, ceilingY + 2.25, zFace);
+    // Overhead pergola timber rafters on eastern terrace (x = 24.0..28.8, z = 17.6..24.0)
+    const rafterBase = new THREE.BoxGeometry(5.2, 0.14, 0.16);
+    dummy.rotation.set(0, 0, 0);
+    for (let r = 0; r < 6; r += 1) {
+      const rz = 17.9 + r * 1.18;
+      dummy.position.set(26.4, rooftopY + 2.86, rz);
+      dummy.updateMatrix();
+      pushTransformedPart(timberParts, rafterBase, dummy.matrix);
+    }
+    rafterBase.dispose();
+
+    const rooftopTimberMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(timberParts, { keepUv: true })),
+      timberDeckMat,
+    );
+    rooftopTimberMesh.castShadow = true;
+    rooftopTimberMesh.receiveShadow = true;
+    voidDeck.add(rooftopTimberMesh);
+
+    // 4. Perimeter Safety Railings, Stair Handrails & Shade Pergola Steel Frame
+    const railMetalParts: THREE.BufferGeometry[] = [];
+    const postGeo = new THREE.BoxGeometry(0.08, 1.08, 0.08);
+    const addFenceRun = (
+      x0: number,
+      z0: number,
+      x1: number,
+      z1: number,
+      yBase: number,
+    ): void => {
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.1) return;
+      const yaw = Math.atan2(dx, dz);
+      const count = Math.max(2, Math.round(len / 2.2) + 1);
+      for (let i = 0; i < count; i += 1) {
+        const t = i / (count - 1);
+        dummy.position.set(x0 + dx * t, yBase + 0.54, z0 + dz * t);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        pushTransformedPart(tealMacroParts, postGeo, dummy.matrix);
+      }
+
+      const midRail = new THREE.BoxGeometry(0.05, 0.05, len);
+      dummy.position.set((x0 + x1) * 0.5, yBase + 0.54, (z0 + z1) * 0.5);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.updateMatrix();
+      pushTransformedPart(tealMacroParts, midRail, dummy.matrix);
+      midRail.dispose();
+
+      const topRail = new THREE.BoxGeometry(0.07, 0.06, len + 0.06);
+      dummy.position.set((x0 + x1) * 0.5, yBase + 1.08, (z0 + z1) * 0.5);
+      dummy.updateMatrix();
+      pushTransformedPart(railMetalParts, topRail, dummy.matrix);
+      topRail.dispose();
+    };
+
+    // Rooftop perimeter railings (leaving West entry open at z = 27.0..29.85!)
+    addFenceRun(11.95, 11.95, 30.05, 11.95, rooftopY); // North edge
+    addFenceRun(30.05, 11.95, 30.05, 30.05, rooftopY); // East edge
+    addFenceRun(9.88, 29.85, 30.05, 29.85, rooftopY); // South edge (rooftop + landing)
+    addFenceRun(11.95, 11.95, 11.95, 27.0, rooftopY); // West rooftop edge
+
+    // Inclined stair handrails (west & east sides of stair ramp)
+    for (const railX of [9.88, 11.76]) {
+      for (let p = 0; p < 6; p += 1) {
+        const t = p / 5;
+        dummy.position.set(railX, floorY + t * stairRise + 0.5, stairStartZ + t * stairSpan);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.setScalar(1);
         dummy.updateMatrix();
-        if (wx === cx) {
-          pushTransformedPart(this.litWarmParts, upperWinBase, dummy.matrix);
-        } else {
-          pushTransformedPart(tealMacroParts, upperWinBase, dummy.matrix);
-        }
+        pushTransformedPart(tealMacroParts, postGeo, dummy.matrix);
       }
-      const xFace = cx + k * 9.32;
-      for (const wz of [cz - 5.2, cz, cz + 5.2]) {
-        dummy.position.set(xFace, ceilingY + 2.25, wz);
-        dummy.rotation.set(0, Math.PI / 2, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        if (wz === cz) {
-          pushTransformedPart(this.litAmberParts, upperWinBase, dummy.matrix);
-        } else {
-          pushTransformedPart(tealMacroParts, upperWinBase, dummy.matrix);
-        }
-      }
+
+      const slopedMid = new THREE.BoxGeometry(0.05, 0.05, stairHyp);
+      dummy.position.set(railX, (floorY + rooftopY) * 0.5 + 0.5, (stairStartZ + stairEndZ) * 0.5);
+      dummy.rotation.set(-stairPitch, 0, 0);
+      dummy.updateMatrix();
+      pushTransformedPart(tealMacroParts, slopedMid, dummy.matrix);
+      slopedMid.dispose();
+
+      const slopedTop = new THREE.BoxGeometry(0.065, 0.055, stairHyp + 0.14);
+      dummy.position.set(railX, (floorY + rooftopY) * 0.5 + 1.0, (stairStartZ + stairEndZ) * 0.5);
+      dummy.updateMatrix();
+      pushTransformedPart(railMetalParts, slopedTop, dummy.matrix);
+      slopedTop.dispose();
     }
-    upperWinBase.dispose();
+    // Outer west landing guard connecting stair top to south rail
+    addFenceRun(9.88, 27.2, 9.88, 29.85, rooftopY);
+    postGeo.dispose();
+
+    // Rooftop height-bounded perimeter railing colliders (zero occlusion on 1st floor)
+    collisionWorld.addBox3(11.85, rooftopY, 11.82, 30.15, rooftopY + 1.45, 12.12, false, true);
+    collisionWorld.addBox3(29.88, rooftopY, 11.85, 30.18, rooftopY + 1.45, 30.15, false, true);
+    collisionWorld.addBox3(9.75, rooftopY, 29.88, 30.15, rooftopY + 1.45, 30.18, false, true);
+    collisionWorld.addBox3(11.82, rooftopY, 11.85, 12.12, rooftopY + 1.45, 27.0, false, true);
+    // Stair & landing guard rails (full vertical span from ground to rooftop guard height)
+    collisionWorld.addBox3(9.68, floorY, 16.0, 9.92, rooftopY + 1.45, 30.15, false, true);
+    collisionWorld.addBox3(11.78, floorY, 16.0, 12.02, rooftopY + 1.45, 27.0, false, true);
+
+    // East Pergola steel columns + twin longitudinal beams
+    const pergolaColGeo = new THREE.BoxGeometry(0.22, 2.82, 0.22);
+    const pergolaCols: Array<[number, number]> = [
+      [24.2, 17.8],
+      [28.6, 17.8],
+      [24.2, 23.8],
+      [28.6, 23.8],
+    ];
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(1);
+    for (let i = 0; i < pergolaCols.length; i += 1) {
+      const [px, pz] = pergolaCols[i];
+      dummy.position.set(px, rooftopY + 1.41, pz);
+      dummy.updateMatrix();
+      pushTransformedPart(tealMacroParts, pergolaColGeo, dummy.matrix);
+      collisionWorld.addBox3(
+        px - 0.16,
+        rooftopY,
+        pz - 0.16,
+        px + 0.16,
+        rooftopY + 2.85,
+        pz + 0.16,
+        false,
+        true,
+      );
+    }
+    pergolaColGeo.dispose();
+
+    const pergolaBeamGeo = new THREE.BoxGeometry(0.2, 0.22, 6.4);
+    for (const bx of [24.2, 28.6]) {
+      dummy.position.set(bx, rooftopY + 2.74, 20.8);
+      dummy.updateMatrix();
+      pushTransformedPart(tealMacroParts, pergolaBeamGeo, dummy.matrix);
+    }
+    pergolaBeamGeo.dispose();
+
+    // 4 Corner Solar Bollard Posts on Rooftop (glowing caps merged into tubesMesh)
+    const bollardPostGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.72, 8);
+    const bollardSpots: Array<[number, number]> = [
+      [12.6, 12.6],
+      [29.4, 12.6],
+      [12.6, 26.4],
+      [29.4, 29.4],
+    ];
+    for (let i = 0; i < bollardSpots.length; i += 1) {
+      const [bx, bz] = bollardSpots[i];
+      dummy.position.set(bx, rooftopY + 0.36, bz);
+      dummy.updateMatrix();
+      pushTransformedPart(tealMacroParts, bollardPostGeo, dummy.matrix);
+    }
+    bollardPostGeo.dispose();
 
     const tealMacroMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(tealMacroParts, { keepUv: false })),
@@ -1805,16 +2066,89 @@ export class TownProps {
     tealMacroMesh.castShadow = true;
     voidDeck.add(tealMacroMesh);
 
-    collisionWorld.addCameraBox(
-      minX - 0.4,
-      ceilingY - 0.04,
-      minZ - 0.4,
-      maxX + 0.4,
-      ceilingY + upperBlockH + 0.4,
-      maxZ + 0.4,
+    const railMetalMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(railMetalParts, { keepUv: false })),
+      railMetalMat,
+    );
+    railMetalMesh.castShadow = true;
+    voidDeck.add(railMetalMesh);
+
+    // 5. 4 Tropical Rooftop Planter Boxes with Lush Merged Foliage (height-bounded colliders)
+    const planterSpecs: ReadonlyArray<{ x: number; z: number; w: number; d: number }> = [
+      { x: 14.2, z: 13.4, w: 2.8, d: 1.1 },
+      { x: 27.4, z: 13.8, w: 3.0, d: 1.2 },
+      { x: 27.4, z: 27.6, w: 3.0, d: 1.2 },
+      { x: 28.5, z: 20.8, w: 1.15, d: 4.4 },
+    ];
+    const planterBoxParts: THREE.BufferGeometry[] = [];
+    const planterSoilParts: THREE.BufferGeometry[] = [];
+    const planterFoliageParts: THREE.BufferGeometry[] = [];
+    const leafClusterGeo = new THREE.DodecahedronGeometry(0.42, 0);
+
+    for (let i = 0; i < planterSpecs.length; i += 1) {
+      const p = planterSpecs[i];
+      const box = new THREE.BoxGeometry(p.w, 0.56, p.d);
+      dummy.position.set(p.x, rooftopY + 0.28, p.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      pushTransformedPart(planterBoxParts, box, dummy.matrix);
+      box.dispose();
+
+      const soil = new THREE.BoxGeometry(p.w - 0.18, 0.06, p.d - 0.18);
+      dummy.position.set(p.x, rooftopY + 0.55, p.z);
+      dummy.updateMatrix();
+      pushTransformedPart(planterSoilParts, soil, dummy.matrix);
+      soil.dispose();
+
+      const bushCount = Math.max(3, Math.round(Math.max(p.w, p.d) * 1.4));
+      for (let b = 0; b < bushCount; b += 1) {
+        const t = bushCount === 1 ? 0.5 : b / (bushCount - 1);
+        const alongX = p.w >= p.d;
+        const bx = alongX ? p.x + (t - 0.5) * (p.w - 0.7) : p.x + Math.sin(b * 2.1) * 0.14;
+        const bz = alongX ? p.z + Math.sin(b * 2.1) * 0.14 : p.z + (t - 0.5) * (p.d - 0.7);
+        const s = 0.85 + ((b * 37) % 10) * 0.04;
+        dummy.position.set(bx, rooftopY + 0.78, bz);
+        dummy.rotation.set(0.2 * (b % 3), b * 1.1, 0.15);
+        dummy.scale.set(s * 1.15, s * 0.9, s * 1.15);
+        dummy.updateMatrix();
+        pushTransformedPart(planterFoliageParts, leafClusterGeo, dummy.matrix);
+      }
+
+      collisionWorld.addBox3(
+        p.x - p.w * 0.5,
+        rooftopY,
+        p.z - p.d * 0.5,
+        p.x + p.w * 0.5,
+        rooftopY + 1.1,
+        p.z + p.d * 0.5,
+        false,
+        true,
+      );
+    }
+    leafClusterGeo.dispose();
+
+    const planterBoxesMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(planterBoxParts, { keepUv: true })),
+      planterWallMat,
+    );
+    planterBoxesMesh.castShadow = true;
+    planterBoxesMesh.receiveShadow = true;
+
+    const planterSoilMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(planterSoilParts, { keepUv: false })),
+      soilMat,
     );
 
-    // Distance-culled Plaza Micro Props (Stone Table, Chessboard, 4 Stools, Community Noticeboard)
+    const planterFoliageMesh = new THREE.Mesh(
+      this.trackGeo(mergeAndDisposeParts(planterFoliageParts, { keepUv: false })),
+      foliageMat,
+    );
+    planterFoliageMesh.castShadow = true;
+    planterFoliageMesh.receiveShadow = true;
+    voidDeck.add(planterBoxesMesh, planterSoilMesh, planterFoliageMesh);
+
+    // 6. Distance-culled 1st-Floor Plaza Micro Props (Stone Table, Chessboard, 4 Stools, Noticeboard)
     const plazaMicroGroup = new THREE.Group();
     plazaMicroGroup.name = 'VoidDeckMicroProps';
 
@@ -1845,7 +2179,7 @@ export class TownProps {
     const chessBoard = new THREE.Mesh(chessBoardGeo, chessMat);
     chessBoard.position.set(cx, floorY + 0.81, cz);
     plazaMicroGroup.add(chessBoard);
-    collisionWorld.addCircle(cx, cz, 1.0);
+    collisionWorld.addCircle(cx, cz, 1.0, floorY, floorY + 1.1);
 
     const microTealParts: THREE.BufferGeometry[] = [];
     const stoolBase = new THREE.CylinderGeometry(0.28, 0.25, 0.46, 10);
@@ -1862,7 +2196,7 @@ export class TownProps {
       dummy.position.set(cx + ox, floorY + 0.23, cz + oz);
       dummy.updateMatrix();
       pushTransformedPart(microTealParts, stoolBase, dummy.matrix);
-      collisionWorld.addCircle(cx + ox, cz + oz, 0.32);
+      collisionWorld.addCircle(cx + ox, cz + oz, 0.32, floorY, floorY + 0.7);
 
       this.seatAnchors.push({
         id: `void_deck_stool_${s}`,
@@ -1876,7 +2210,7 @@ export class TownProps {
     }
     stoolBase.dispose();
 
-    // Community noticeboard posts + panel near East bay (with camera & player collider)
+    // Community noticeboard posts + panel near East bay (height-bounded collider)
     const boardPostBase = new THREE.BoxGeometry(0.12, 2.0, 0.12);
     for (const dz of [-1.0, 1.0]) {
       dummy.position.set(26.4, floorY + 1.0, 16.5 + dz);
@@ -1898,12 +2232,12 @@ export class TownProps {
     boardPanel.position.set(26.4, floorY + 1.35, 16.5);
     boardPanel.castShadow = false;
     plazaMicroGroup.add(boardPanel);
-    collisionWorld.addBox3(26.16, floorY, 15.38, 26.64, floorY + 2.05, 17.62, true);
+    collisionWorld.addBox3(26.16, floorY, 15.38, 26.64, floorY + 2.05, 17.62, true, true);
 
     voidDeck.add(plazaMicroGroup);
     this.registerDistanceCull(plazaMicroGroup, cx, cz, MICRO_CULL_DIST + 10);
 
-    // 4 Ceiling Light Troughs merged into 1 mesh + Floor Glow Quads batched
+    // 7. 4 Ground Ceiling Light Troughs + 4 Rooftop Bollard Caps merged into 1 mesh
     const tubeParts: THREE.BufferGeometry[] = [];
     const tubeBase = new THREE.BoxGeometry(1.5, 0.08, 0.24);
     const lightSpots: Array<[number, number]> = [
@@ -1927,6 +2261,17 @@ export class TownProps {
     }
     tubeBase.dispose();
 
+    const bollardCapGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.14, 8);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(1);
+    for (let i = 0; i < bollardSpots.length; i += 1) {
+      const [bx, bz] = bollardSpots[i];
+      dummy.position.set(bx, rooftopY + 0.78, bz);
+      dummy.updateMatrix();
+      pushTransformedPart(tubeParts, bollardCapGeo, dummy.matrix);
+    }
+    bollardCapGeo.dispose();
+
     const tubesMesh = new THREE.Mesh(
       this.trackGeo(mergeAndDisposeParts(tubeParts, { keepUv: false })),
       this.indoorLampMat,
@@ -1941,6 +2286,18 @@ export class TownProps {
       maxZ: 30.3,
       minY: 2.0,
       roofY: 6.0,
+    });
+
+    this.wetSurfaces.push({
+      material: rooftopDeckMat,
+      dryRoughness: 0.94,
+      wetRoughness: 0.42,
+      dryMetalness: 0.0,
+      wetMetalness: 0.0,
+      dryEnvMapIntensity: 0.03,
+      wetEnvMapIntensity: 0.35,
+      dryColorHex: 0xffffff,
+      wetColorHex: 0xaab2b8,
     });
 
     this.group.add(voidDeck);
@@ -3715,7 +4072,7 @@ export class TownProps {
 
     const buildBenchBatch = (
       name: string,
-      items: Array<{ x: number; y: number; z: number; yaw: number }>,
+      items: Array<{ x: number; y: number; z: number; yaw: number; label?: string }>,
       cullCx: number,
       cullCz: number,
       cullDist: number,
@@ -3745,16 +4102,19 @@ export class TownProps {
           1.84,
           0.76,
           b.yaw,
+          b.y,
+          b.y + 1.05,
         );
 
         this.seatAnchors.push({
           id: `${name}_${i}`,
           label:
-            name === 'InstancedPierBench'
+            b.label ??
+            (name === 'InstancedPierBench'
               ? 'Harbor Pier Bench'
               : b.z >= 12
                 ? 'Plaza Bench'
-                : 'Roadside Bench',
+                : 'Roadside Bench'),
           x: b.x + Math.sin(b.yaw) * 0.04,
           y: b.y + 0.46,
           z: b.z + Math.cos(b.yaw) * 0.04,
@@ -3781,6 +4141,7 @@ export class TownProps {
         { x: 25.5, y: 2.24, z: 13.8, yaw: 0 },
         { x: 16.5, y: 2.24, z: 28.2, yaw: Math.PI },
         { x: 25.5, y: 2.24, z: 28.2, yaw: Math.PI },
+        { x: 15.0, y: 6.42, z: 20.8, yaw: -Math.PI / 2, label: 'Rooftop Bench' },
         { x: -7.6, y: TOWN_ELEVATION, z: -24.5, yaw: Math.PI / 2 },
         { x: 7.6, y: TOWN_ELEVATION, z: -24.5, yaw: -Math.PI / 2 },
         { x: -27.5, y: TOWN_ELEVATION, z: -7.6, yaw: 0 },

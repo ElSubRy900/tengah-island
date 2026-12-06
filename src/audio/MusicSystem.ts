@@ -108,6 +108,134 @@ function resolvePublicPath(pathOrUrl: string): string {
 
 const AUDIO_LOOKAHEAD_SEC = 0.065;
 const MAX_ACTIVE_VOICES = 10;
+const CUSTOM_BGM_DB_NAME = 'tengah_custom_bgm_v1';
+const CUSTOM_BGM_STORE = 'tracks';
+const CUSTOM_BGM_KEY = 'active_bgm';
+
+interface StoredCustomBgmRecord {
+  blob: Blob;
+  name: string;
+  mimeType: string;
+  updatedAt: number;
+}
+
+function openCustomBgmDb(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    try {
+      if (typeof window === 'undefined' || !window.indexedDB) {
+        resolve(null);
+        return;
+      }
+      const req = window.indexedDB.open(CUSTOM_BGM_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(CUSTOM_BGM_STORE)) {
+          db.createObjectStore(CUSTOM_BGM_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function readStoredCustomBgm(): Promise<StoredCustomBgmRecord | null> {
+  const db = await openCustomBgmDb();
+  if (!db) {
+    return null;
+  }
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(CUSTOM_BGM_STORE, 'readonly');
+      const store = tx.objectStore(CUSTOM_BGM_STORE);
+      const req = store.get(CUSTOM_BGM_KEY);
+      req.onsuccess = () => {
+        const val = req.result as unknown;
+        if (
+          val &&
+          typeof val === 'object' &&
+          (val as StoredCustomBgmRecord).blob instanceof Blob &&
+          typeof (val as StoredCustomBgmRecord).name === 'string'
+        ) {
+          resolve(val as StoredCustomBgmRecord);
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+      tx.oncomplete = () => db.close();
+      tx.onerror = () => db.close();
+    } catch {
+      try {
+        db.close();
+      } catch {
+        // Ignore close failures
+      }
+      resolve(null);
+    }
+  });
+}
+
+async function writeStoredCustomBgm(record: StoredCustomBgmRecord): Promise<boolean> {
+  const db = await openCustomBgmDb();
+  if (!db) {
+    return false;
+  }
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(CUSTOM_BGM_STORE, 'readwrite');
+      const store = tx.objectStore(CUSTOM_BGM_STORE);
+      store.put(record, CUSTOM_BGM_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        // Ignore close failures
+      }
+      resolve(false);
+    }
+  });
+}
+
+async function deleteStoredCustomBgm(): Promise<void> {
+  const db = await openCustomBgmDb();
+  if (!db) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(CUSTOM_BGM_STORE, 'readwrite');
+      const store = tx.objectStore(CUSTOM_BGM_STORE);
+      store.delete(CUSTOM_BGM_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        // Ignore close failures
+      }
+      resolve();
+    }
+  });
+}
 
 export class MusicSystem {
   private ctx: AudioContext | null = null;
@@ -136,6 +264,14 @@ export class MusicSystem {
   private lastCustomTrackIndex = -1;
   private failedTrackCount = 0;
 
+  // In-game user imported custom audio track (persisted as Blob in IndexedDB)
+  private userBgmActive = false;
+  private userBgmBlob: Blob | null = null;
+  private userBgmFileName: string | null = null;
+  private userBgmObjectUrl: string | null = null;
+  private userBgmRetrySec = 0;
+  private onCustomTrackChangeCb: ((fileName: string | null) => void) | null = null;
+
   // Pure felt-piano & harp harmonic progression scheduler (Web Audio lookahead, zero continuous drone)
   private synthStarted = false;
   private schedulerRunning = false;
@@ -148,6 +284,106 @@ export class MusicSystem {
   private nextNoteAudioTime = 0;
   private lastMelodyFreq = 0;
   private activeVoices = 0;
+
+  public setOnCustomTrackChange(cb: ((fileName: string | null) => void) | null): void {
+    this.onCustomTrackChangeCb = cb;
+  }
+
+  public getCustomTrackName(): string | null {
+    return this.userBgmActive ? this.userBgmFileName : null;
+  }
+
+  public async hydrateCustomTrackFromStorage(): Promise<string | null> {
+    if (this.isDisposed) {
+      return null;
+    }
+    const stored = await readStoredCustomBgm();
+    if (!stored || this.isDisposed) {
+      return null;
+    }
+    this.userBgmBlob = stored.blob;
+    this.userBgmFileName = stored.name;
+    this.userBgmActive = true;
+    this.userBgmRetrySec = 0;
+    this.schedulerRunning = false;
+    if (this.ctx) {
+      this.activateUserBgmPlayback();
+    }
+    this.onCustomTrackChangeCb?.(this.userBgmFileName);
+    return this.userBgmFileName;
+  }
+
+  public async importCustomAudioFile(
+    file: File,
+  ): Promise<{ ok: boolean; fileName: string | null; error?: string }> {
+    if (this.isDisposed || !file || file.size <= 0) {
+      return { ok: false, fileName: null, error: 'Selected audio file is empty.' };
+    }
+
+    const record: StoredCustomBgmRecord = {
+      blob: file,
+      name: file.name || 'Custom Track',
+      mimeType: file.type || 'audio/mpeg',
+      updatedAt: Date.now(),
+    };
+
+    await writeStoredCustomBgm(record);
+    if (this.isDisposed) {
+      return { ok: false, fileName: null };
+    }
+
+    this.revokeUserBgmObjectUrl();
+    this.userBgmBlob = file;
+    this.userBgmFileName = record.name;
+    this.userBgmActive = true;
+    this.userBgmRetrySec = 0;
+    this.schedulerRunning = false;
+    this.customTrackPlaying = false;
+
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      this.activateUserBgmPlayback();
+    }
+
+    this.onCustomTrackChangeCb?.(this.userBgmFileName);
+    return { ok: true, fileName: this.userBgmFileName };
+  }
+
+  public async resetToIslandPiano(): Promise<void> {
+    await deleteStoredCustomBgm();
+    if (this.isDisposed) {
+      return;
+    }
+    this.userBgmActive = false;
+    this.userBgmBlob = null;
+    this.userBgmFileName = null;
+    this.userBgmRetrySec = 0;
+    this.customTrackPlaying = false;
+
+    if (this.customAudioEl) {
+      this.customAudioEl.pause();
+      this.customAudioEl.loop = false;
+      this.customAudioEl.removeAttribute('src');
+      this.customAudioEl.load();
+    }
+    this.revokeUserBgmObjectUrl();
+
+    if (this.ctx && this.fileBusGain && this.synthBusGain) {
+      const now = this.ctx.currentTime;
+      this.fileBusGain.gain.setTargetAtTime(0.0, now, 0.2);
+      if (this.customModeActive && this.customTracks.length > 0) {
+        this.customTrackRetrySec = 0;
+      } else {
+        this.synthBusGain.gain.setTargetAtTime(1.0, now, 0.35);
+        this.synthStarted = false;
+        this.schedulerRunning = false;
+      }
+    }
+
+    this.onCustomTrackChangeCb?.(null);
+  }
 
   public setVolume(volume: number): void {
     if (!Number.isFinite(volume)) {
@@ -173,7 +409,7 @@ export class MusicSystem {
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
-    if (this.customModeActive || this.schedulerRunning) {
+    if (this.userBgmActive || this.customModeActive || this.schedulerRunning) {
       return;
     }
     this.schedulerRunning = true;
@@ -192,6 +428,10 @@ export class MusicSystem {
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
+    }
+    if (this.userBgmActive) {
+      this.syncMasterGain();
+      return;
     }
     if (!this.synthStarted) {
       this.start();
@@ -225,7 +465,7 @@ export class MusicSystem {
     this.musicCompressor.connect(masterGain);
 
     this.synthBusGain = ctx.createGain();
-    this.synthBusGain.gain.value = 1.0;
+    this.synthBusGain.gain.value = this.userBgmActive ? 0.0 : 1.0;
 
     this.musicHighpass = ctx.createBiquadFilter();
     this.musicHighpass.type = 'highpass';
@@ -256,8 +496,12 @@ export class MusicSystem {
     this.wetGain.connect(this.musicMasterGain);
 
     this.fileBusGain = ctx.createGain();
-    this.fileBusGain.gain.value = 0.0;
+    this.fileBusGain.gain.value = this.userBgmActive ? 2.2 : 0.0;
     this.fileBusGain.connect(this.musicMasterGain);
+
+    if (this.userBgmActive && this.userBgmBlob) {
+      this.activateUserBgmPlayback();
+    }
 
     if (!this.manifestFetched) {
       this.manifestFetched = true;
@@ -281,6 +525,18 @@ export class MusicSystem {
     this.lastWantsNightMood = wantsNightMood;
 
     if (this.mutedValue || this.volumeValue <= 0.001) {
+      return;
+    }
+
+    // 0. User-imported custom audio track (IndexedDB Blob on seamless loop)
+    if (this.userBgmActive) {
+      if (this.customAudioEl && this.userBgmObjectUrl && this.customAudioEl.paused) {
+        this.userBgmRetrySec -= dt;
+        if (this.userBgmRetrySec <= 0) {
+          this.userBgmRetrySec = 1.0;
+          void this.customAudioEl.play().catch(() => {});
+        }
+      }
       return;
     }
 
@@ -339,6 +595,7 @@ export class MusicSystem {
     this.schedulerRunning = false;
     this.synthStarted = false;
     this.activeVoices = 0;
+    this.onCustomTrackChangeCb = null;
 
     if (this.customAudioEl) {
       this.customAudioEl.pause();
@@ -348,6 +605,8 @@ export class MusicSystem {
       this.customAudioEl.load();
       this.customAudioEl = null;
     }
+    this.revokeUserBgmObjectUrl();
+    this.userBgmBlob = null;
 
     try {
       this.customMediaSource?.disconnect();
@@ -378,6 +637,43 @@ export class MusicSystem {
     this.customTracks = [];
   }
 
+  private revokeUserBgmObjectUrl(): void {
+    if (this.userBgmObjectUrl) {
+      try {
+        URL.revokeObjectURL(this.userBgmObjectUrl);
+      } catch {
+        // Ignore revoke errors
+      }
+      this.userBgmObjectUrl = null;
+    }
+  }
+
+  private activateUserBgmPlayback(): void {
+    if (!this.ctx || !this.userBgmBlob || !this.fileBusGain || !this.synthBusGain) {
+      return;
+    }
+    this.setupCustomAudioElement(this.ctx);
+    if (!this.customAudioEl) {
+      return;
+    }
+
+    if (!this.userBgmObjectUrl) {
+      this.userBgmObjectUrl = URL.createObjectURL(this.userBgmBlob);
+    }
+
+    this.customAudioEl.loop = true;
+    this.customAudioEl.src = this.userBgmObjectUrl;
+    this.customAudioEl.currentTime = 0;
+
+    const now = this.ctx.currentTime;
+    this.synthBusGain.gain.setTargetAtTime(0.0, now, 0.25);
+    this.fileBusGain.gain.setTargetAtTime(2.2, now, 0.35);
+
+    if (!this.mutedValue && this.volumeValue > 0.001) {
+      void this.customAudioEl.play().catch(() => {});
+    }
+  }
+
   private syncMasterGain(): void {
     const active = !this.mutedValue && this.volumeValue > 0.001;
     if (this.ctx && this.musicMasterGain) {
@@ -386,12 +682,13 @@ export class MusicSystem {
     }
 
     if (this.customAudioEl) {
+      const shouldPlayCustom =
+        this.userBgmActive || (this.customModeActive && this.customTrackPlaying);
       if (!active && !this.customAudioEl.paused) {
         this.customAudioEl.pause();
       } else if (
         active &&
-        this.customModeActive &&
-        this.customTrackPlaying &&
+        shouldPlayCustom &&
         this.customAudioEl.paused &&
         this.customAudioEl.src.length > 0
       ) {
@@ -462,6 +759,9 @@ export class MusicSystem {
     source.connect(this.fileBusGain);
 
     audio.onended = () => {
+      if (this.userBgmActive) {
+        return;
+      }
       this.customTrackPlaying = false;
       if (
         !this.isDisposed &&
@@ -475,6 +775,26 @@ export class MusicSystem {
     };
 
     audio.onerror = () => {
+      if (this.userBgmActive) {
+        this.userBgmActive = false;
+        this.userBgmBlob = null;
+        this.userBgmFileName = null;
+        this.revokeUserBgmObjectUrl();
+        this.synthStarted = false;
+        this.schedulerRunning = false;
+        if (this.ctx && this.fileBusGain && this.synthBusGain) {
+          const now = this.ctx.currentTime;
+          this.fileBusGain.gain.setTargetAtTime(0.0, now, 0.25);
+          this.synthBusGain.gain.setTargetAtTime(1.0, now, 0.4);
+        }
+        this.onCustomTrackChangeCb?.(null);
+        return;
+      }
+
+      if (!this.customModeActive || this.customTracks.length === 0) {
+        return;
+      }
+
       this.customTrackPlaying = false;
       this.failedTrackCount += 1;
       this.customTrackRetrySec = 0.6;
@@ -497,6 +817,9 @@ export class MusicSystem {
   }
 
   private startNextCustomTrack(wantsNightMood: boolean): void {
+    if (this.userBgmActive) {
+      return;
+    }
     if (!this.customAudioEl || !this.ctx || !this.fileBusGain || !this.synthBusGain) {
       return;
     }

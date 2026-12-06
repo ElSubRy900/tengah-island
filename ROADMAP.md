@@ -202,8 +202,8 @@
 
 ---
 
-### 🚧 Current — `v1.2.0`: Survival Crafting, Crackling Campfires & Sleeping Till Sunrise
-*In progress on branch `feat/v1.2-campfire-crafting-sleep`*
+### ✅ Completed — `v1.2.0`: Survival Crafting, Crackling Campfires & Sleeping Till Sunrise
+*Merged via [PR #12](https://github.com/ElSubRy900/tengah-island/pull/12)*
 - **Abundant Driftwood & Flint Gathering with 18m Highlight Rings & Map Dots (`src/gameplay/CampfireSystem.ts`, `src/ui/WorldMapModal.ts`, `src/gameplay/SaveSystem.ts`)**:
   - Scattered ~70 gatherable materials (**40 `Driftwood` bundles + 30 `Flint Stone` clusters**) across `Harbor Pier` shoreline, `Town Crossroads` trees/planters, `Void-Deck` park edges, `Rainforest Stream` banks, `Lighthouse` trail, and `Shipwreck Cove` / `Watchtower` trails—featuring enlarged 3D meshes, per-pickup color-coded `polygonOffset` ground rings visible within 18m (amber for Driftwood, cyan-silver for Flint), subtle map resource dots on `WorldMapModal`, `localStorage` persistence, and automatic replenishment on morning sleep.
 - **Dedicated `🔨 Craft` Tab, 3D Ghost Placement Preview & Pack Up Fire (`src/gameplay/CampfireSystem.ts`, `src/ui/SurvivalModalOverlay.ts`, `src/ui/TouchControlsOverlay.ts`)**:
@@ -220,7 +220,22 @@
 
 ---
 
+### 🚧 Current — `v1.3.0`: Driveable Island Rover, Void-Deck Rooftop Overlook & Custom MP3 Music Loader
+*In progress on branch `feat/v1.3-rover-rooftop-mp3`*
+- **Driveable 3D 4×4 Coastal Utility Rover (`src/vehicles/IslandRover.ts`, `src/audio/SoundSystem.ts`, `src/ui/WorldMapModal.ts`, `src/ui/CompassOverlay.ts`, `src/gameplay/SaveSystem.ts`)**:
+  - Open-top 4×4 Coastal Utility Rover / Mini-Truck parked near `Town Crossroads & Plaza` (`ROVER_HOME_POSE`) featuring sculpted body, roll-bar cage, windshield frame, driver & passenger seats, rotating steering wheel, 4 spinning off-road wheels with steering pivots on front wheels, twin emissive headlamps, and red emissive brake/night tail-lights.
+  - Clean `✋` boarding within `3.2m` (`Drive Rover`) and driver-side exit when stopped/slow (`Exit Rover`), reusing the floating left joystick (smooth acceleration, reverse, speed-sensitive steering, terrain slope pitch/roll), right-half 360° camera follow, `»` Boost, and transferring the single existing `SurvivorTorch` `SpotLight` forward to the Rover headlamps with zero new WebGL lights.
+  - Respects building/tree/boulder obstacle collisions, stops gently at shallow coastal water (`waterDepth > 0.5m`), adds a soft electric utility motor hum in `SoundSystem`, renders a `🚙` marker on `WorldMapModal` and `CompassOverlay`, and persists `roverX, roverZ, roverYaw` in `localStorage` (resetting on `New Voyage`).
+- **Walkable 2nd-Floor `Void-Deck Rooftop Terrace` (`src/world/TownProps.ts`, `src/world/CollisionWorld.ts`, `src/gameplay/SurvivalTypes.ts`)**:
+  - Replaced the solid upper Void-Deck block with an accessible exterior west staircase ramp and top landing leading up onto an open-air **2nd-Floor Rooftop Garden Overlook** (`y = 6.42m`), registered cleanly in `getSupportHeight(x, z, currentY)` with height-bounded `Circle` / `Box3` colliders and unobstructed rooftop camera clearance.
+  - Furnished with perimeter safety railings (`Box3` colliders), 4 tropical rooftop planter boxes, minimalist shade pergola & warm solar bollards, a scenic **Rooftop Bench** registered for `✋ Sit`, and 2 bonus supply pickups (`Mineral Water` + `First-Aid Kit`).
+- **In-Game IndexedDB Custom `.MP3` / Audio Soundtrack Loader (`src/audio/MusicSystem.ts`, `src/ui/TitleScreen.ts`)**:
+  - Added **`🎵 Import Custom Music (.MP3 / Audio)`** (`<input type="file" accept="audio/*">`) and **`🎹 Reset to Island Piano`** inside `⚙️ Settings` under Audio.
+  - Stores imported audio Blobs in browser `IndexedDB` (`tengah_custom_bgm_v1`) for cross-session persistence, pauses the procedural piano synth, and plays the custom track on seamless `loop = true` controlled by the existing **Music Volume** slider.
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.3.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
+#### `v1.4.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.

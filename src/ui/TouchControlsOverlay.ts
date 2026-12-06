@@ -6,6 +6,7 @@ export interface InteractPromptInfo {
   isNote: boolean;
   isMission?: boolean;
   isBoat?: boolean;
+  isRover?: boolean;
   isCampfire?: boolean;
 }
 
@@ -276,6 +277,7 @@ export class TouchControlsOverlay {
         'is-note',
         'is-mission',
         'is-boat',
+        'is-rover',
         'is-campfire',
         'is-pressed',
       );
@@ -284,6 +286,7 @@ export class TouchControlsOverlay {
         'is-note',
         'is-mission',
         'is-boat',
+        'is-rover',
         'is-campfire',
       );
       this.interactCaption.setAttribute('aria-hidden', 'true');
@@ -297,12 +300,14 @@ export class TouchControlsOverlay {
     this.interactButton.classList.toggle('is-note', prompt.isNote);
     this.interactButton.classList.toggle('is-mission', prompt.isMission === true);
     this.interactButton.classList.toggle('is-boat', prompt.isBoat === true);
+    this.interactButton.classList.toggle('is-rover', prompt.isRover === true);
     this.interactButton.classList.toggle('is-campfire', prompt.isCampfire === true);
 
     this.interactCaption.textContent = prompt.text;
     this.interactCaption.classList.toggle('is-note', prompt.isNote);
     this.interactCaption.classList.toggle('is-mission', prompt.isMission === true);
     this.interactCaption.classList.toggle('is-boat', prompt.isBoat === true);
+    this.interactCaption.classList.toggle('is-rover', prompt.isRover === true);
     this.interactCaption.classList.toggle('is-campfire', prompt.isCampfire === true);
     this.interactCaption.classList.add('is-visible');
     this.interactCaption.setAttribute('aria-hidden', 'false');
@@ -322,6 +327,19 @@ export class TouchControlsOverlay {
     this.jumpButton.classList.toggle('is-boat-disabled', piloting);
     this.sprintButton.setAttribute('aria-label', piloting ? 'Toggle boat boost' : 'Toggle sprint');
     if (piloting) {
+      this.jumpPointerId = null;
+      this.jumpHeldValue = false;
+      this.jumpQueuedValue = false;
+      this.jumpButton.classList.remove('is-active');
+    }
+  }
+
+  public setDrivingRover(driving: boolean): void {
+    this.jumpButton.disabled = driving;
+    this.jumpButton.setAttribute('aria-disabled', driving ? 'true' : 'false');
+    this.jumpButton.classList.toggle('is-boat-disabled', driving);
+    this.sprintButton.setAttribute('aria-label', driving ? 'Toggle rover boost' : 'Toggle sprint');
+    if (driving) {
       this.jumpPointerId = null;
       this.jumpHeldValue = false;
       this.jumpQueuedValue = false;

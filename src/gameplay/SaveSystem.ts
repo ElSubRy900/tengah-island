@@ -58,6 +58,9 @@ export interface SavedGameData {
   boatX?: number;
   boatZ?: number;
   boatYaw?: number;
+  roverX?: number;
+  roverZ?: number;
+  roverYaw?: number;
   torchOn?: boolean;
   timePreset?: TimePreset;
   timeOfDay?: number;
@@ -193,6 +196,21 @@ export function loadSavedGame(): SavedGameData | null {
 
     if (typeof record.boatYaw === 'number' && Number.isFinite(record.boatYaw)) {
       data.boatYaw = record.boatYaw;
+    }
+
+    if (
+      typeof record.roverX === 'number' &&
+      Number.isFinite(record.roverX) &&
+      typeof record.roverZ === 'number' &&
+      Number.isFinite(record.roverZ) &&
+      Math.hypot(record.roverX, record.roverZ) <= 280
+    ) {
+      data.roverX = record.roverX;
+      data.roverZ = record.roverZ;
+    }
+
+    if (typeof record.roverYaw === 'number' && Number.isFinite(record.roverYaw)) {
+      data.roverYaw = record.roverYaw;
     }
 
     if (typeof record.torchOn === 'boolean') {

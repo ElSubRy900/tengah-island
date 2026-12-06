@@ -58,6 +58,11 @@ import {
   type BoatUpdateResult,
   CoastalBoat,
 } from './vehicles/CoastalBoat';
+import {
+  IslandRover,
+  type RoverMapPose,
+  type RoverUpdateResult,
+} from './vehicles/IslandRover';
 import type { TimePreset } from './world/AtmosphereSystem';
 import { IslandWorld } from './world/IslandWorld';
 import type { FerryMapPose } from './world/RescueFerry';
@@ -125,6 +130,7 @@ soundSystem.setOnContextReady((ctx, masterGain) => {
 let activeCamera: THREE.PerspectiveCamera | null = null;
 let thirdPersonCamera: ThirdPersonCamera | null = null;
 let coastalBoat: CoastalBoat | null = null;
+let islandRover: IslandRover | null = null;
 let engine: Engine | null = null;
 let inputManager: InputManager | null = null;
 let hud: HudOverlay | null = null;
@@ -135,6 +141,7 @@ const compass = new CompassOverlay(hudRoot);
 let appMode: AppMode = 'title';
 let photoModeActive = false;
 let isPilotingBoat = false;
+let isDrivingRover = false;
 let aerialAngle = 0.52;
 let transitionElapsed = 0;
 
@@ -143,6 +150,7 @@ let lastTorchVisualState = false;
 let lastZoneCheckSeconds = -1;
 let lastElapsedSeconds = 0;
 let offshoreToastCooldown = 0;
+let roverWaterToastCooldown = 0;
 let nearestInteractable: PickupPlacement | null = null;
 let nearestMissionInteract: MissionInteractCandidate | null = null;
 let nearestCampfireInteract: CampfireInteractCandidate | null = null;
@@ -151,6 +159,7 @@ let activeCampfireSlotIndex = 0;
 let placementPreviewKind: CraftPlacementKind | null = null;
 let lastPlacementCheck: CampfirePlacementCheck | null = null;
 let nearestBoatBoardReady = false;
+let nearestRoverBoardReady = false;
 let lastPromptIdSent: string | null = null;
 let lastPromptTextSent: string | null = null;
 let wasFerryDocked = false;
@@ -170,6 +179,10 @@ const boatSeatScratch = new THREE.Vector3();
 const boatBowOriginScratch = new THREE.Vector3();
 const boatBowForwardScratch = new THREE.Vector3();
 const disembarkScratch = new THREE.Vector3();
+const roverSeatScratch = new THREE.Vector3();
+const roverLampOriginScratch = new THREE.Vector3();
+const roverLampForwardScratch = new THREE.Vector3();
+const roverExitScratch = new THREE.Vector3();
 const modalSeatAnchorScratch: SeatAnchor = {
   id: '',
   label: '',
@@ -223,6 +236,21 @@ const boatUpdateScratch: BoatUpdateResult = {
   offshoreCurrent: false,
 };
 
+const roverMapPoseScratch: RoverMapPose = {
+  x: 0,
+  z: 0,
+  yaw: 0,
+  driven: false,
+};
+
+const roverUpdateScratch: RoverUpdateResult = {
+  speed: 0,
+  speedNorm: 0,
+  boosting: false,
+  bumpIntensity: 0,
+  waterBlocked: false,
+};
+
 const boatFollowScratch: BoatFollowOptions = {
   active: false,
   boatYaw: 0,
@@ -235,6 +263,7 @@ const interactPromptScratch = {
   isNote: false,
   isMission: false,
   isBoat: false,
+  isRover: false,
   isCampfire: false,
 };
 
@@ -250,6 +279,9 @@ const survivalUpdateScratch: SurvivalUpdateOptions = {
   boatX: undefined,
   boatZ: undefined,
   boatYaw: undefined,
+  roverX: undefined,
+  roverZ: undefined,
+  roverYaw: undefined,
   timePreset: 'sunset',
   timeOfDay: 0.5,
 };
@@ -265,6 +297,7 @@ const worldMapDataScratch: WorldMapData = {
   objectiveText: missionSystem.getObjectiveText(false),
   ferryPos: null,
   boatPos: null,
+  roverPos: null,
   campfires: activeCampfiresScratch,
   materials: ungatheredMaterialsScratch,
 };
@@ -287,6 +320,9 @@ const populateWorldMapScratch = (): WorldMapData => {
   worldMapDataScratch.boatPos = coastalBoat
     ? coastalBoat.copyMapPose(boatMapPoseScratch, isPilotingBoat)
     : null;
+  worldMapDataScratch.roverPos = islandRover
+    ? islandRover.copyMapPose(roverMapPoseScratch, isDrivingRover)
+    : null;
   worldMapDataScratch.campfires = activeCampfiresScratch;
   worldMapDataScratch.materials = ungatheredMaterialsScratch;
   return worldMapDataScratch;
@@ -297,6 +333,7 @@ const settingsSnapshotScratch: SettingsSnapshot = {
   audioMuted: gameSettings.audioMuted,
   musicVolume: gameSettings.musicVolume,
   sfxVolume: gameSettings.sfxVolume,
+  customMusicName: musicSystem.getCustomTrackName(),
   fxMode: gameSettings.fxMode,
   timePreset: survivalState.timePreset,
   weatherMode: survivalState.weatherMode,
@@ -308,6 +345,7 @@ const buildSettingsSnapshot = (): SettingsSnapshot => {
   settingsSnapshotScratch.audioMuted = gameSettings.audioMuted;
   settingsSnapshotScratch.musicVolume = gameSettings.musicVolume;
   settingsSnapshotScratch.sfxVolume = gameSettings.sfxVolume;
+  settingsSnapshotScratch.customMusicName = musicSystem.getCustomTrackName();
   settingsSnapshotScratch.fxMode = gameSettings.fxMode;
   settingsSnapshotScratch.timePreset = islandWorld.getTimePreset();
   settingsSnapshotScratch.weatherMode = islandWorld.getWeatherMode();
@@ -356,6 +394,11 @@ const flushSaveNow = (): void => {
     survivalState.boatX = coastalBoat.position.x;
     survivalState.boatZ = coastalBoat.position.z;
     survivalState.boatYaw = coastalBoat.yaw;
+  }
+  if (islandRover) {
+    survivalState.roverX = islandRover.position.x;
+    survivalState.roverZ = islandRover.position.z;
+    survivalState.roverYaw = islandRover.yaw;
   }
   survivalState.torchOn = player.getPreferredTorchEnabled();
   survivalState.timePreset = islandWorld.getTimePreset();
@@ -446,10 +489,13 @@ const cancelPlacementPreview = (showToast = false): void => {
 };
 
 const startPlacementPreview = (kind: CraftPlacementKind): void => {
-  if (isPilotingBoat) {
-    survivalModal.showToast('Disembark the skiff to place items outdoors.', {
-      durationMs: 2200,
-    });
+  if (isPilotingBoat || isDrivingRover) {
+    survivalModal.showToast(
+      isDrivingRover
+        ? 'Exit the Rover to place items outdoors.'
+        : 'Disembark the skiff to place items outdoors.',
+      { durationMs: 2200 },
+    );
     return;
   }
 
@@ -496,7 +542,7 @@ const startPlacementPreview = (kind: CraftPlacementKind): void => {
     player.position,
     camYaw,
     player.isSwimming,
-    isPilotingBoat,
+    isPilotingBoat || isDrivingRover,
     survivalState.placedCampfires.length,
     survivalState.placedTorches.length,
     survivalState.materials.driftwood,
@@ -532,7 +578,7 @@ const confirmPlacementPreview = (): void => {
     player.position,
     camYaw,
     player.isSwimming,
-    isPilotingBoat,
+    isPilotingBoat || isDrivingRover,
     survivalState.placedCampfires.length,
     survivalState.placedTorches.length,
     survivalState.materials.driftwood,
@@ -585,12 +631,13 @@ const confirmPlacementPreview = (): void => {
 };
 
 const boardBoat = (): void => {
-  if (!coastalBoat || isPilotingBoat) {
+  if (!coastalBoat || isPilotingBoat || isDrivingRover) {
     return;
   }
   cancelPlacementPreview(false);
   isPilotingBoat = true;
   nearestBoatBoardReady = false;
+  nearestRoverBoardReady = false;
   nearestInteractable = null;
   nearestMissionInteract = null;
   nearestCampfireInteract = null;
@@ -627,6 +674,51 @@ const disembarkBoat = (): void => {
   flushSaveNow();
 };
 
+const boardRover = (): void => {
+  if (!islandRover || isDrivingRover || isPilotingBoat) {
+    return;
+  }
+  cancelPlacementPreview(false);
+  isDrivingRover = true;
+  nearestRoverBoardReady = false;
+  nearestBoatBoardReady = false;
+  nearestInteractable = null;
+  nearestMissionInteract = null;
+  nearestCampfireInteract = null;
+  nearestSeatAnchor = null;
+  lastPromptIdSent = null;
+  lastPromptTextSent = null;
+  player.setDrivingRover(true);
+  touchControls.setDrivingRover(true);
+  touchControls.setSprintToggled(false);
+  soundSystem.playRoverBoard();
+};
+
+const exitRover = (): void => {
+  if (!islandRover || !isDrivingRover) {
+    return;
+  }
+  if (!islandRover.canExitSafely()) {
+    survivalModal.showToast('🚙 Slow down to exit Rover', { durationMs: 1600 });
+    return;
+  }
+  const spot = islandRover.computeSafeExitSpot(
+    islandWorld.collisionWorld,
+    roverExitScratch,
+  );
+  isDrivingRover = false;
+  player.setDrivingRover(false);
+  touchControls.setDrivingRover(false);
+  touchControls.setSprintToggled(false);
+  soundSystem.updateRoverMotor(false, 0, false);
+  islandRover.setHeadlampGlow(0);
+  player.teleportTo(spot.x, spot.z, islandRover.yaw, islandWorld.collisionWorld);
+  lastPromptIdSent = null;
+  lastPromptTextSent = null;
+  touchControls.setInteractPrompt(null);
+  flushSaveNow();
+};
+
 const resetRunState = (): void => {
   cancelPlacementPreview(false);
   if (isPilotingBoat) {
@@ -636,8 +728,17 @@ const resetRunState = (): void => {
     touchControls.setSprintToggled(false);
     soundSystem.updateBoatEngine(false, 0, false);
   }
+  if (isDrivingRover) {
+    isDrivingRover = false;
+    player.setDrivingRover(false);
+    touchControls.setDrivingRover(false);
+    touchControls.setSprintToggled(false);
+    soundSystem.updateRoverMotor(false, 0, false);
+  }
   coastalBoat?.resetToHome();
   coastalBoat?.setBowLampGlow(0);
+  islandRover?.resetToHome(islandWorld.collisionWorld);
+  islandRover?.setHeadlampGlow(0);
 
   survivalState.resetProgress();
   islandWorld.setTimePreset('sunset', true);
@@ -668,6 +769,7 @@ const resetRunState = (): void => {
   nearestCampfireInteract = null;
   nearestSeatAnchor = null;
   nearestBoatBoardReady = false;
+  nearestRoverBoardReady = false;
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   touchControls.setInteractPrompt(null);
@@ -714,9 +816,17 @@ const enterGameplay = (isNewVoyage: boolean): void => {
   }
 
   const snapPos =
-    isPilotingBoat && coastalBoat ? coastalBoat.position : player.position;
+    isPilotingBoat && coastalBoat
+      ? coastalBoat.position
+      : isDrivingRover && islandRover
+        ? islandRover.position
+        : player.position;
   const snapYaw =
-    isPilotingBoat && coastalBoat ? coastalBoat.yaw : player.getYaw();
+    isPilotingBoat && coastalBoat
+      ? coastalBoat.yaw
+      : isDrivingRover && islandRover
+        ? islandRover.yaw
+        : player.getYaw();
 
   thirdPersonCamera?.snapToTarget(
     snapPos,
@@ -737,6 +847,9 @@ const enterGameplay = (isNewVoyage: boolean): void => {
   compass.setVisible(true);
   touchControls.setVisible(true);
   touchControls.setPilotingBoat(isPilotingBoat);
+  if (isDrivingRover) {
+    touchControls.setDrivingRover(true);
+  }
   hud?.startControlsHint();
   syncWaypointUi();
   syncCampfireUi();
@@ -782,6 +895,7 @@ const exitPhotoMode = (): void => {
 
 const returnToTitleScreen = (): void => {
   soundSystem.updateBoatEngine(false, 0, false);
+  soundSystem.updateRoverMotor(false, 0, false);
   cancelPlacementPreview(false);
   flushSaveNow();
   exitPhotoMode();
@@ -794,6 +908,7 @@ const returnToTitleScreen = (): void => {
   nearestMissionInteract = null;
   nearestCampfireInteract = null;
   nearestBoatBoardReady = false;
+  nearestRoverBoardReady = false;
   lastPromptIdSent = null;
   lastPromptTextSent = null;
   touchControls.setInteractPrompt(null);
@@ -853,9 +968,11 @@ survivalModal = new SurvivalModalOverlay(hudRoot, {
     } else if (!survivalState.canCraftCampfire()) {
       campfireCraftStatusScratch.canPlace = false;
       campfireCraftStatusScratch.reason = 'Requires 1 Driftwood + 1 Flint Stone.';
-    } else if (isPilotingBoat) {
+    } else if (isPilotingBoat || isDrivingRover) {
       campfireCraftStatusScratch.canPlace = false;
-      campfireCraftStatusScratch.reason = 'Disembark the skiff to place items outdoors.';
+      campfireCraftStatusScratch.reason = isDrivingRover
+        ? 'Exit the Rover to place items outdoors.'
+        : 'Disembark the skiff to place items outdoors.';
     } else {
       campfireCraftStatusScratch.canPlace = true;
       campfireCraftStatusScratch.reason = 'Tap to aim & preview placement outdoors.';
@@ -875,9 +992,11 @@ survivalModal = new SurvivalModalOverlay(hudRoot, {
     } else if (!survivalState.canCraftTrailTorch()) {
       torchCraftStatusScratch.canPlace = false;
       torchCraftStatusScratch.reason = 'Requires 1 Driftwood.';
-    } else if (isPilotingBoat) {
+    } else if (isPilotingBoat || isDrivingRover) {
       torchCraftStatusScratch.canPlace = false;
-      torchCraftStatusScratch.reason = 'Disembark the skiff to place items outdoors.';
+      torchCraftStatusScratch.reason = isDrivingRover
+        ? 'Exit the Rover to place items outdoors.'
+        : 'Disembark the skiff to place items outdoors.';
     } else {
       torchCraftStatusScratch.canPlace = true;
       torchCraftStatusScratch.reason = 'Tap to aim & preview placement outdoors.';
@@ -1059,11 +1178,38 @@ titleScreen = new TitleScreen(hudRoot, {
   onEnterPhotoMode: () => {
     enterPhotoMode();
   },
+  onImportCustomMusic: (file: File) => {
+    soundSystem.unlock();
+    void musicSystem.importCustomAudioFile(file).then((res) => {
+      titleScreen.syncSettings(buildSettingsSnapshot());
+      if (res.ok && res.fileName) {
+        survivalModal.showToast(`🎵 Custom BGM: ${res.fileName}`, {
+          durationMs: 3200,
+        });
+      } else if (res.error) {
+        survivalModal.showToast(`⚠️ ${res.error}`, { durationMs: 3200 });
+      }
+    });
+  },
+  onResetCustomMusic: () => {
+    soundSystem.unlock();
+    void musicSystem.resetToIslandPiano().then(() => {
+      titleScreen.syncSettings(buildSettingsSnapshot());
+      survivalModal.showToast('🎹 Restored Island Piano Soundtrack', {
+        durationMs: 2600,
+      });
+    });
+  },
   onReturnToTitle: returnToTitleScreen,
   onSettingsPauseChange: () => {
     syncGameplayPaused();
   },
 });
+
+musicSystem.setOnCustomTrackChange(() => {
+  titleScreen.syncSettings(buildSettingsSnapshot());
+});
+void musicSystem.hydrateCustomTrackFromStorage();
 
 rescueModal = new RescueModal(hudRoot, {
   onContinueFreeRoam: () => {
@@ -1306,6 +1452,19 @@ const gameWorld: WorldScene = {
       } else {
         coastalBoat.resetToHome();
       }
+
+      islandRover = new IslandRover(textures);
+      scene.add(islandRover.root);
+      if (survivalState.hasSavedRoverPose) {
+        islandRover.setPose(
+          survivalState.roverX,
+          survivalState.roverZ,
+          survivalState.roverYaw,
+          islandWorld.collisionWorld,
+        );
+      } else {
+        islandRover.resetToHome(islandWorld.collisionWorld);
+      }
     }
 
     const savedStage = survivalState.missionStage;
@@ -1357,6 +1516,9 @@ const gameWorld: WorldScene = {
     if (offshoreToastCooldown > 0) {
       offshoreToastCooldown = Math.max(0, offshoreToastCooldown - deltaSeconds);
     }
+    if (roverWaterToastCooldown > 0) {
+      roverWaterToastCooldown = Math.max(0, roverWaterToastCooldown - deltaSeconds);
+    }
 
     const ferryPoseRef = islandWorld.copyRescueFerryMapPose(boatFerryPoseScratch)
       ? boatFerryPoseScratch
@@ -1388,6 +1550,14 @@ const gameWorld: WorldScene = {
       islandWorld.update(deltaSeconds, elapsedSeconds, titleFocusPos);
       const atmTitle = islandWorld.getAtmosphereState();
       const weatherTitle = islandWorld.getWeatherState();
+      islandRover?.update(
+        deltaSeconds,
+        null,
+        false,
+        islandWorld.collisionWorld,
+        atmTitle ? atmTitle.nightFactor : 0.08,
+        roverUpdateScratch,
+      );
       campfireSystem.updateVisualsOnly(
         deltaSeconds,
         elapsedSeconds,
@@ -1439,6 +1609,14 @@ const gameWorld: WorldScene = {
           ferryPoseRef,
           boatUpdateScratch,
         );
+        islandRover?.update(
+          deltaSeconds,
+          null,
+          false,
+          islandWorld.collisionWorld,
+          0.08,
+          roverUpdateScratch,
+        );
         islandWorld.update(deltaSeconds, elapsedSeconds, player.position);
         scavengeSystem.update(elapsedSeconds, player.position);
         missionSystem.update(
@@ -1489,6 +1667,8 @@ const gameWorld: WorldScene = {
     ) {
       if (isPilotingBoat) {
         disembarkBoat();
+      } else if (isDrivingRover) {
+        exitRover();
       } else if (player.isSeated) {
         player.standUp(islandWorld.collisionWorld);
         lastPromptIdSent = null;
@@ -1716,6 +1896,8 @@ const gameWorld: WorldScene = {
         }
       } else if (nearestBoatBoardReady && coastalBoat) {
         boardBoat();
+      } else if (nearestRoverBoardReady && islandRover) {
+        boardRover();
       } else if (nearestSeatAnchor !== null) {
         const seatTarget = nearestSeatAnchor;
         player.sitAt(seatTarget);
@@ -1744,8 +1926,19 @@ const gameWorld: WorldScene = {
       ferryPoseRef,
       boatUpdateScratch,
     );
+    islandRover?.update(
+      deltaSeconds,
+      anyModalOpen || photoModeActive ? null : frameInput,
+      isDrivingRover,
+      islandWorld.collisionWorld,
+      nightFactor,
+      roverUpdateScratch,
+    );
 
     if (isPilotingBoat && coastalBoat) {
+      islandRover?.setHeadlampGlow(0);
+      soundSystem.updateRoverMotor(false, 0, false);
+
       coastalBoat.getSeatWorldPosition(boatSeatScratch);
       player.updateSeatedInBoat(
         deltaSeconds,
@@ -1789,6 +1982,11 @@ const gameWorld: WorldScene = {
         survivalUpdateScratch.boatX = coastalBoat.position.x;
         survivalUpdateScratch.boatZ = coastalBoat.position.z;
         survivalUpdateScratch.boatYaw = coastalBoat.yaw;
+        if (islandRover) {
+          survivalUpdateScratch.roverX = islandRover.position.x;
+          survivalUpdateScratch.roverZ = islandRover.position.z;
+          survivalUpdateScratch.roverYaw = islandRover.yaw;
+        }
         survivalUpdateScratch.timePreset = islandWorld.getTimePreset();
         survivalUpdateScratch.timeOfDay = atmBefore ? atmBefore.timeOfDay : 0.5;
         survivalState.update(deltaSeconds, survivalUpdateScratch);
@@ -1797,6 +1995,8 @@ const gameWorld: WorldScene = {
       boatFollowScratch.active = true;
       boatFollowScratch.boatYaw = coastalBoat.yaw;
       boatFollowScratch.forwardSpeed = boatUpdateScratch.speed;
+      boatFollowScratch.distanceOffset = 1.9;
+      boatFollowScratch.pivotYOffset = 0.12;
       thirdPersonCamera?.update(
         deltaSeconds,
         coastalBoat.position,
@@ -1805,9 +2005,92 @@ const gameWorld: WorldScene = {
         boatFollowScratch,
       );
       islandWorld.update(deltaSeconds, elapsedSeconds, coastalBoat.position);
+    } else if (isDrivingRover && islandRover) {
+      coastalBoat?.setBowLampGlow(0);
+      soundSystem.updateBoatEngine(false, 0, false);
+
+      islandRover.getSeatWorldPosition(roverSeatScratch);
+      player.updateSeatedInBoat(
+        deltaSeconds,
+        elapsedSeconds,
+        roverSeatScratch,
+        islandRover.yaw,
+        islandRover.pitch,
+        islandRover.roll,
+        islandRover.steerVisual,
+        frameInput.torchToggleQueued,
+      );
+
+      islandRover.getHeadlampWorldPose(roverLampOriginScratch, roverLampForwardScratch);
+      const lampPower = player.torch.updateFromExternalMount(
+        deltaSeconds,
+        roverLampOriginScratch,
+        roverLampForwardScratch,
+        nightFactor,
+        1.0,
+      );
+      islandRover.setHeadlampGlow(lampPower);
+
+      soundSystem.updateRoverMotor(
+        !anyModalOpen && !photoModeActive,
+        roverUpdateScratch.speedNorm,
+        roverUpdateScratch.boosting,
+      );
+      if (roverUpdateScratch.bumpIntensity > 0) {
+        soundSystem.playRoverBump(roverUpdateScratch.bumpIntensity);
+      }
+      if (
+        roverUpdateScratch.waterBlocked &&
+        roverWaterToastCooldown <= 0 &&
+        !anyModalOpen &&
+        !photoModeActive
+      ) {
+        roverWaterToastCooldown = 2.6;
+        survivalModal.showToast('🌊 Shallow water limit — Rover stopped', {
+          durationMs: 2200,
+        });
+      }
+
+      if (!anyModalOpen && !photoModeActive) {
+        survivalUpdateScratch.isSprinting = false;
+        survivalUpdateScratch.isMoving = Math.abs(roverUpdateScratch.speed) > 0.35;
+        survivalUpdateScratch.isSwimming = false;
+        survivalUpdateScratch.isSeated = false;
+        survivalUpdateScratch.torchOn = false;
+        survivalUpdateScratch.playerX = player.position.x;
+        survivalUpdateScratch.playerZ = player.position.z;
+        survivalUpdateScratch.playerYaw = islandRover.yaw;
+        if (coastalBoat) {
+          survivalUpdateScratch.boatX = coastalBoat.position.x;
+          survivalUpdateScratch.boatZ = coastalBoat.position.z;
+          survivalUpdateScratch.boatYaw = coastalBoat.yaw;
+        }
+        survivalUpdateScratch.roverX = islandRover.position.x;
+        survivalUpdateScratch.roverZ = islandRover.position.z;
+        survivalUpdateScratch.roverYaw = islandRover.yaw;
+        survivalUpdateScratch.timePreset = islandWorld.getTimePreset();
+        survivalUpdateScratch.timeOfDay = atmBefore ? atmBefore.timeOfDay : 0.5;
+        survivalState.update(deltaSeconds, survivalUpdateScratch);
+      }
+
+      boatFollowScratch.active = true;
+      boatFollowScratch.boatYaw = islandRover.yaw;
+      boatFollowScratch.forwardSpeed = roverUpdateScratch.speed;
+      boatFollowScratch.distanceOffset = 1.45;
+      boatFollowScratch.pivotYOffset = 0.25;
+      thirdPersonCamera?.update(
+        deltaSeconds,
+        islandRover.position,
+        null,
+        islandWorld.collisionWorld,
+        boatFollowScratch,
+      );
+      islandWorld.update(deltaSeconds, elapsedSeconds, islandRover.position);
     } else {
       coastalBoat?.setBowLampGlow(0);
       soundSystem.updateBoatEngine(false, 0, false);
+      islandRover?.setHeadlampGlow(0);
+      soundSystem.updateRoverMotor(false, 0, false);
 
       player.update(
         deltaSeconds,
@@ -1820,6 +2103,11 @@ const gameWorld: WorldScene = {
         survivalState.canSprint(),
         survivalState.torchBattery / 100,
       );
+
+      if (islandRover && !player.isSeated) {
+        islandRover.resolvePlayerCollision(player.position, 0.42);
+        player.mesh.root.position.copy(player.position);
+      }
 
       if (!anyModalOpen && !photoModeActive) {
         survivalUpdateScratch.isSprinting = player.isActuallySprinting;
@@ -1835,12 +2123,19 @@ const gameWorld: WorldScene = {
           survivalUpdateScratch.boatZ = coastalBoat.position.z;
           survivalUpdateScratch.boatYaw = coastalBoat.yaw;
         }
+        if (islandRover) {
+          survivalUpdateScratch.roverX = islandRover.position.x;
+          survivalUpdateScratch.roverZ = islandRover.position.z;
+          survivalUpdateScratch.roverYaw = islandRover.yaw;
+        }
         survivalUpdateScratch.timePreset = islandWorld.getTimePreset();
         survivalUpdateScratch.timeOfDay = atmBefore ? atmBefore.timeOfDay : 0.5;
         survivalState.update(deltaSeconds, survivalUpdateScratch);
       }
 
       boatFollowScratch.active = false;
+      boatFollowScratch.distanceOffset = undefined;
+      boatFollowScratch.pivotYOffset = undefined;
       thirdPersonCamera?.update(
         deltaSeconds,
         player.position,
@@ -1898,6 +2193,7 @@ const gameWorld: WorldScene = {
         anyModalOpen ||
         photoModeActive ||
         isPilotingBoat ||
+        isDrivingRover ||
         survivalModal.isOpen ||
         worldMapModal.isOpen ||
         titleScreen.isSettingsOpen ||
@@ -1912,7 +2208,7 @@ const gameWorld: WorldScene = {
           player.position,
           camYaw,
           player.isSwimming,
-          isPilotingBoat,
+          isPilotingBoat || isDrivingRover,
           survivalState.placedCampfires.length,
           survivalState.placedTorches.length,
           survivalState.materials.driftwood,
@@ -1930,10 +2226,16 @@ const gameWorld: WorldScene = {
     }
     const inBoatBoardRange =
       !isPilotingBoat &&
+      !isDrivingRover &&
       coastalBoat !== null &&
       coastalBoat.isPlayerInBoardRange(player.position);
+    const inRoverBoardRange =
+      !isDrivingRover &&
+      !isPilotingBoat &&
+      islandRover !== null &&
+      islandRover.isPlayerInBoardRange(player.position);
     const nearbySeat =
-      !isPilotingBoat && !player.isSeated && !player.isSwimming
+      !isPilotingBoat && !isDrivingRover && !player.isSeated && !player.isSwimming
         ? seatSystem.findNearestSeat(
             player.position.x,
             player.position.y,
@@ -1945,6 +2247,7 @@ const gameWorld: WorldScene = {
       anyModalOpen ||
       photoModeActive ||
       isPilotingBoat ||
+      isDrivingRover ||
       player.isSeated ||
       placementPreviewKind !== null
     ) {
@@ -1952,6 +2255,7 @@ const gameWorld: WorldScene = {
       nearestInteractable = null;
       nearestCampfireInteract = null;
       nearestBoatBoardReady = false;
+      nearestRoverBoardReady = false;
       nearestSeatAnchor = null;
     } else if (nearbyMission !== null) {
       if (nearbyMission.action === 'inspect_locked' && nearbyScavenge !== null) {
@@ -1959,30 +2263,42 @@ const gameWorld: WorldScene = {
         nearestInteractable = nearbyScavenge;
         nearestCampfireInteract = null;
         nearestBoatBoardReady = false;
+        nearestRoverBoardReady = false;
         nearestSeatAnchor = null;
       } else if (nearbyMission.action === 'inspect_locked' && nearbyCampfire !== null) {
         nearestMissionInteract = null;
         nearestInteractable = null;
         nearestCampfireInteract = nearbyCampfire;
         nearestBoatBoardReady = false;
+        nearestRoverBoardReady = false;
         nearestSeatAnchor = null;
       } else if (nearbyMission.action === 'inspect_locked' && inBoatBoardRange) {
         nearestMissionInteract = null;
         nearestInteractable = null;
         nearestCampfireInteract = null;
         nearestBoatBoardReady = true;
+        nearestRoverBoardReady = false;
+        nearestSeatAnchor = null;
+      } else if (nearbyMission.action === 'inspect_locked' && inRoverBoardRange) {
+        nearestMissionInteract = null;
+        nearestInteractable = null;
+        nearestCampfireInteract = null;
+        nearestBoatBoardReady = false;
+        nearestRoverBoardReady = true;
         nearestSeatAnchor = null;
       } else if (nearbyMission.action === 'inspect_locked' && nearbySeat !== null) {
         nearestMissionInteract = null;
         nearestInteractable = null;
         nearestCampfireInteract = null;
         nearestBoatBoardReady = false;
+        nearestRoverBoardReady = false;
         nearestSeatAnchor = nearbySeat;
       } else {
         nearestMissionInteract = nearbyMission;
         nearestInteractable = null;
         nearestCampfireInteract = null;
         nearestBoatBoardReady = false;
+        nearestRoverBoardReady = false;
         nearestSeatAnchor = null;
       }
     } else if (nearbyScavenge !== null) {
@@ -1990,19 +2306,22 @@ const gameWorld: WorldScene = {
       nearestInteractable = nearbyScavenge;
       nearestCampfireInteract = null;
       nearestBoatBoardReady = false;
+      nearestRoverBoardReady = false;
       nearestSeatAnchor = null;
     } else if (nearbyCampfire !== null) {
       nearestMissionInteract = null;
       nearestInteractable = null;
       nearestCampfireInteract = nearbyCampfire;
       nearestBoatBoardReady = false;
+      nearestRoverBoardReady = false;
       nearestSeatAnchor = null;
     } else {
       nearestMissionInteract = null;
       nearestInteractable = null;
       nearestCampfireInteract = null;
       nearestBoatBoardReady = inBoatBoardRange;
-      nearestSeatAnchor = inBoatBoardRange ? null : nearbySeat;
+      nearestRoverBoardReady = !inBoatBoardRange && inRoverBoardRange;
+      nearestSeatAnchor = inBoatBoardRange || inRoverBoardRange ? null : nearbySeat;
     }
 
     const nextPromptId =
@@ -2010,39 +2329,49 @@ const gameWorld: WorldScene = {
         ? null
         : isPilotingBoat
           ? 'boat_disembark'
-          : player.isSeated
-            ? 'seat_stand'
-            : nearestMissionInteract
-              ? nearestMissionInteract.id
-              : nearestInteractable
-                ? nearestInteractable.id
-                : nearestCampfireInteract
-                  ? nearestCampfireInteract.id
-                  : nearestBoatBoardReady
-                    ? 'boat_board'
-                    : nearestSeatAnchor
-                      ? nearestSeatAnchor.id
-                      : null;
+          : isDrivingRover
+            ? 'rover_exit'
+            : player.isSeated
+              ? 'seat_stand'
+              : nearestMissionInteract
+                ? nearestMissionInteract.id
+                : nearestInteractable
+                  ? nearestInteractable.id
+                  : nearestCampfireInteract
+                    ? nearestCampfireInteract.id
+                    : nearestBoatBoardReady
+                      ? 'boat_board'
+                      : nearestRoverBoardReady
+                        ? 'rover_board'
+                        : nearestSeatAnchor
+                          ? nearestSeatAnchor.id
+                          : null;
     const nextPromptText =
       anyModalOpen || photoModeActive || placementPreviewKind !== null
         ? null
         : isPilotingBoat
           ? 'Disembark'
-          : player.isSeated
-            ? 'Stand Up'
-            : nearestMissionInteract
-              ? nearestMissionInteract.promptText
-              : nearestInteractable
-                ? nearestInteractable.kind === 'lore'
-                  ? 'Read Note'
-                  : nearestInteractable.label
-                : nearestCampfireInteract
-                  ? nearestCampfireInteract.promptText
-                  : nearestBoatBoardReady
-                    ? 'Board Skiff'
-                    : nearestSeatAnchor
-                      ? `🪑 Sit (${nearestSeatAnchor.label})`
-                      : null;
+          : isDrivingRover
+            ? islandRover?.canExitSafely()
+              ? 'Exit Rover'
+              : 'Slow to Exit'
+            : player.isSeated
+              ? 'Stand Up'
+              : nearestMissionInteract
+                ? nearestMissionInteract.promptText
+                : nearestInteractable
+                  ? nearestInteractable.kind === 'lore'
+                    ? 'Read Note'
+                    : nearestInteractable.label
+                  : nearestCampfireInteract
+                    ? nearestCampfireInteract.promptText
+                    : nearestBoatBoardReady
+                      ? 'Board Skiff'
+                      : nearestRoverBoardReady
+                        ? 'Drive Rover'
+                        : nearestSeatAnchor
+                          ? `🪑 Sit (${nearestSeatAnchor.label})`
+                          : null;
 
     if (nextPromptId !== lastPromptIdSent || nextPromptText !== lastPromptTextSent) {
       lastPromptIdSent = nextPromptId;
@@ -2052,6 +2381,16 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isNote = false;
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = true;
+        interactPromptScratch.isRover = false;
+        interactPromptScratch.isCampfire = false;
+        interactPromptScratch.text = nextPromptText;
+        touchControls.setInteractPrompt(interactPromptScratch);
+      } else if (nextPromptId === 'rover_exit' && nextPromptText !== null) {
+        interactPromptScratch.id = 'rover_exit';
+        interactPromptScratch.isNote = false;
+        interactPromptScratch.isMission = false;
+        interactPromptScratch.isBoat = false;
+        interactPromptScratch.isRover = true;
         interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = nextPromptText;
         touchControls.setInteractPrompt(interactPromptScratch);
@@ -2060,6 +2399,7 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isNote = false;
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = false;
+        interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = nextPromptText;
         touchControls.setInteractPrompt(interactPromptScratch);
@@ -2070,6 +2410,7 @@ const gameWorld: WorldScene = {
           nearestMissionInteract.isObjective ||
           nearestMissionInteract.action === 'board_ferry';
         interactPromptScratch.isBoat = false;
+        interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = nearestMissionInteract.promptText;
         touchControls.setInteractPrompt(interactPromptScratch);
@@ -2078,6 +2419,7 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isNote = nearestInteractable.kind === 'lore';
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = false;
+        interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = interactPromptScratch.isNote
           ? 'Read Note'
@@ -2088,6 +2430,7 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isNote = false;
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = false;
+        interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = nearestCampfireInteract.isCampfire;
         interactPromptScratch.text = nearestCampfireInteract.promptText;
         touchControls.setInteractPrompt(interactPromptScratch);
@@ -2096,14 +2439,25 @@ const gameWorld: WorldScene = {
         interactPromptScratch.isNote = false;
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = true;
+        interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = 'Board Skiff';
+        touchControls.setInteractPrompt(interactPromptScratch);
+      } else if (nearestRoverBoardReady) {
+        interactPromptScratch.id = 'rover_board';
+        interactPromptScratch.isNote = false;
+        interactPromptScratch.isMission = false;
+        interactPromptScratch.isBoat = false;
+        interactPromptScratch.isRover = true;
+        interactPromptScratch.isCampfire = false;
+        interactPromptScratch.text = 'Drive Rover';
         touchControls.setInteractPrompt(interactPromptScratch);
       } else if (nearestSeatAnchor && nextPromptText !== null) {
         interactPromptScratch.id = nearestSeatAnchor.id;
         interactPromptScratch.isNote = false;
         interactPromptScratch.isMission = false;
         interactPromptScratch.isBoat = false;
+        interactPromptScratch.isRover = false;
         interactPromptScratch.isCampfire = false;
         interactPromptScratch.text = nextPromptText;
         touchControls.setInteractPrompt(interactPromptScratch);
@@ -2112,7 +2466,9 @@ const gameWorld: WorldScene = {
       }
     }
 
-    touchControls.setSprintExhausted(!isPilotingBoat && survivalState.isSprintExhausted);
+    touchControls.setSprintExhausted(
+      !isPilotingBoat && !isDrivingRover && survivalState.isSprintExhausted,
+    );
 
     const atmAfter = islandWorld.getAtmosphereState();
     const isStarryNight = atmAfter ? atmAfter.isStarryNight : false;
@@ -2126,8 +2482,18 @@ const gameWorld: WorldScene = {
     // Custom Waypoint Auto-Clear within 5m
     const wp = survivalState.waypoint;
     if (wp !== null) {
-      const refX = isPilotingBoat && coastalBoat ? coastalBoat.position.x : player.position.x;
-      const refZ = isPilotingBoat && coastalBoat ? coastalBoat.position.z : player.position.z;
+      const refX =
+        isPilotingBoat && coastalBoat
+          ? coastalBoat.position.x
+          : isDrivingRover && islandRover
+            ? islandRover.position.x
+            : player.position.x;
+      const refZ =
+        isPilotingBoat && coastalBoat
+          ? coastalBoat.position.z
+          : isDrivingRover && islandRover
+            ? islandRover.position.z
+            : player.position.z;
       const wdx = wp.x - refX;
       const wdz = wp.z - refZ;
       if (wdx * wdx + wdz * wdz <= WAYPOINT_ARRIVAL_DIST_SQ) {
@@ -2141,7 +2507,12 @@ const gameWorld: WorldScene = {
       }
     }
 
-    const activePos = isPilotingBoat && coastalBoat ? coastalBoat.position : player.position;
+    const activePos =
+      isPilotingBoat && coastalBoat
+        ? coastalBoat.position
+        : isDrivingRover && islandRover
+          ? islandRover.position
+          : player.position;
     if (lastZoneCheckSeconds < 0 || elapsedSeconds - lastZoneCheckSeconds >= 0.1) {
       lastZoneCheckSeconds = elapsedSeconds;
       hud?.setZone(getZoneName(activePos.x, activePos.z));
@@ -2151,6 +2522,11 @@ const gameWorld: WorldScene = {
       coastalBoat ? coastalBoat.position.x : 0,
       coastalBoat ? coastalBoat.position.z : 0,
       coastalBoat !== null && !isPilotingBoat,
+    );
+    compass.setRoverPose(
+      islandRover ? islandRover.position.x : 0,
+      islandRover ? islandRover.position.z : 0,
+      islandRover !== null && !isDrivingRover,
     );
     compass.update(camYaw, activePos.x, activePos.z, elapsedSeconds);
     syncHudSurvivalBars(false);
@@ -2171,7 +2547,7 @@ const gameWorld: WorldScene = {
       elapsedSeconds,
       activePos,
       activeNightFactor,
-      isPilotingBoat ? null : player.consumeFootstep(),
+      isPilotingBoat || isDrivingRover ? null : player.consumeFootstep(),
       weatherState ?? undefined,
       nearestCampfireDist,
     );
@@ -2186,6 +2562,8 @@ const gameWorld: WorldScene = {
     cancelPlacementPreview(false);
     coastalBoat?.dispose();
     coastalBoat = null;
+    islandRover?.dispose();
+    islandRover = null;
     player.dispose();
     seatSystem.clear();
     scavengeSystem.dispose();
