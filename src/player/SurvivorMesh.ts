@@ -62,6 +62,9 @@ function dampAngleRad(
 }
 
 const PELVIS_BASE_Y = 0.875;
+const GLB_HAND_MOUNT_ALIGN_QUAT = new THREE.Quaternion().setFromEuler(
+  new THREE.Euler(-Math.PI / 2, 0, Math.PI, 'XYZ'),
+);
 
 function discoverGlbBones(root: THREE.Object3D): GlbBoneRig {
   const rig: GlbBoneRig = {
@@ -210,8 +213,6 @@ export class SurvivorMesh {
   private glbBones: GlbBoneRig | null = null;
   private readonly glbRestQuats = new Map<THREE.Object3D, THREE.Quaternion>();
   private readonly glbRestPositions = new Map<THREE.Object3D, THREE.Vector3>();
-  private readonly glbHipsUpLocal = new THREE.Vector3(0, 1, 0);
-  private glbRightHandInvScale = 1;
 
   private glbIdleAction: THREE.AnimationAction | null = null;
   private glbWalkAction: THREE.AnimationAction | null = null;
@@ -233,7 +234,6 @@ export class SurvivorMesh {
   private readonly tmpQuat2 = new THREE.Quaternion();
   private readonly tmpVec3 = new THREE.Vector3();
   private readonly tmpVec3B = new THREE.Vector3();
-  private readonly tmpMat4 = new THREE.Matrix4();
   private readonly tmpBox3 = new THREE.Box3();
 
   private bodyVisible = true;
@@ -660,25 +660,55 @@ export class SurvivorMesh {
     });
 
     // Normalize orientation (+Z forward), standing height (~1.75m), and foot contact (y = 0)
-    // BEFORE attaching handheld props so Box3 reflects pure character bounds.
+    // BEFORE attaching to glbRootGroup/this.root so root world height never shifts Box3.min.y,
+    // and pass precise=true so SkinnedMesh bone transforms (0.01 Mixamo root scale) are applied.
+    asset.scene.removeFromParent();
     asset.scene.position.set(0, 0, 0);
     asset.scene.scale.setScalar(1);
     asset.scene.rotation.set(0, options.yawOffset ?? Math.PI, 0);
-    this.glbRootGroup.add(asset.scene);
     asset.scene.updateMatrixWorld(true);
+    asset.scene.traverse((child) => {
+      if (child instanceof THREE.SkinnedMesh && child.skeleton) {
+        child.skeleton.update();
+      }
+    });
 
-    this.tmpBox3.setFromObject(asset.scene);
+    this.tmpBox3.setFromObject(asset.scene, true);
     this.tmpBox3.getSize(this.tmpVec3);
-    const rawHeight =
+    let rawHeight =
       Number.isFinite(this.tmpVec3.y) && this.tmpVec3.y > 0.05 ? this.tmpVec3.y : 1.75;
-    const finalScale = (1.75 / rawHeight) * (options.scale ?? 1.0);
+
+    // Sanity-check against raw un-skinned centimeter bounds (~180 instead of ~1.8m)
+    let hasCmAncestor = false;
+    asset.scene.traverse((child) => {
+      if (child !== asset.scene && child.scale.y > 0 && child.scale.y < 0.05) {
+        hasCmAncestor = true;
+      }
+    });
+    if (hasCmAncestor && rawHeight > 30) {
+      rawHeight *= 0.01;
+    }
+
+    let autoScale = 1.75 / rawHeight;
+    if (hasCmAncestor && autoScale < 0.05) {
+      autoScale *= 100;
+    }
+    const finalScale = autoScale * (options.scale ?? 1.0);
     asset.scene.scale.setScalar(finalScale);
     asset.scene.updateMatrixWorld(true);
+    asset.scene.traverse((child) => {
+      if (child instanceof THREE.SkinnedMesh && child.skeleton) {
+        child.skeleton.update();
+      }
+    });
 
-    this.tmpBox3.setFromObject(asset.scene);
+    this.tmpBox3.setFromObject(asset.scene, true);
     const groundOffsetY = Number.isFinite(this.tmpBox3.min.y) ? -this.tmpBox3.min.y : 0;
     asset.scene.position.set(0, groundOffsetY + (options.yOffset ?? 0), 0);
-    asset.scene.updateMatrixWorld(true);
+
+    // Attach to meter-space wrapper ONLY AFTER detached normalization & grounding
+    this.glbRootGroup.add(asset.scene);
+    this.glbRootGroup.updateMatrixWorld(true);
 
     // Discover skeleton bones and snapshot REST transforms BEFORE starting mixer clips
     this.glbBones = discoverGlbBones(asset.scene);
@@ -688,26 +718,6 @@ export class SurvivorMesh {
       if (bone) {
         this.glbRestQuats.set(bone, bone.quaternion.clone());
         this.glbRestPositions.set(bone, bone.position.clone());
-      }
-    }
-
-    this.glbHipsUpLocal.set(0, 1, 0);
-    if (this.glbBones.hips?.parent) {
-      this.root.updateMatrixWorld(true);
-      const hipsParent = this.glbBones.hips.parent;
-      this.tmpMat4.copy(hipsParent.matrixWorld).invert().multiply(this.root.matrixWorld);
-      this.tmpVec3.set(0, 0, 0).applyMatrix4(this.tmpMat4);
-      this.tmpVec3B.set(0, 1, 0).applyMatrix4(this.tmpMat4);
-      this.glbHipsUpLocal.subVectors(this.tmpVec3B, this.tmpVec3);
-    }
-
-    this.glbRightHandInvScale = 1;
-    if (this.glbBones.rightHand) {
-      this.root.updateMatrixWorld(true);
-      this.glbBones.rightHand.getWorldScale(this.tmpVec3);
-      const avgScale = (this.tmpVec3.x + this.tmpVec3.y + this.tmpVec3.z) / 3;
-      if (Number.isFinite(avgScale) && avgScale > 1e-4) {
-        this.glbRightHandInvScale = 1 / avgScale;
       }
     }
 
@@ -785,15 +795,12 @@ export class SurvivorMesh {
     this.proceduralGroup.visible = !useGlb && this.bodyVisible;
 
     if (useGlb) {
+      // Keep handheld props in meter-scaled glbRootGroup (not inside 0.01 Mixamo bones)
+      this.glbRootGroup.add(this.torchMount);
+      this.torchMount.scale.setScalar(1);
       if (this.glbBones?.rightHand) {
-        const invS = this.glbRightHandInvScale;
-        this.glbBones.rightHand.add(this.torchMount);
-        this.torchMount.scale.setScalar(invS);
-        this.torchMount.position.set(-0.032 * invS, 0.092 * invS, 0.015 * invS);
-        this.torchMount.rotation.set(-Math.PI / 2, 0, Math.PI, 'XYZ');
-      } else if (this.glbAsset) {
-        this.glbRootGroup.add(this.torchMount);
-        this.torchMount.scale.setScalar(1);
+        this.syncGlbHandPropMount();
+      } else {
         this.torchMount.position.set(-0.22, 1.15, 0.24);
         this.torchMount.rotation.set(0, 0, 0);
       }
@@ -803,6 +810,28 @@ export class SurvivorMesh {
       this.torchMount.position.set(0, -0.252, 0.018);
       this.torchMount.rotation.set(Math.PI / 2, 0, 0);
     }
+  }
+
+  private syncGlbHandPropMount(): void {
+    const rightHand = this.glbBones?.rightHand;
+    if (!rightHand || this.torchMount.parent !== this.glbRootGroup) {
+      return;
+    }
+    this.root.updateMatrixWorld(true);
+    rightHand.getWorldPosition(this.tmpVec3);
+    rightHand.getWorldQuaternion(this.tmpQuat);
+
+    // Meter-space palm grip offset along RightHand world orientation
+    this.tmpVec3B.set(-0.032, 0.092, 0.015).applyQuaternion(this.tmpQuat);
+    this.tmpVec3.add(this.tmpVec3B);
+
+    this.glbRootGroup.worldToLocal(this.tmpVec3);
+    this.torchMount.position.copy(this.tmpVec3);
+
+    this.glbRootGroup.getWorldQuaternion(this.tmpQuat2).invert();
+    this.tmpQuat2.multiply(this.tmpQuat).multiply(GLB_HAND_MOUNT_ALIGN_QUAT);
+    this.torchMount.quaternion.copy(this.tmpQuat2);
+    this.torchMount.scale.setScalar(1);
   }
 
   public triggerInteractReach(): void {
@@ -1353,7 +1382,7 @@ export class SurvivorMesh {
     }
   }
 
-  private offsetHipsFromRestY(deltaMeters: number, weight: number): void {
+  private resetHipsToRestPosition(weight: number): void {
     const hips = this.glbBones?.hips;
     if (!hips || weight <= 0.001) {
       return;
@@ -1362,8 +1391,7 @@ export class SurvivorMesh {
     if (!restPos) {
       return;
     }
-    this.tmpVec3.copy(restPos).addScaledVector(this.glbHipsUpLocal, deltaMeters);
-    hips.position.lerp(this.tmpVec3, Math.min(1, weight));
+    hips.position.lerp(restPos, Math.min(1, weight));
   }
 
   private updateGlbAnimation(
@@ -1526,14 +1554,15 @@ export class SurvivorMesh {
       deltaSeconds,
     );
 
-    this.glbRootGroup.position.set(0, 0, 0);
+    let glbRootY = 0;
     this.glbRootGroup.rotation.set(0, 0, 0);
 
     // 3. Full-body post-mixer poses (Seated, Boat/Rover Seated, Swimming, Jump, Land squash)
     if (this.glbSeatedBlend > 0.001) {
       const w = this.glbSeatedBlend;
       const breath = Math.sin(elapsedSeconds * 1.45);
-      this.offsetHipsFromRestY(-0.43, w);
+      this.resetHipsToRestPosition(w);
+      glbRootY += -0.43 * w;
       this.blendBoneFromRest(bones.hips, -0.04, 0, 0, 'XYZ', w);
       this.blendBoneFromRest(bones.spine, 0.05 + breath * 0.012, 0, 0, 'XYZ', w);
       this.blendBoneFromRest(bones.spine1, 0.03, 0, 0, 'XYZ', w);
@@ -1575,7 +1604,8 @@ export class SurvivorMesh {
     if (this.glbBoatSeatedBlend > 0.001) {
       const w = this.glbBoatSeatedBlend;
       const steer = THREE.MathUtils.clamp(steerVisual, -1, 1);
-      this.offsetHipsFromRestY(-0.46, w);
+      this.resetHipsToRestPosition(w);
+      glbRootY += -0.46 * w;
       this.blendBoneFromRest(bones.hips, -0.05, 0, -steer * 0.04, 'XYZ', w);
       this.blendBoneFromRest(bones.spine, 0.06, -steer * 0.04, 0, 'XYZ', w);
       this.blendBoneFromRest(bones.spine1, 0.05, -steer * 0.05, 0, 'XYZ', w);
@@ -1606,7 +1636,8 @@ export class SurvivorMesh {
       const s = Math.sin(tread);
       const c = Math.cos(tread);
 
-      this.offsetHipsFromRestY(-0.24 + Math.sin(elapsedSeconds * 2.1) * 0.03, w);
+      this.resetHipsToRestPosition(w);
+      glbRootY += (-0.24 + Math.sin(elapsedSeconds * 2.1) * 0.03) * w;
       this.blendBoneFromRest(bones.hips, 0.34, 0, s * 0.05, 'XYZ', w);
       this.blendBoneFromRest(bones.spine, 0.06, -s * 0.04, 0, 'XYZ', w);
       this.blendBoneFromRest(bones.spine1, 0.04, 0, 0, 'XYZ', w);
@@ -1648,7 +1679,8 @@ export class SurvivorMesh {
       const kick = Math.sin(this.stridePhase * 2.0);
       const kickAlt = Math.cos(this.stridePhase * 2.0);
 
-      this.offsetHipsFromRestY(-0.05 + Math.abs(rollWave) * 0.025, w);
+      this.resetHipsToRestPosition(w);
+      glbRootY += (-0.05 + Math.abs(rollWave) * 0.025) * w;
       this.blendBoneFromRest(
         bones.hips,
         isFast ? 1.24 : 1.12,
@@ -1745,12 +1777,13 @@ export class SurvivorMesh {
       this.glbSeatedBlend < 0.1 &&
       this.glbBoatSeatedBlend < 0.1 &&
       this.glbSwimIdleBlend < 0.1 &&
-      this.glbSwimStrokeBlend < 0.1 &&
-      bones.hips
+      this.glbSwimStrokeBlend < 0.1
     ) {
       const squashT = Math.sin((this.landSquashTimer / 0.16) * Math.PI);
-      bones.hips.position.addScaledVector(this.glbHipsUpLocal, -squashT * 0.08);
+      glbRootY -= squashT * 0.08;
     }
+
+    this.glbRootGroup.position.set(0, glbRootY, 0);
 
     // 4. Upper-body prop & action overrides (Torch Aim, Interact, Fishing, Cooking)
     if (this.torchRaiseBlend > 0.001) {
@@ -1926,6 +1959,8 @@ export class SurvivorMesh {
       );
       this.blendBoneFromRest(bones.leftForeArm, -0.56 + turnOsc * 0.05, 0, 0.34, 'ZXY', w);
     }
+
+    this.syncGlbHandPropMount();
   }
 
   private buildArm(
