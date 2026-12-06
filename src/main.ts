@@ -49,6 +49,7 @@ import {
 import { InputManager } from './input/InputManager';
 import type { InputState } from './input/InputState';
 import { PlayerController } from './player/PlayerController';
+import type { CharacterModelMode } from './player/SurvivorMesh';
 import {
   type BoatFollowOptions,
   type CameraViewMode,
@@ -378,6 +379,7 @@ const settingsSnapshotScratch: SettingsSnapshot = {
   weatherMode: survivalState.weatherMode,
   showFps: gameSettings.showFps,
   cameraMode: gameSettings.cameraMode,
+  characterModel: gameSettings.characterModel,
 };
 
 const buildSettingsSnapshot = (): SettingsSnapshot => {
@@ -391,6 +393,7 @@ const buildSettingsSnapshot = (): SettingsSnapshot => {
   settingsSnapshotScratch.weatherMode = islandWorld.getWeatherMode();
   settingsSnapshotScratch.showFps = gameSettings.showFps;
   settingsSnapshotScratch.cameraMode = gameSettings.cameraMode;
+  settingsSnapshotScratch.characterModel = gameSettings.characterModel;
   return settingsSnapshotScratch;
 };
 
@@ -1307,6 +1310,24 @@ const applyFxMode = (mode: FxMode): void => {
   titleScreen.syncSettings(buildSettingsSnapshot());
 };
 
+const applyCharacterModelMode = (
+  mode: CharacterModelMode,
+  showToast = false,
+): void => {
+  gameSettings.characterModel = mode;
+  persistSettings();
+  player.setCharacterModelMode(mode);
+  titleScreen.syncSettings(buildSettingsSnapshot());
+  if (showToast) {
+    survivalModal.showToast(
+      mode === 'glb'
+        ? '🧍 Character: Tactical Survivor (.GLB)'
+        : '🧑 Character: Classic Stylized',
+      { durationMs: 1600 },
+    );
+  }
+};
+
 survivalModal = new SurvivalModalOverlay(hudRoot, {
   onUseConsumable: (type) => {
     const result = survivalState.useConsumable(type);
@@ -1555,6 +1576,11 @@ titleScreen = new TitleScreen(hudRoot, {
   onToggleCameraMode: () => {
     const nextMode: CameraViewMode = gameSettings.cameraMode === 'first' ? 'third' : 'first';
     applyCameraViewMode(nextMode, false, appMode === 'title');
+  },
+  onToggleCharacterModel: () => {
+    const nextModel: CharacterModelMode =
+      gameSettings.characterModel === 'glb' ? 'stylized' : 'glb';
+    applyCharacterModelMode(nextModel, appMode !== 'title');
   },
   onEnterPhotoMode: () => {
     enterPhotoMode();
@@ -1811,6 +1837,7 @@ const gameWorld: WorldScene = {
     );
     islandWorld.setWeatherMode(survivalState.weatherMode, true);
 
+    player.setCharacterModelMode(gameSettings.characterModel);
     player.attachToScene(scene);
     fishingSystem.init(scene, player.mesh.torchMount);
 

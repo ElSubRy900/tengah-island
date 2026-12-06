@@ -14,6 +14,7 @@ import {
   getWalkableHeight,
 } from '../world/Terrain';
 import {
+  type CharacterModelMode,
   type SurvivorAnimState,
   SurvivorMesh,
 } from './SurvivorMesh';
@@ -208,7 +209,7 @@ export class PlayerController {
     if (piloting) {
       this.drivingRoverState = false;
     }
-    this.torch.setHandheldVisible(!this.isInVehicle);
+    this.syncHandheldTorchVisibility();
     this.velocity.set(0, 0, 0);
     this.isSwimmingState = false;
     this.isGrounded = !this.isInVehicle;
@@ -237,7 +238,7 @@ export class PlayerController {
     if (driving) {
       this.pilotingBoatState = false;
     }
-    this.torch.setHandheldVisible(!this.isInVehicle);
+    this.syncHandheldTorchVisibility();
     this.velocity.set(0, 0, 0);
     this.isSwimmingState = false;
     this.isGrounded = !this.isInVehicle;
@@ -263,6 +264,21 @@ export class PlayerController {
     this.mesh.setBodyVisible(visible);
   }
 
+  public setCharacterModelMode(mode: CharacterModelMode): void {
+    this.mesh.setCharacterModelMode(mode);
+    this.syncHandheldTorchVisibility();
+  }
+
+  private syncHandheldTorchVisibility(): void {
+    const allowed =
+      !this.isInVehicle &&
+      !this.seatedState &&
+      !this.fishingActiveState &&
+      !this.cookingActiveState;
+    const showForRig = this.mesh.isUsingGlbModel() ? this.torch.isEnabled : true;
+    this.torch.setHandheldVisible(allowed && showForRig);
+  }
+
   public getSeatedEyeY(): number {
     return this.activeSeat ? this.activeSeat.y + 0.72 : this.position.y + 1.18;
   }
@@ -281,7 +297,7 @@ export class PlayerController {
     this.seatedStandBlockTimer = 0;
     this.torch.setEnabled(false);
     this.torch.forceZeroBeam();
-    this.torch.setHandheldVisible(false);
+    this.syncHandheldTorchVisibility();
     this.isSwimmingState = false;
     this.isGrounded = true;
     this.velocity.set(0, 0, 0);
@@ -309,7 +325,7 @@ export class PlayerController {
     this.seatedStandBlockTimer = 0;
     this.torch.setEnabled(this.torchWasEnabledBeforeSit);
     this.torchWasEnabledBeforeSit = false;
-    this.torch.setHandheldVisible(!this.fishingActiveState && !this.cookingActiveState);
+    this.syncHandheldTorchVisibility();
     this.velocity.set(0, 0, 0);
     this.isSwimmingState = false;
     this.coyoteTimer = 0;
@@ -412,7 +428,7 @@ export class PlayerController {
     this.seatedState = false;
     this.activeSeat = null;
     this.hasPreSitPos = false;
-    this.torch.setHandheldVisible(true);
+    this.syncHandheldTorchVisibility();
     this.velocity.set(0, 0, 0);
     this.yaw = yaw;
     this.coyoteTimer = 0;
@@ -469,9 +485,11 @@ export class PlayerController {
       this.torchWasEnabledBeforeSit = enabled;
       this.torch.setEnabled(false);
       this.torch.forceZeroBeam();
+      this.syncHandheldTorchVisibility();
       return;
     }
     this.torch.setEnabled(enabled);
+    this.syncHandheldTorchVisibility();
   }
 
   public triggerInteractAnimation(): void {
@@ -502,12 +520,7 @@ export class PlayerController {
     this.fishingPhaseProgress = active ? phaseProgress : 0;
     this.fishingBitePull = active ? bitePull : 0;
     this.fishingRelativeYaw = active ? relativeYaw : 0;
-    this.torch.setHandheldVisible(
-      !this.isInVehicle &&
-        !this.seatedState &&
-        !this.fishingActiveState &&
-        !this.cookingActiveState,
-    );
+    this.syncHandheldTorchVisibility();
     if (active) {
       this.torch.setFirstPersonMeshVisible(false);
     }
@@ -516,12 +529,7 @@ export class PlayerController {
   public setCookingState(active: boolean, progress = 0): void {
     this.cookingActiveState = active;
     this.cookingProgress = active ? progress : 0;
-    this.torch.setHandheldVisible(
-      !this.isInVehicle &&
-        !this.seatedState &&
-        !this.fishingActiveState &&
-        !this.cookingActiveState,
-    );
+    this.syncHandheldTorchVisibility();
     if (active) {
       this.torch.setFirstPersonMeshVisible(false);
     }
@@ -558,6 +566,7 @@ export class PlayerController {
     const dt = Math.min(deltaSeconds, 0.05);
     if (torchToggleQueued) {
       this.torch.toggle();
+      this.syncHandheldTorchVisibility();
     }
 
     this.position.copy(seatWorldPos);
@@ -619,6 +628,7 @@ export class PlayerController {
         if (standTriggeredByJump) {
           if (input.torchToggleQueued) {
             this.torch.toggle();
+            this.syncHandheldTorchVisibility();
           }
           const sinCam = Math.sin(cameraYaw);
           const cosCam = Math.cos(cameraYaw);
@@ -649,7 +659,7 @@ export class PlayerController {
       } else {
         this.torch.setEnabled(false);
         this.torch.forceZeroBeam();
-        this.torch.setHandheldVisible(false);
+        this.syncHandheldTorchVisibility();
         if (this.activeSeat) {
           this.position.set(this.activeSeat.x, this.activeSeat.y - 0.48, this.activeSeat.z);
           if (!(this.fishingActiveState && this.activeSeat.id.startsWith('campfire_log_'))) {
@@ -705,6 +715,7 @@ export class PlayerController {
 
     if (input.torchToggleQueued) {
       this.torch.toggle();
+      this.syncHandheldTorchVisibility();
     }
 
     // Camera-relative horizontal wish direction (cameraYaw = 0 looks along -Z)
@@ -1107,5 +1118,6 @@ export class PlayerController {
       yOffset: result.manifest.survivorYOffset,
       yawOffset: result.manifest.survivorYawOffset,
     });
+    this.syncHandheldTorchVisibility();
   }
 }

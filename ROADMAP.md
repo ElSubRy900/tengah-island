@@ -264,8 +264,8 @@
 
 ---
 
-### 🚧 Current — `v1.6.0`: 3D Coastal & Boat Fishing + Campfire Fish Grilling
-*In progress on branch `feat/v1.6-fishing-campfire-grill`*
+### ✅ Completed — `v1.6.0`: 3D Coastal & Boat Fishing + Campfire Fish Grilling
+*Merged via [PR #16](https://github.com/ElSubRy900/tengah-island/pull/16)*
 - **Craftable `🎣 Bamboo Fishing Rod` (`src/gameplay/SaveSystem.ts`, `src/gameplay/SurvivalState.ts`, `src/ui/SurvivalModalOverlay.ts`)**:
   - Added a permanent 1-time tool recipe inside `🎒 -> 🔨 Craft`: **`🎣 Bamboo Fishing Rod` (`1 Driftwood`)**, persisted as `hasFishingRod` in `SaveSystem` (`✓ Crafted` once owned).
 - **3D Shore, Pier, Bridge & `CoastalBoat` (`🚤`) Fishing Loop (`src/gameplay/FishingSystem.ts`, `src/player/`, `src/audio/SoundSystem.ts`)**:
@@ -277,7 +277,20 @@
 
 ---
 
+### 🚧 Current — `v1.7.0`: Real Motion-Captured GLB 3D Survivor & Skeletal Animation System
+*In progress on branch `feat/v1.7-mocap-glb-survivor`*
+- **Motion-Captured 3D Human Survivor (`public/models/survivor.glb`, `src/core/AssetLoader.ts`)**:
+  - Ships official Three.js `Soldier.glb` (`public/models/survivor.glb`, `~2.1 MB`) via `manifest.json` (`"survivorGlb": "./models/survivor.glb"`), preserving its crisp native PBR materials (`envMapIntensity = 0.2`), `SkinnedMesh` `castShadow = true`, and `frustumCulled = false`.
+  - Detached meter-space normalization using `new THREE.Box3().setFromObject(scene, true)` (`precise = true` with Mixamo `0.01` cm-ancestor guard), `+Z` forward alignment (`yawOffset = Math.PI`), `~1.75m` human standing height, and `y = 0` foot grounding.
+- **Skeletal `AnimationMixer` & Meter-Space Post-Mixer Poses (`src/player/SurvivorMesh.ts`, `src/player/PlayerController.ts`)**:
+  - Smoothly cross-fades native `Idle`, `Walk`, and `Run` `AnimationClip`s (`~0.2s`) with speed-proportional `timeScale`.
+  - Applies world-relative post-mixer Mixamo bone overrides strictly **after `mixer.update(dt)`** for natural **Seated** (`glbRootGroup.position.y` meter offset, ~90° bent knees, hands on thighs), **Boat/Rover Seated**, **Swimming**, **Jump**, **Interact**, **Fishing**, and **Cooking** poses, while syncing `torchMount` props (`Flashlight`, `Fishing Rod`, `Roasting Skewer`) in meter-space `glbRootGroup` from `RightHand` world transforms (`worldToLocal`).
+- **2-Way `Character Model` Toggle (`src/ui/TitleScreen.ts`, `src/gameplay/SaveSystem.ts`, `src/main.ts`)**:
+  - Added **`Character Model`** toggle (`🧍 Tactical Survivor (.GLB)` default vs `🧑 Classic Stylized`) inside `⚙️ Quick Settings` persisted in `SaveSystem`, alongside updated `v1.7.0` Title Screen, Settings badge, and PWA cache (`tengah-v1.7`).
+
+---
+
 ### 🗓️ Upcoming Phases
 
-#### `v1.7.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
+#### `v1.8.0` — Expanded Draco/KTX2 GLB Asset Pack & Distance LOD Streaming
 - Draco/KTX2-compressed modular `.glb` shophouse, botanical, and clutter assets replacing/augmenting procedural meshes with distance LOD streaming.
